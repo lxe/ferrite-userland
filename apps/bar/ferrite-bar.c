@@ -22,7 +22,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -117,12 +119,40 @@ static bool running = true;
 
 // Cached telemetry state (refreshed ~1 Hz)
 static int cached_vol_pct = -1;
+static int saved_unmute_vol = 80;
 static bool cached_vol_muted = false;
 static int cached_bright_pct = -1;
 static bool cached_net_up = false;
 static int cached_net_speed = -1;
 static int cached_temp_c = -1;
 static int cached_yy_state = 0; // 0=stopped, 1=running, 2=recording, 3=transcribing
+
+// Hover-dwell state for sleek non-focus-stealing Sound / Brightness gauges
+static int hover_tray_kind = -1;
+static int hover_anchor_r = 160;
+static uint64_t hover_enter_ms = 0;
+static bool hover_pop_triggered = false;
+
+static uint64_t now_monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
+}
+
+static void notify_popover_ipc(const char *msg) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) return;
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    if (rt && *rt) snprintf(sa.sun_path, sizeof(sa.sun_path), "%s/ferrite-popover.sock", rt);
+    else snprintf(sa.sun_path, sizeof(sa.sun_path), "/tmp/ferrite-popover.sock");
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+        (void)write(fd, msg, strlen(msg));
+    }
+    close(fd);
+}
 
 static void spawn_cmd(const char *cmd) {
     pid_t pid = fork();
@@ -200,6 +230,29 @@ static void bump_volume(int delta) {
     int nv = cached_vol_pct + delta;
     if (nv < 0) nv = 0;
     if (nv > 100) nv = 100;
+    if (nv > 0) saved_unmute_vol = nv;
+    FILE *f = fopen("/proc/asound/mix_volume", "w");
+    if (f) {
+        fprintf(f, "%d\n", nv);
+        fclose(f);
+        cached_vol_pct = nv;
+        cached_vol_muted = (nv == 0);
+        needs_redraw = true;
+    }
+}
+
+static void toggle_mute_volume(void) {
+    if (cached_vol_pct < 0) {
+        read_volume();
+        if (cached_vol_pct < 0) return;
+    }
+    int nv;
+    if (cached_vol_muted || cached_vol_pct == 0) {
+        nv = (saved_unmute_vol > 0 && saved_unmute_vol <= 100) ? saved_unmute_vol : 75;
+    } else {
+        saved_unmute_vol = cached_vol_pct;
+        nv = 0;
+    }
     FILE *f = fopen("/proc/asound/mix_volume", "w");
     if (f) {
         fprintf(f, "%d\n", nv);
@@ -1427,6 +1480,36 @@ static int find_popup_row_at(double y) {
     return -1;
 }
 
+static void update_bar_hover_tracking(void) {
+    int found = -1;
+    int ar = 160;
+    if (ptr_surface == surface) {
+        for (int i = 0; i < n_tray; i++) {
+            if ((tray[i].kind == TRAY_VOLUME || tray[i].kind == TRAY_BRIGHTNESS) &&
+                hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) {
+                found = (int)tray[i].kind;
+                ar = (int)llround((double)logical_w - (tray[i].x + tray[i].w * 0.5));
+                if (ar < 12) ar = 12;
+                break;
+            }
+        }
+    }
+    if (found != hover_tray_kind) {
+        if (hover_tray_kind >= 0 && found < 0 && hover_pop_triggered) {
+            notify_popover_ipc("bar-leave");
+        }
+        hover_tray_kind = found;
+        hover_anchor_r = ar;
+        hover_enter_ms = (found >= 0) ? now_monotonic_ms() : 0;
+        hover_pop_triggered = false;
+        if (found >= 0) {
+            notify_popover_ipc("bar-enter");
+        }
+    } else if (found >= 0) {
+        hover_anchor_r = ar;
+    }
+}
+
 static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial,
                       struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)p; (void)serial;
@@ -1437,6 +1520,7 @@ static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial,
         popup_hover_row = find_popup_row_at(ptr_y);
         popup_needs_redraw = true;
     } else {
+        update_bar_hover_tracking();
         needs_redraw = true;
     }
 }
@@ -1452,6 +1536,7 @@ static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct 
         popup_hover_row = -1;
         popup_needs_redraw = true;
     } else {
+        update_bar_hover_tracking();
         needs_redraw = true;
     }
 }
@@ -1467,6 +1552,7 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed
             popup_needs_redraw = true;
         }
     } else {
+        update_bar_hover_tracking();
         needs_redraw = true;
     }
 }
@@ -1516,9 +1602,9 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
 
     if (ptr_surface != surface) return;
 
-    // 1. Launcher
+    // 1. Launcher (custom Ferrite-Obsidian launcher)
     if (button == BTN_LEFT && hit_rect(ptr_x, ptr_y, launcher_x, launcher_y, launcher_w, launcher_h)) {
-        spawn_cmd("fuzzel");
+        spawn_cmd("ferrite-settings --launcher");
         return;
     }
 
@@ -1557,28 +1643,54 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
         return;
     }
 
-    // 3. Built-in System Tray pills (left-click opens Ferrite-Dark Rust quick popover)
-    if (button == BTN_LEFT) {
-        for (int i = 0; i < n_tray; i++) {
-            if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
-            int anchor_r = (int)llround((double)logical_w - (tray[i].x + tray[i].w * 0.5));
-            if (anchor_r < 12) anchor_r = 12;
-            char cmd[128];
+    // 3. Built-in System Tray pills:
+    //    - Sound: Left-click mutes immediately; Hover/Middle-click shows gauge; Right-click opens menu
+    //    - Brightness: Left-click/Hover shows gauge; Scroll adjusts DDC/CI; Right-click opens menu
+    //    - Network / Mic: Left-click toggles callout popover; Right-click opens menu
+    for (int i = 0; i < n_tray; i++) {
+        if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
+        int anchor_r = (int)llround((double)logical_w - (tray[i].x + tray[i].w * 0.5));
+        if (anchor_r < 12) anchor_r = 12;
+        char cmd[160];
+
+        if (button == BTN_RIGHT) {
+            const char *mkind = NULL;
             switch (tray[i].kind) {
-                case TRAY_DICTATION:
-                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover dictation --anchor-right %d", anchor_r);
+                case TRAY_DICTATION:  mkind = "dictation"; break;
+                case TRAY_NETWORK:    mkind = "network"; break;
+                case TRAY_BRIGHTNESS: mkind = "brightness"; break;
+                case TRAY_VOLUME:     mkind = "sound"; break;
+                default: break;
+            }
+            if (mkind) {
+                snprintf(cmd, sizeof(cmd), "ferrite-settings --menu %s --anchor-right %d", mkind, anchor_r);
+                spawn_cmd(cmd);
+                return;
+            }
+        } else if (button == BTN_MIDDLE) {
+            if (tray[i].kind == TRAY_VOLUME) {
+                snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d", anchor_r);
+                spawn_cmd(cmd);
+                return;
+            } else if (tray[i].kind == TRAY_DICTATION) {
+                spawn_cmd(cached_yy_state > 0 ? "ferrite-yapyap stop" : "ferrite-yapyap start");
+                return;
+            }
+        } else if (button == BTN_LEFT) {
+            switch (tray[i].kind) {
+                case TRAY_VOLUME:
+                    toggle_mute_volume();
+                    break;
+                case TRAY_BRIGHTNESS:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d", anchor_r);
                     spawn_cmd(cmd);
                     break;
                 case TRAY_NETWORK:
                     snprintf(cmd, sizeof(cmd), "ferrite-settings --popover network --anchor-right %d", anchor_r);
                     spawn_cmd(cmd);
                     break;
-                case TRAY_BRIGHTNESS:
-                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d", anchor_r);
-                    spawn_cmd(cmd);
-                    break;
-                case TRAY_VOLUME:
-                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d", anchor_r);
+                case TRAY_DICTATION:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover dictation --anchor-right %d", anchor_r);
                     spawn_cmd(cmd);
                     break;
                 case TRAY_THERMAL:   spawn_cmd("ferrite-settings --page sensors"); break;
@@ -1604,12 +1716,19 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t a
     }
     for (int i = 0; i < n_tray; i++) {
         if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
+        int anchor_r = (int)llround((double)logical_w - (tray[i].x + tray[i].w * 0.5));
+        if (anchor_r < 12) anchor_r = 12;
+        char cmd[160];
         if (tray[i].kind == TRAY_VOLUME) {
             bump_volume(dv < 0 ? 5 : -5);
+            snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d --hud", anchor_r);
+            spawn_cmd(cmd);
             return;
         }
         if (tray[i].kind == TRAY_BRIGHTNESS) {
             spawn_cmd(dv < 0 ? "ferrite-settings --ddc-bump 5" : "ferrite-settings --ddc-bump -5");
+            snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d --hud", anchor_r);
+            spawn_cmd(cmd);
             return;
         }
     }
@@ -1782,13 +1901,16 @@ int main(void) {
         nfds_t nfds = 1;
 
         short bus_ev = POLLIN;
-        int timeout_ms = 1000;
+        int timeout_ms = (hover_tray_kind >= 0 && !hover_pop_triggered) ? 60 : 1000;
         int bus_fd = sni_tray_get_poll_fd(&bus_ev, &timeout_ms);
         if (bus_fd >= 0) {
             pfds[1].fd = bus_fd;
             pfds[1].events = bus_ev;
             pfds[1].revents = 0;
             nfds = 2;
+        }
+        if (hover_tray_kind >= 0 && !hover_pop_triggered && timeout_ms > 60) {
+            timeout_ms = 60;
         }
 
         int ret = poll(pfds, nfds, timeout_ms);
@@ -1800,6 +1922,17 @@ int main(void) {
             wl_display_dispatch_pending(display);
         } else {
             wl_display_cancel_read(display);
+        }
+
+        if (hover_tray_kind >= 0 && !hover_pop_triggered) {
+            if (now_monotonic_ms() - hover_enter_ms >= 200) {
+                hover_pop_triggered = true;
+                const char *hkind = (hover_tray_kind == TRAY_VOLUME) ? "sound" : "brightness";
+                char hcmd[160];
+                snprintf(hcmd, sizeof(hcmd), "ferrite-settings --popover %s --anchor-right %d --hover",
+                         hkind, hover_anchor_r);
+                spawn_cmd(hcmd);
+            }
         }
 
         if (nfds == 2 && (pfds[1].revents != 0 || ret == 0)) {

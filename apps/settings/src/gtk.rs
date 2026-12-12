@@ -60,12 +60,33 @@ pub struct GdkEventButton {
 }
 
 pub const GDK_BUTTON_PRESS: c_int = 4;
+pub const GDK_POINTER_MOTION_MASK: c_int = 1 << 2;
+pub const GDK_BUTTON_MOTION_MASK: c_int = 1 << 4;
 pub const GDK_BUTTON_PRESS_MASK: c_int = 1 << 8;
+pub const GDK_BUTTON_RELEASE_MASK: c_int = 1 << 9;
+pub const GDK_ENTER_NOTIFY_MASK: c_int = 1 << 12;
+pub const GDK_LEAVE_NOTIFY_MASK: c_int = 1 << 13;
 pub const GDK_SCROLL_UP: c_int = 0;
 pub const GDK_SCROLL_DOWN: c_int = 1;
 pub const GDK_SCROLL_SMOOTH: c_int = 4;
 pub const GDK_SCROLL_MASK: c_int = 1 << 21;
 pub const GDK_SMOOTH_SCROLL_MASK: c_int = 1 << 23;
+
+#[repr(C)]
+pub struct GdkEventMotion {
+    pub typ: c_int,
+    pub window: *mut c_void,
+    pub send_event: i8,
+    pub time: u32,
+    pub x: c_double,
+    pub y: c_double,
+    pub axes: *mut c_double,
+    pub state: u32,
+    pub is_hint: i16,
+    pub device: *mut c_void,
+    pub x_root: c_double,
+    pub y_root: c_double,
+}
 
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
 pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
@@ -96,6 +117,12 @@ pub const GTK_STATE_FLAG_CHECKED: c_uint = 1 << 11;
 
 pub const GDK_CONTROL_MASK: u32 = 1 << 2;
 pub const GDK_KEY_ESCAPE: u32 = 0xff1b;
+pub const GDK_KEY_RETURN: u32 = 0xff0d;
+pub const GDK_KEY_KP_ENTER: u32 = 0xff8d;
+pub const GDK_KEY_UP: u32 = 0xff52;
+pub const GDK_KEY_DOWN: u32 = 0xff54;
+pub const GDK_KEY_TAB: u32 = 0xff09;
+pub const GDK_KEY_ISO_LEFT_TAB: u32 = 0xfe20;
 pub const GDK_KEY_SLASH: u32 = 0x002f;
 pub const GDK_KEY_Q: u32 = 0x0071;
 pub const GDK_KEY_W: u32 = 0x0077;
@@ -271,6 +298,7 @@ unsafe extern "C" {
     pub fn cairo_set_source(cr: *mut c_void, pat: *mut c_void);
     pub fn cairo_set_line_width(cr: *mut c_void, w: c_double);
     pub fn cairo_rectangle(cr: *mut c_void, x: c_double, y: c_double, w: c_double, h: c_double);
+    pub fn cairo_arc(cr: *mut c_void, xc: c_double, yc: c_double, r: c_double, a1: c_double, a2: c_double);
     pub fn cairo_fill(cr: *mut c_void);
     pub fn cairo_fill_preserve(cr: *mut c_void);
     pub fn cairo_stroke(cr: *mut c_void);
@@ -285,6 +313,20 @@ unsafe extern "C" {
     );
     pub fn cairo_pattern_destroy(pat: *mut c_void);
 
+    pub fn gtk_drawing_area_new() -> *mut c_void;
+    pub fn gtk_file_chooser_dialog_new(
+        title: *const c_char,
+        parent: *mut c_void,
+        action: c_int,
+        first_button_text: *const c_char,
+        ...
+    ) -> *mut c_void;
+    pub fn gtk_file_chooser_get_filename(chooser: *mut c_void) -> *mut c_char;
+    pub fn gtk_file_filter_new() -> *mut c_void;
+    pub fn gtk_file_filter_set_name(filter: *mut c_void, name: *const c_char);
+    pub fn gtk_file_filter_add_mime_type(filter: *mut c_void, mime: *const c_char);
+    pub fn gtk_file_chooser_add_filter(chooser: *mut c_void, filter: *mut c_void);
+    pub fn gtk_dialog_run(dialog: *mut c_void) -> c_int;
     pub fn gtk_label_new(text: *const c_char) -> *mut c_void;
     pub fn gtk_label_set_text(lbl: *mut c_void, text: *const c_char);
     pub fn gtk_label_set_line_wrap(lbl: *mut c_void, wrap: c_int);
@@ -375,6 +417,8 @@ unsafe extern "C" {
     pub fn gtk_list_box_set_selection_mode(lb: *mut c_void, mode: c_int);
     pub fn gtk_list_box_select_row(lb: *mut c_void, row: *mut c_void);
     pub fn gtk_list_box_row_new() -> *mut c_void;
+    pub fn gtk_list_box_row_set_selectable(row: *mut c_void, selectable: c_int);
+    pub fn gtk_list_box_row_set_activatable(row: *mut c_void, activatable: c_int);
 
     pub fn gtk_event_box_new() -> *mut c_void;
     pub fn gtk_event_box_set_visible_window(eb: *mut c_void, vis: c_int);
@@ -480,22 +524,29 @@ pub fn init_ferrite_icon_paths() {
         if theme.is_null() {
             return;
         }
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+        let active_theme = std::fs::read_to_string(format!("{home}/.config/gtk-3.0/settings.ini"))
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find_map(|l| l.trim().strip_prefix("gtk-icon-theme-name=").map(str::to_string))
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Ferrite-Icons".into());
+
         let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(home) = std::env::var("HOME") {
-            dirs.push(std::path::PathBuf::from(&home).join(".local/share/icons/Ferrite-Icons/symbolic/actions"));
-            dirs.push(std::path::PathBuf::from(&home).join(".local/share/icons/Ferrite-Icons/scalable/apps"));
+        for base in [
+            std::path::PathBuf::from(&home).join(".local/share/icons"),
+            std::path::PathBuf::from("/usr/share/icons"),
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../theme/icons")),
+        ] {
+            dirs.push(base.join(&active_theme).join("scalable/apps"));
+            dirs.push(base.join(&active_theme).join("scalable/places"));
+            dirs.push(base.join("Ferrite-Icons/symbolic/actions"));
+            dirs.push(base.join("Ferrite-Icons/symbolic/places"));
+            dirs.push(base.join("Ferrite-Icons/symbolic/status"));
+            dirs.push(base.join("Ferrite-Icons/scalable/apps"));
         }
-        dirs.push(std::path::PathBuf::from("/usr/share/icons/Ferrite-Icons/symbolic/actions"));
-        dirs.push(std::path::PathBuf::from("/usr/share/icons/Ferrite-Icons/scalable/apps"));
-        // Also support running straight from a source build checkout
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
-                dirs.push(root.join("theme/icons/Ferrite-Icons/symbolic/actions"));
-                dirs.push(root.join("theme/icons/Ferrite-Icons/scalable/apps"));
-            }
-        }
-        dirs.push(std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../theme/icons/Ferrite-Icons/symbolic/actions")));
-        dirs.push(std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../theme/icons/Ferrite-Icons/scalable/apps")));
         for d in dirs.into_iter().rev() {
             if d.is_dir() {
                 let c = cstr(&d.to_string_lossy());

@@ -1,11 +1,12 @@
-//! Sleek, native Ferrite-Dark layer-shell quick-control popovers for `ferrite-bar`.
+//! Sleek Ferrite-Obsidian OKLCH callout-triangle tray popovers & context menus.
 //!
-//! Invoked via `ferrite-settings --popover <sound|brightness|network|dictation> [--anchor-right <px>]`.
-//! Anchored bottom-right directly above `ferrite-bar` via `gtk-layer-shell`, rendered with the
-//! exact same OKLCH hue-268 Obsidian palette, Cairo quartic squircle chrome, soft drop shadow,
-//! and `Ferrite-Icons` symbolic SVGs as `ferrite-settings`.
+//! - `--popover sound|brightness`      : Ultra-clean minimal interactive Cairo pill gauge (zero copy clutter)
+//! - `--popover network|dictation`     : Compact minimalist status & toggle callout card
+//! - `--menu sound|brightness|network|dictation` : Clean sectioned context menu with Ferrite-Icons
+//! - `--anchor-right <px>`             : Distance from right screen edge to icon center (aligns beak apex!)
+//! - `--hover` / `--hud`               : Non-focus-stealing hover/scroll mode
 
-use crate::audio::{self, CardInfo, PcmDevice, VolumeState};
+use crate::audio::{self, PcmDevice, VolumeState};
 use crate::ddc::{self, DdcMonitor};
 use crate::gtk::*;
 use crate::network::{self, NetworkInfo};
@@ -30,129 +31,160 @@ window.ferrite-popover.background {
   background-image: none;
 }
 
-.fp-card {
-  padding: 16px 18px 14px 18px;
+.fp-gauge-wrap {
+  padding: 9px 14px;
   background-color: transparent;
 }
 
-.fp-header {
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+.fp-card {
+  padding: 12px 14px;
+  background-color: transparent;
 }
 
-.fp-title {
-  color: #eef0f5;
-  font-size: 14px;
+.fp-menu-wrap {
+  padding: 7px 6px;
+  background-color: transparent;
+}
+
+.fp-menu-sec {
+  color: #636773;
+  font-size: 10.5px;
   font-weight: 600;
+  padding: 6px 10px 3px 10px;
 }
 
-.fp-link-btn {
-  padding: 4px 8px;
-  min-height: 24px;
-  border-radius: 6px;
+.fp-menu-sep {
+  min-height: 1px;
+  margin: 5px 8px;
+  background-color: rgba(255, 255, 255, 0.075);
+}
+
+button.fp-menu-item {
+  padding: 6px 10px;
+  min-height: 28px;
+  border-radius: 7px;
   border: none;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #8e929c;
+  color: #d7dae2;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+button.fp-menu-item:hover {
+  background-color: rgba(255, 255, 255, 0.09);
+  color: #eef0f6;
+}
+
+.fp-menu-dot-on {
+  color: #3cd49b;
+  font-size: 11px;
+}
+
+.fp-menu-dot-off {
+  color: rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+}
+
+.fp-icon-btn {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #eef0f6;
+}
+
+.fp-icon-btn:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.fp-icon-muted {
+  color: #f56982;
+}
+
+.fp-icon-amber {
+  color: #f2b949;
+}
+
+.fp-icon-dim {
+  color: #636773;
+}
+
+.fp-mono {
+  color: #eef0f6;
+  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
   font-size: 12px;
   font-weight: 500;
 }
 
-.fp-link-btn:hover {
-  color: #eef0f5;
-  background-color: rgba(255, 255, 255, 0.07);
+.fp-mono-dim {
+  color: #8d919e;
+  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
+  font-size: 11.5px;
 }
 
 .fp-row {
-  padding: 10px 0;
+  padding: 6px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.055);
 }
 
 .fp-row-first {
-  padding: 12px 0 10px 0;
+  padding: 2px 0 7px 0;
 }
 
-.fp-lbl {
-  color: #c6c9d0;
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.fp-sub {
-  color: #7c808c;
-  font-size: 11.5px;
-}
-
-.fp-val {
-  color: #eef0f5;
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.fp-mono {
-  color: #d7dae2;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12px;
-}
-
-.fp-icon-btn {
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0;
-  border-radius: 8px;
-  border: none;
-  background-color: rgba(255, 255, 255, 0.05);
-  background-image: none;
-  box-shadow: none;
-  color: #d7dae2;
-}
-
-.fp-icon-btn:hover {
-  background-color: rgba(255, 255, 255, 0.11);
-  color: #eef0f5;
-}
-
-.fp-keycap {
-  padding: 2px 8px 3px 8px;
-  border-radius: 6px;
-  background-color: #101218;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #c6c9d0;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.fp-pill {
-  padding: 2px 8px 3px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+.fp-title {
+  color: #eef0f6;
+  font-size: 13px;
   font-weight: 600;
 }
 
-.fp-pill-ok {
-  background-color: rgba(52, 211, 153, 0.14);
-  color: #34d399;
+.fp-sub {
+  color: #8d919e;
+  font-size: 11.5px;
 }
 
-.fp-pill-rec {
-  background-color: rgba(251, 113, 133, 0.18);
-  color: #fb7185;
+.fp-keycap {
+  padding: 2px 7px 3px 7px;
+  border-radius: 6px;
+  background-color: #101218;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #c5c8d2;
+  font-size: 11px;
+  font-weight: 500;
 }
 
-.fp-pill-warn {
-  background-color: rgba(251, 191, 36, 0.16);
-  color: #fbbf24;
+.fp-dot-ok {
+  color: #3cd49b;
+  font-size: 10px;
 }
 
-.fp-pill-muted {
-  background-color: rgba(255, 255, 255, 0.06);
-  color: #8e929c;
+.fp-dot-rec {
+  color: #f56982;
+  font-size: 10px;
+}
+
+.fp-dot-warn {
+  color: #f2b949;
+  font-size: 10px;
+}
+
+.fp-dot-muted {
+  color: #636773;
+  font-size: 10px;
 }
 "#;
 
-const SHADOW_PAD: f64 = 16.0;
-const CARD_RADIUS: f64 = 12.0;
+const SHADOW_X: f64 = 16.0;
+const SHADOW_TOP: f64 = 16.0;
+const SHADOW_BOT: f64 = 14.0;
+const BEAK_H: f64 = 8.5;
+const BEAK_W: f64 = 19.0;
+const CARD_R: f64 = 13.5;
 
 fn popover_socket_path() -> String {
     if let Ok(rt) = env::var("XDG_RUNTIME_DIR") {
@@ -163,116 +195,451 @@ fn popover_socket_path() -> String {
     "/tmp/ferrite-popover.sock".into()
 }
 
+/// Trace a single seamless G2 squircle + organic rounded-tip callout triangle on the bottom edge.
+unsafe fn callout_squircle_path(
+    cr: *mut c_void,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+    beak_cx: f64,
+    beak_w: f64,
+    beak_h: f64,
+) {
+    let p = (r * 1.28).min(w * 0.45).min(h * 0.48);
+    let k = p * 0.16;
+    let hw = beak_w * 0.5;
+    let bcx = beak_cx.clamp(x + p + hw + 2.0, x + w - p - hw - 2.0);
+    let by = y + h;
+
+    unsafe {
+        cairo_new_path(cr);
+        // Top edge + top-right corner
+        cairo_move_to(cr, x + p, y);
+        cairo_line_to(cr, x + w - p, y);
+        cairo_curve_to(cr, x + w - k, y, x + w, y + k, x + w, y + p);
+        // Right edge + bottom-right corner
+        cairo_line_to(cr, x + w, by - p);
+        cairo_curve_to(cr, x + w, by - k, x + w - k, by, x + w - p, by);
+        // Bottom edge right of beak -> organic concave shoulder -> rounded tip -> left shoulder
+        cairo_line_to(cr, bcx + hw, by);
+        cairo_curve_to(
+            cr,
+            bcx + hw * 0.54,
+            by,
+            bcx + 3.4,
+            by + beak_h * 0.70,
+            bcx + 1.45,
+            by + beak_h - 0.85,
+        );
+        cairo_curve_to(
+            cr,
+            bcx + 0.55,
+            by + beak_h + 0.15,
+            bcx - 0.55,
+            by + beak_h + 0.15,
+            bcx - 1.45,
+            by + beak_h - 0.85,
+        );
+        cairo_curve_to(
+            cr,
+            bcx - 3.4,
+            by + beak_h * 0.70,
+            bcx - hw * 0.54,
+            by,
+            bcx - hw,
+            by,
+        );
+        // Bottom edge left of beak + bottom-left corner
+        cairo_line_to(cr, x + p, by);
+        cairo_curve_to(cr, x + k, by, x, by - k, x, by - p);
+        // Left edge + top-left corner
+        cairo_line_to(cr, x, y + p);
+        cairo_curve_to(cr, x, y + k, x + k, y, x + p, y);
+        cairo_close_path(cr);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PopoverMode {
+    Click,
+    Hover,
+    Hud,
+}
+
 struct PopoverState {
+    tag: String, // e.g. "popover:sound" or "menu:sound"
     kind: String,
+    is_menu: bool,
+    mode: PopoverMode,
+    anchor_right: i32,
+    right_margin: i32,
     window: *mut c_void,
     ipc_listener: Option<UnixListener>,
     opened_at: Instant,
-    combo_open_guard: bool,
+    last_activity: Instant,
+    pointer_inside: bool,
+    bar_hovering: bool,
     suppress_signals: bool,
+
+    // Gauge drawing / interaction
+    gauge_area: *mut c_void,
+    gauge_val: f64, // 0.0..=1.0
+    gauge_available: bool,
+    gauge_muted: bool,
+    gauge_hovered: bool,
+    gauge_dragging: bool,
+    gauge_is_amber: bool,
+    val_lbl: *mut c_void,
+    mute_btn: *mut c_void,
 
     // Sound state
     vol_state: VolumeState,
     mix_card: Option<u32>,
-    cards: Vec<CardInfo>,
     outputs: Vec<PcmDevice>,
-    vol_scale: *mut c_void,
-    vol_val_lbl: *mut c_void,
-    mute_btn: *mut c_void,
-    out_combo: *mut c_void,
 
     // Brightness state
     ddc_bus: String,
     ddc_name: String,
     ddc_bright_max: u16,
-    ddc_contrast_max: u16,
-    ddc_bright_scale: *mut c_void,
-    ddc_bright_lbl: *mut c_void,
-    ddc_contrast_row: *mut c_void,
-    ddc_contrast_scale: *mut c_void,
-    ddc_contrast_lbl: *mut c_void,
-    ddc_status_lbl: *mut c_void,
-    ddc_rescan_btn: *mut c_void,
     ddc_probe_busy: Arc<AtomicBool>,
     ddc_probe_result: Arc<Mutex<Option<Option<DdcMonitor>>>>,
     ddc_pending_bright: Arc<Mutex<Option<(String, String, u16, u16)>>>,
-    ddc_pending_contrast: Arc<Mutex<Option<(String, u16)>>>,
     ddc_writer_running: Arc<AtomicBool>,
 
     // Network state
-    net_pill: *mut c_void,
+    net_dot: *mut c_void,
     net_iface_lbl: *mut c_void,
     net_ip_lbl: *mut c_void,
-    net_gw_lbl: *mut c_void,
     net_dns_lbl: *mut c_void,
     net_rate_lbl: *mut c_void,
     last_net: Option<(Instant, u64, u64)>,
 
     // Dictation state
-    yy_pill: *mut c_void,
+    yy_dot: *mut c_void,
     yy_switch: *mut c_void,
-    yy_mic_lbl: *mut c_void,
     yy_toggling: Arc<AtomicBool>,
 }
 
-fn spawn_settings_page(page: &str) {
+fn spawn_detached(args: &[&str]) {
     let exe = env::current_exe().unwrap_or_else(|_| "ferrite-settings".into());
     let _ = Command::new(exe)
-        .args(["--page", page])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
 }
 
-extern "C" fn on_popover_draw(w: *mut c_void, cr: *mut c_void, _data: *mut c_void) -> c_int {
+extern "C" fn on_callout_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &*(data as *const PopoverState) };
     unsafe {
         let aw = gtk_widget_get_allocated_width(w) as f64;
         let ah = gtk_widget_get_allocated_height(w) as f64;
-        if aw < 20.0 || ah < 20.0 {
+        if aw < 30.0 || ah < 30.0 {
             return 0;
         }
-        // Clear full surface to transparent
         cairo_save(cr);
-        cairo_set_operator(cr, 1); // CAIRO_OPERATOR_SOURCE
+        cairo_set_operator(cr, 1); // SOURCE
         cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
         cairo_paint(cr);
-        cairo_set_operator(cr, 2); // CAIRO_OPERATOR_OVER
+        cairo_set_operator(cr, 2); // OVER
 
-        let x = SHADOW_PAD;
-        let y = SHADOW_PAD;
-        let cw = (aw - 2.0 * SHADOW_PAD).max(16.0);
-        let ch = (ah - 2.0 * SHADOW_PAD).max(16.0);
+        let x = SHADOW_X;
+        let y = SHADOW_TOP;
+        let cw = (aw - 2.0 * SHADOW_X).max(20.0);
+        let ch = (ah - SHADOW_TOP - BEAK_H - SHADOW_BOT).max(20.0);
+        let beak_cx = aw - (st.anchor_right - st.right_margin) as f64;
 
-        // Soft multi-layer elevation shadow (matches Ferrite-Dark popover elevation)
+        // Soft multi-layer elevation drop shadow matching the callout contour
         for i in (1..=6).rev() {
-            let spread = (i as f64) * 2.2;
-            let dy = (i as f64) * 0.9;
-            let alpha = 0.045 * (7.0 - i as f64) / 6.0;
-            squircle_path(
+            let spread = (i as f64) * 2.0;
+            let dy = (i as f64) * 0.85;
+            let alpha = 0.048 * (7.0 - i as f64) / 6.0;
+            callout_squircle_path(
                 cr,
                 x - spread * 0.5,
                 y + dy - spread * 0.35,
                 cw + spread,
-                ch + spread,
-                CARD_RADIUS + spread * 0.4,
+                ch + spread * 0.75,
+                CARD_R + spread * 0.35,
+                beak_cx,
+                BEAK_W + spread * 0.5,
+                BEAK_H + spread * 0.25,
             );
             cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, alpha);
             cairo_fill(cr);
         }
 
-        // Card fill: #15171d @ 98%
-        squircle_path(cr, x + 0.5, y + 0.5, cw - 1.0, ch - 1.0, CARD_RADIUS);
-        cairo_set_source_rgba(cr, 0.082, 0.090, 0.114, 0.985);
+        // Translucent obsidian vertical depth gradient (#20232d -> #161921 @ 97%)
+        callout_squircle_path(
+            cr,
+            x + 0.5,
+            y + 0.5,
+            cw - 1.0,
+            ch - 1.0,
+            CARD_R,
+            beak_cx,
+            BEAK_W,
+            BEAK_H,
+        );
+        let fill_pat = cairo_pattern_create_linear(0.0, y, 0.0, y + ch + BEAK_H);
+        cairo_pattern_add_color_stop_rgba(fill_pat, 0.0, 0.125, 0.137, 0.176, 0.975);
+        cairo_pattern_add_color_stop_rgba(fill_pat, 1.0, 0.086, 0.098, 0.129, 0.98);
+        cairo_set_source(cr, fill_pat);
         cairo_fill_preserve(cr);
+        cairo_pattern_destroy(fill_pat);
 
-        // Crisp 1px specular hairline border
+        // Specular 1px hairline stroke flowing around squircle and callout beak
+        let rim_pat = cairo_pattern_create_linear(0.0, y, 0.0, y + ch + BEAK_H);
+        cairo_pattern_add_color_stop_rgba(rim_pat, 0.0, 1.0, 1.0, 1.0, 0.17);
+        cairo_pattern_add_color_stop_rgba(rim_pat, 0.35, 1.0, 1.0, 1.0, 0.11);
+        cairo_pattern_add_color_stop_rgba(rim_pat, 1.0, 1.0, 1.0, 1.0, 0.085);
         cairo_set_line_width(cr, 1.0);
-        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.11);
+        cairo_set_source(cr, rim_pat);
         cairo_stroke(cr);
+        cairo_pattern_destroy(rim_pat);
 
         cairo_restore(cr);
     }
+    0
+}
+
+// ---- Custom Cairo Pill Gauge (Sound & Display Brightness) ----
+
+unsafe fn draw_pill_rect(cr: *mut c_void, x: f64, y: f64, w: f64, h: f64) {
+    let r = (h * 0.5).min(w * 0.5).max(0.0);
+    unsafe {
+        cairo_new_path(cr);
+        cairo_arc(cr, x + w - r, y + r, r, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        cairo_arc(cr, x + r, y + r, r, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2);
+        cairo_close_path(cr);
+    }
+}
+
+extern "C" fn on_gauge_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &*(data as *const PopoverState) };
+    unsafe {
+        let aw = gtk_widget_get_allocated_width(w) as f64;
+        let ah = gtk_widget_get_allocated_height(w) as f64;
+        if aw < 24.0 || ah < 10.0 {
+            return 0;
+        }
+        let pad_x = 6.0;
+        let track_w = (aw - 2.0 * pad_x).max(8.0);
+        let track_h = if st.gauge_hovered || st.gauge_dragging { 8.0 } else { 6.5 };
+        let ty = (ah - track_h) * 0.5;
+        let frac = st.gauge_val.clamp(0.0, 1.0);
+
+        cairo_save(cr);
+
+        // Recessed obsidian track
+        draw_pill_rect(cr, pad_x, ty, track_w, track_h);
+        cairo_set_source_rgba(cr, 0.055, 0.063, 0.086, 0.95);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 1.0);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+        cairo_stroke(cr);
+
+        // Active fill bar
+        if st.gauge_available && frac > 0.005 {
+            let fill_w = (track_w * frac).max(track_h);
+            draw_pill_rect(cr, pad_x, ty, fill_w, track_h);
+            if st.gauge_muted {
+                cairo_set_source_rgba(cr, 0.961, 0.412, 0.510, 0.48); // OKLCH Rose muted
+                cairo_fill(cr);
+            } else if st.gauge_is_amber {
+                let pat = cairo_pattern_create_linear(pad_x, 0.0, pad_x + track_w, 0.0);
+                cairo_pattern_add_color_stop_rgba(pat, 0.0, 0.949, 0.725, 0.286, 0.96); // #f2b949
+                cairo_pattern_add_color_stop_rgba(pat, 1.0, 1.0, 0.855, 0.520, 0.98); // #ffd67d
+                cairo_set_source(cr, pat);
+                cairo_fill(cr);
+                cairo_pattern_destroy(pat);
+            } else {
+                let pat = cairo_pattern_create_linear(pad_x, 0.0, pad_x + track_w, 0.0);
+                cairo_pattern_add_color_stop_rgba(pat, 0.0, 0.80, 0.82, 0.87, 0.95);
+                cairo_pattern_add_color_stop_rgba(pat, 1.0, 0.945, 0.953, 0.973, 0.98); // Porcelain
+                cairo_set_source(cr, pat);
+                cairo_fill(cr);
+                cairo_pattern_destroy(pat);
+            }
+        }
+
+        // Tactile handle dot (subtle at rest, gently expanded on hover/drag)
+        if st.gauge_available {
+            let knob_x = pad_x + track_w * frac;
+            let knob_r = if st.gauge_dragging {
+                6.8
+            } else if st.gauge_hovered {
+                6.0
+            } else {
+                4.8
+            };
+            // Subtle shadow under knob
+            cairo_new_path(cr);
+            cairo_arc(cr, knob_x, ah * 0.5 + 1.0, knob_r + 1.0, 0.0, std::f64::consts::TAU);
+            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.40);
+            cairo_fill(cr);
+
+            cairo_new_path(cr);
+            cairo_arc(cr, knob_x, ah * 0.5, knob_r, 0.0, std::f64::consts::TAU);
+            if st.gauge_muted {
+                cairo_set_source_rgba(cr, 0.961, 0.412, 0.510, 0.95);
+            } else {
+                cairo_set_source_rgba(cr, 0.945, 0.953, 0.973, 1.0);
+            }
+            cairo_fill(cr);
+        }
+
+        cairo_restore(cr);
+    }
+    0
+}
+
+fn apply_gauge_fraction(st: &mut PopoverState, frac: f64) {
+    if !st.gauge_available {
+        return;
+    }
+    let f = frac.clamp(0.0, 1.0);
+    st.gauge_val = f;
+    st.last_activity = Instant::now();
+    let pct = (f * 100.0).round() as u32;
+
+    if st.kind == "sound" {
+        let muted = pct == 0;
+        audio::apply_volume(st.vol_state, st.mix_card, pct, muted);
+        st.vol_state.pct = pct;
+        st.vol_state.muted = muted;
+        st.gauge_muted = muted;
+        set_label(st.val_lbl, &format!("{pct}%"));
+        update_mute_icon(st);
+    } else if st.kind == "brightness" && !st.ddc_bus.is_empty() {
+        let max = st.ddc_bright_max.max(1);
+        let raw = ((pct * max as u32 + 50) / 100).min(max as u32) as u16;
+        set_label(st.val_lbl, &format!("{pct}%"));
+        ddc::write_state_cache(&st.ddc_bus, &st.ddc_name, raw, max);
+        if let Ok(mut g) = st.ddc_pending_bright.lock() {
+            *g = Some((st.ddc_bus.clone(), st.ddc_name.clone(), raw, max));
+        }
+        ensure_ddc_writer_thread(st);
+    }
+
+    if !st.gauge_area.is_null() {
+        unsafe { gtk_widget_queue_draw(st.gauge_area) };
+    }
+}
+
+fn gauge_frac_from_x(w: *mut c_void, x: f64) -> f64 {
+    let aw = unsafe { gtk_widget_get_allocated_width(w) } as f64;
+    let pad_x = 6.0;
+    let track_w = (aw - 2.0 * pad_x).max(8.0);
+    ((x - pad_x) / track_w).clamp(0.0, 1.0)
+}
+
+extern "C" fn on_gauge_press(w: *mut c_void, ev: *mut GdkEventButton, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    if ev.is_null() {
+        return 0;
+    }
+    let btn = unsafe { (*ev).button };
+    if btn == 3 {
+        // Right-click seamlessly switches into the callout context menu
+        let kind = st.kind.clone();
+        let anchor = st.anchor_right.to_string();
+        spawn_detached(&["--menu", &kind, "--anchor-right", &anchor]);
+        unsafe { gtk_main_quit() };
+        return 1;
+    }
+    if btn == 1 {
+        st.gauge_dragging = true;
+        let x = unsafe { (*ev).x };
+        apply_gauge_fraction(st, gauge_frac_from_x(w, x));
+        return 1;
+    }
+    0
+}
+
+extern "C" fn on_gauge_release(_w: *mut c_void, _ev: *mut GdkEventButton, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    if st.gauge_dragging {
+        st.gauge_dragging = false;
+        if !st.gauge_area.is_null() {
+            unsafe { gtk_widget_queue_draw(st.gauge_area) };
+        }
+        return 1;
+    }
+    0
+}
+
+extern "C" fn on_gauge_motion(w: *mut c_void, ev: *mut GdkEventMotion, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    if st.gauge_dragging && !ev.is_null() {
+        let x = unsafe { (*ev).x };
+        apply_gauge_fraction(st, gauge_frac_from_x(w, x));
+        return 1;
+    }
+    0
+}
+
+extern "C" fn on_gauge_enter(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    st.gauge_hovered = true;
+    if !st.gauge_area.is_null() {
+        unsafe { gtk_widget_queue_draw(st.gauge_area) };
+    }
+    0
+}
+
+extern "C" fn on_gauge_leave(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    st.gauge_hovered = false;
+    if !st.gauge_area.is_null() {
+        unsafe { gtk_widget_queue_draw(st.gauge_area) };
+    }
+    0
+}
+
+extern "C" fn on_window_scroll(_w: *mut c_void, ev: *mut GdkEventScroll, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    if ev.is_null() || !st.gauge_available {
+        return 0;
+    }
+    let dir = unsafe { (*ev).direction };
+    let delta = if dir == GDK_SCROLL_UP {
+        0.05
+    } else if dir == GDK_SCROLL_DOWN {
+        -0.05
+    } else if dir == GDK_SCROLL_SMOOTH {
+        let dy = unsafe { (*ev).delta_y };
+        if dy < -0.01 {
+            0.05
+        } else if dy > 0.01 {
+            -0.05
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    if delta != 0.0 {
+        apply_gauge_fraction(st, st.gauge_val + delta);
+        return 1;
+    }
+    0
+}
+
+extern "C" fn on_window_enter(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    st.pointer_inside = true;
+    st.last_activity = Instant::now();
+    0
+}
+
+extern "C" fn on_window_leave(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    st.pointer_inside = false;
+    st.last_activity = Instant::now();
     0
 }
 
@@ -292,55 +659,33 @@ extern "C" fn on_popover_key(_w: *mut c_void, ev: *mut GdkEventKey, _data: *mut 
 
 extern "C" fn on_popover_focus_out(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
     let st = unsafe { &mut *(data as *mut PopoverState) };
-    // Brief grace period right after mapping & ignore focus-out while a dropdown menu is open
-    if st.opened_at.elapsed() < Duration::from_millis(260) || st.combo_open_guard {
+    if st.mode != PopoverMode::Click || st.opened_at.elapsed() < Duration::from_millis(240) {
         return 0;
     }
     unsafe { gtk_main_quit() };
     0
 }
 
-extern "C" fn on_open_settings_sound(_b: *mut c_void, _d: *mut c_void) {
-    spawn_settings_page("sound");
-    unsafe { gtk_main_quit() };
-}
+// ---- Sound helpers ----
 
-extern "C" fn on_open_settings_display(_b: *mut c_void, _d: *mut c_void) {
-    spawn_settings_page("display");
-    unsafe { gtk_main_quit() };
-}
-
-extern "C" fn on_open_settings_dictation(_b: *mut c_void, _d: *mut c_void) {
-    spawn_settings_page("dictation");
-    unsafe { gtk_main_quit() };
-}
-
-// ---- Sound Callbacks ----
-
-fn update_sound_mute_icon(st: &PopoverState) {
-    let icon_name = if st.vol_state.muted || st.vol_state.pct == 0 {
+fn update_mute_icon(st: &PopoverState) {
+    if st.mute_btn.is_null() {
+        return;
+    }
+    let muted = st.vol_state.muted || st.vol_state.pct == 0;
+    let icon_name = if muted {
         "ferrite-sound-muted-symbolic"
     } else {
         "ferrite-sound-symbolic"
     };
     unsafe {
-        let img = make_icon(icon_name, 16);
-        gtk_button_set_image(st.mute_btn, img);
+        gtk_button_set_image(st.mute_btn, make_icon(icon_name, 16));
     }
-}
-
-extern "C" fn on_pop_vol_changed(scale: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    if st.suppress_signals {
-        return;
+    if muted {
+        add_class(st.mute_btn, "fp-icon-muted");
+    } else {
+        remove_class(st.mute_btn, "fp-icon-muted");
     }
-    let val = unsafe { gtk_range_get_value(scale) }.round().clamp(0.0, 100.0) as u32;
-    let muted = val == 0;
-    audio::apply_volume(st.vol_state, st.mix_card, val, muted);
-    st.vol_state.pct = val;
-    st.vol_state.muted = muted;
-    set_label(st.vol_val_lbl, &format!("{val}%"));
-    update_sound_mute_icon(st);
 }
 
 extern "C" fn on_pop_mute_clicked(_btn: *mut c_void, data: *mut c_void) {
@@ -354,73 +699,33 @@ extern "C" fn on_pop_mute_clicked(_btn: *mut c_void, data: *mut c_void) {
     audio::apply_volume(st.vol_state, st.mix_card, target_pct, new_muted);
     st.vol_state.pct = target_pct;
     st.vol_state.muted = new_muted;
-    st.suppress_signals = true;
-    unsafe {
-        gtk_range_set_value(st.vol_scale, target_pct as f64);
-    }
-    st.suppress_signals = false;
-    let lbl_txt = if new_muted {
-        String::from("Muted")
-    } else {
-        format!("{target_pct}%")
-    };
-    set_label(st.vol_val_lbl, &lbl_txt);
-    update_sound_mute_icon(st);
-}
-
-extern "C" fn on_pop_out_changed(combo: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    if st.suppress_signals {
-        return;
-    }
-    if let Some(spec) = get_combo_id(combo) {
-        let _ = audio::set_mix_target(&spec);
+    st.gauge_muted = new_muted;
+    st.gauge_val = (target_pct as f64) / 100.0;
+    st.last_activity = Instant::now();
+    set_label(st.val_lbl, &format!("{target_pct}%"));
+    update_mute_icon(st);
+    if !st.gauge_area.is_null() {
+        unsafe { gtk_widget_queue_draw(st.gauge_area) };
     }
 }
 
-extern "C" fn on_combo_popup_shown(combo: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    let _ = combo;
-    st.combo_open_guard = true;
-}
-
-extern "C" fn on_combo_popdown(combo: *mut c_void, data: *mut c_void) -> c_int {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    let _ = combo;
-    st.combo_open_guard = false;
-    0
-}
-
-// ---- Brightness (DDC/CI) Callbacks ----
+// ---- DDC helpers ----
 
 fn ensure_ddc_writer_thread(st: &PopoverState) {
     if st.ddc_writer_running.swap(true, Ordering::AcqRel) {
         return;
     }
     let pend_b = st.ddc_pending_bright.clone();
-    let pend_c = st.ddc_pending_contrast.clone();
     let running = st.ddc_writer_running.clone();
     thread::spawn(move || {
         loop {
-            let mut did_work = false;
-            let b_job = pend_b.lock().ok().and_then(|mut g| g.take());
-            if let Some((bus, name, val, max)) = b_job {
-                did_work = true;
+            if let Some((bus, name, val, max)) = pend_b.lock().ok().and_then(|mut g| g.take()) {
                 if ddc::set_vcp(&bus, ddc::VCP_BRIGHTNESS, val).is_ok() {
                     ddc::write_state_cache(&bus, &name, val, max);
                 }
-            }
-            let c_job = pend_c.lock().ok().and_then(|mut g| g.take());
-            if let Some((bus, val)) = c_job {
-                did_work = true;
-                let _ = ddc::set_vcp(&bus, ddc::VCP_CONTRAST, val);
-            }
-            if !did_work {
-                // Re-check once after tiny settle window
+            } else {
                 thread::sleep(Duration::from_millis(30));
-                let more = pend_b.lock().map(|g| g.is_some()).unwrap_or(false)
-                    || pend_c.lock().map(|g| g.is_some()).unwrap_or(false);
-                if !more {
+                if !pend_b.lock().map(|g| g.is_some()).unwrap_or(false) {
                     running.store(false, Ordering::Release);
                     break;
                 }
@@ -429,7 +734,7 @@ fn ensure_ddc_writer_thread(st: &PopoverState) {
     });
 }
 
-fn start_popover_ddc_probe(st: &mut PopoverState) {
+fn start_ddc_probe(st: &mut PopoverState) {
     if st.ddc_probe_busy.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -444,88 +749,44 @@ fn start_popover_ddc_probe(st: &mut PopoverState) {
     });
 }
 
-extern "C" fn on_pop_bright_changed(scale: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    if st.suppress_signals || st.ddc_bus.is_empty() {
-        return;
+// ---- Dictation / Network refresh ----
+
+fn set_dot_class(w: *mut c_void, cls: &str) {
+    for c in ["fp-dot-ok", "fp-dot-rec", "fp-dot-warn", "fp-dot-muted"] {
+        remove_class(w, c);
     }
-    let pct = unsafe { gtk_range_get_value(scale) }.round().clamp(0.0, 100.0) as u32;
-    let max = st.ddc_bright_max.max(1);
-    let raw = ((pct * max as u32 + 50) / 100).min(max as u32) as u16;
-    set_label(st.ddc_bright_lbl, &format!("{pct}%"));
-    ddc::write_state_cache(&st.ddc_bus, &st.ddc_name, raw, max);
-    if let Ok(mut g) = st.ddc_pending_bright.lock() {
-        *g = Some((st.ddc_bus.clone(), st.ddc_name.clone(), raw, max));
-    }
-    ensure_ddc_writer_thread(st);
+    add_class(w, cls);
 }
 
-extern "C" fn on_pop_contrast_changed(scale: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    if st.suppress_signals || st.ddc_bus.is_empty() {
-        return;
-    }
-    let pct = unsafe { gtk_range_get_value(scale) }.round().clamp(0.0, 100.0) as u32;
-    let max = st.ddc_contrast_max.max(1);
-    let raw = ((pct * max as u32 + 50) / 100).min(max as u32) as u16;
-    set_label(st.ddc_contrast_lbl, &format!("{pct}%"));
-    if let Ok(mut g) = st.ddc_pending_contrast.lock() {
-        *g = Some((st.ddc_bus.clone(), raw));
-    }
-    ensure_ddc_writer_thread(st);
-}
-
-extern "C" fn on_pop_ddc_rescan(_btn: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut PopoverState) };
-    set_label(st.ddc_status_lbl, "Scanning /dev/i2c…");
-    start_popover_ddc_probe(st);
-}
-
-// ---- Dictation Callbacks ----
-
-fn set_pill_variant(w: *mut c_void, text: &str, variant: &str) {
-    set_label(w, text);
-    for cls in ["fp-pill-ok", "fp-pill-rec", "fp-pill-warn", "fp-pill-muted"] {
-        remove_class(w, cls);
-    }
-    add_class(w, variant);
-}
-
-fn refresh_dictation_popover(st: &mut PopoverState) {
-    if st.yy_pill.is_null() {
+fn refresh_dictation(st: &mut PopoverState) {
+    if st.yy_dot.is_null() {
         return;
     }
     let live = yapyap::read_live_state();
     if live.recording {
-        set_pill_variant(st.yy_pill, "Recording", "fp-pill-rec");
+        set_dot_class(st.yy_dot, "fp-dot-rec");
     } else if live.transcribing {
-        set_pill_variant(st.yy_pill, "Transcribing", "fp-pill-warn");
+        set_dot_class(st.yy_dot, "fp-dot-warn");
     } else if live.running {
-        set_pill_variant(st.yy_pill, "Ready", "fp-pill-ok");
+        set_dot_class(st.yy_dot, "fp-dot-ok");
     } else {
-        set_pill_variant(st.yy_pill, "Stopped", "fp-pill-muted");
+        set_dot_class(st.yy_dot, "fp-dot-muted");
     }
     if !st.yy_toggling.load(Ordering::Acquire) {
         st.suppress_signals = true;
-        unsafe {
-            gtk_switch_set_active(st.yy_switch, if live.running { 1 } else { 0 });
-        }
+        unsafe { gtk_switch_set_active(st.yy_switch, if live.running { 1 } else { 0 }) };
         st.suppress_signals = false;
     }
 }
 
-extern "C" fn on_pop_yy_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
+extern "C" fn on_yy_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
     let st = unsafe { &mut *(data as *mut PopoverState) };
     if st.suppress_signals {
         return;
     }
     let want_on = unsafe { gtk_switch_get_active(sw) } != 0;
     st.yy_toggling.store(true, Ordering::Release);
-    set_pill_variant(
-        st.yy_pill,
-        if want_on { "Starting…" } else { "Stopping…" },
-        "fp-pill-warn",
-    );
+    set_dot_class(st.yy_dot, "fp-dot-warn");
     let flag = st.yy_toggling.clone();
     thread::spawn(move || {
         let _ = yapyap::run_ctl(&[if want_on { "start" } else { "stop" }]);
@@ -533,36 +794,23 @@ extern "C" fn on_pop_yy_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut
     });
 }
 
-// ---- Network Refresh ----
-
-fn refresh_network_popover(st: &mut PopoverState) {
-    if st.net_pill.is_null() {
+fn refresh_network(st: &mut PopoverState) {
+    if st.net_dot.is_null() {
         return;
     }
     let info: NetworkInfo = network::read_primary_network();
-    if info.connected {
-        set_pill_variant(st.net_pill, "Connected", "fp-pill-ok");
-    } else {
-        set_pill_variant(st.net_pill, "Offline", "fp-pill-rec");
-    }
+    set_dot_class(st.net_dot, if info.connected { "fp-dot-ok" } else { "fp-dot-rec" });
     let iface_str = match info.speed_mbps {
         Some(sp) if sp >= 1000 && sp % 1000 == 0 => format!("{} · {} Gb/s", info.iface, sp / 1000),
         Some(sp) => format!("{} · {} Mb/s", info.iface, sp),
         None => format!("{} · {}", info.iface, info.operstate),
     };
     set_label(st.net_iface_lbl, &iface_str);
-    set_label(
-        st.net_ip_lbl,
-        if info.ipv4.is_empty() { "—" } else { &info.ipv4 },
-    );
-    set_label(
-        st.net_gw_lbl,
-        if info.gateway.is_empty() { "—" } else { &info.gateway },
-    );
+    set_label(st.net_ip_lbl, if info.ipv4.is_empty() { "—" } else { &info.ipv4 });
     let dns_s = if info.dns.is_empty() {
         "—".into()
     } else {
-        info.dns.iter().take(2).cloned().collect::<Vec<_>>().join(", ")
+        format!("DNS {}", info.dns.iter().take(2).cloned().collect::<Vec<_>>().join(", "))
     };
     set_label(st.net_dns_lbl, &dns_s);
 
@@ -573,27 +821,158 @@ fn refresh_network_popover(st: &mut PopoverState) {
         let dtx = info.tx_bytes.saturating_sub(prev_tx) as f64 / dt;
         set_label(
             st.net_rate_lbl,
-            &format!("↓ {}   ↑ {}", network::format_rate(drx), network::format_rate(dtx)),
+            &format!("↓ {}  ↑ {}", network::format_rate(drx), network::format_rate(dtx)),
         );
     } else {
-        set_label(st.net_rate_lbl, "↓ 0 B/s   ↑ 0 B/s");
+        set_label(st.net_rate_lbl, "↓ 0 B/s  ↑ 0 B/s");
     }
     st.last_net = Some((now, info.rx_bytes, info.tx_bytes));
 }
 
-// ---- Periodic Poll (IPC + async DDC probe + live status) ----
+// ---- Context Menu Actions ----
+
+fn make_menu_item(icon_name: &str, label: &str, dot_state: Option<bool>) -> *mut c_void {
+    unsafe {
+        let btn = gtk_button_new();
+        add_class(btn, "fp-menu-item");
+        let row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+        if !icon_name.is_empty() {
+            let ico = make_icon(icon_name, 14);
+            add_class(ico, "sh-nav-icon");
+            gtk_box_pack_start(row, ico, 0, 0, 0);
+        } else if let Some(active) = dot_state {
+            let dot = make_label("●", if active { "fp-menu-dot-on" } else { "fp-menu-dot-off" });
+            gtk_box_pack_start(row, dot, 0, 0, 0);
+        }
+        let lbl = make_label(label, "");
+        gtk_label_set_ellipsize(lbl, 3); // END
+        gtk_box_pack_start(row, lbl, 1, 1, 0);
+        gtk_container_add(btn, row);
+        btn
+    }
+}
+
+fn make_menu_sep() -> *mut c_void {
+    unsafe {
+        let sep = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        add_class(sep, "fp-menu-sep");
+        sep
+    }
+}
+
+extern "C" fn on_menu_mute(_b: *mut c_void, data: *mut c_void) {
+    let st = unsafe { &mut *(data as *mut PopoverState) };
+    let new_muted = !st.vol_state.muted;
+    let pct = if !new_muted && st.vol_state.pct == 0 { 50 } else { st.vol_state.pct };
+    audio::apply_volume(st.vol_state, st.mix_card, pct, new_muted);
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_select_output(btn: *mut c_void, _data: *mut c_void) {
+    unsafe {
+        let key = cstr("out-spec");
+        let ptr = g_object_get_data(btn, key.as_ptr()) as *const String;
+        if !ptr.is_null() {
+            let _ = audio::set_mix_target(&*ptr);
+        }
+        gtk_main_quit();
+    }
+}
+
+extern "C" fn drop_boxed_string(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut String)) };
+    }
+}
+
+extern "C" fn on_menu_open_sound(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--page", "sound"]);
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_open_display(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--page", "display"]);
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_ddc_rescan(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--ddc-probe"]);
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_copy_ip(_b: *mut c_void, _d: *mut c_void) {
+    let info = network::read_primary_network();
+    if !info.ipv4.is_empty() {
+        let _ = Command::new("wl-copy")
+            .arg(&info.ipv4)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_open_sensors(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--page", "sensors"]);
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_yy_toggle(_b: *mut c_void, _d: *mut c_void) {
+    let live = yapyap::read_live_state();
+    let verb = if live.running { "stop" } else { "start" };
+    let _ = Command::new("ferrite-yapyap")
+        .arg(verb)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    unsafe { gtk_main_quit() };
+}
+
+extern "C" fn on_menu_open_dictation(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--page", "dictation"]);
+    unsafe { gtk_main_quit() };
+}
+
+// ---- Tick loops (IPC + Live sync + Hover auto-dismiss) ----
 
 extern "C" fn on_popover_tick(data: *mut c_void) -> c_int {
     let st = unsafe { &mut *(data as *mut PopoverState) };
 
-    // 1. Check IPC socket for toggle/replace commands
+    // 1. IPC messages from ferrite-bar or new popover spawns
     if let Some(ref listener) = st.ipc_listener {
         while let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
-            let mut buf = [0u8; 64];
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(60)));
+            let mut buf = [0u8; 96];
             let n = stream.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-            let same = req == st.kind;
+
+            if req == "bar-leave" {
+                st.bar_hovering = false;
+                st.last_activity = Instant::now();
+                let _ = stream.write_all(b"ok");
+                continue;
+            }
+            if req == "bar-enter" {
+                st.bar_hovering = true;
+                st.last_activity = Instant::now();
+                let _ = stream.write_all(b"ok");
+                continue;
+            }
+            if let Some(keep_tag) = req.strip_prefix("keep:") {
+                if keep_tag == st.tag {
+                    st.bar_hovering = true;
+                    st.last_activity = Instant::now();
+                    let _ = stream.write_all(b"kept");
+                    continue;
+                }
+                let _ = stream.write_all(b"diff");
+                let _ = stream.flush();
+                unsafe { gtk_main_quit() };
+                return 0;
+            }
+            let same = req == st.tag;
             let _ = stream.write_all(if same { b"same" } else { b"diff" });
             let _ = stream.flush();
             unsafe { gtk_main_quit() };
@@ -601,7 +980,42 @@ extern "C" fn on_popover_tick(data: *mut c_void) -> c_int {
         }
     }
 
-    // 2. Apply completed async DDC probe
+    // 2. Live-sync Sound or Brightness gauge when changed externally (e.g. scrolling/clicking bar)
+    if !st.is_menu && !st.gauge_dragging {
+        if st.kind == "sound" {
+            let live = audio::read_volume_state(st.mix_card);
+            if live.pct != st.vol_state.pct || live.muted != st.vol_state.muted {
+                st.vol_state = live;
+                st.gauge_val = (live.pct as f64) / 100.0;
+                st.gauge_muted = live.muted;
+                st.last_activity = Instant::now();
+                set_label(st.val_lbl, &format!("{}%", live.pct));
+                update_mute_icon(st);
+                if !st.gauge_area.is_null() {
+                    unsafe { gtk_widget_queue_draw(st.gauge_area) };
+                }
+            }
+        } else if st.kind == "brightness" {
+            if let Some((bus, name, cur, max)) = ddc::read_state_cache() {
+                let pct = ((cur as u32 * 100 + max.max(1) as u32 / 2) / max.max(1) as u32).min(100);
+                let new_f = (pct as f64) / 100.0;
+                if (new_f - st.gauge_val).abs() > 0.005 || !st.gauge_available {
+                    st.ddc_bus = bus;
+                    st.ddc_name = name;
+                    st.ddc_bright_max = max.max(1);
+                    st.gauge_available = true;
+                    st.gauge_val = new_f;
+                    st.last_activity = Instant::now();
+                    set_label(st.val_lbl, &format!("{pct}%"));
+                    if !st.gauge_area.is_null() {
+                        unsafe { gtk_widget_queue_draw(st.gauge_area) };
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Completed async DDC probe
     if let Some(mon_opt) = st.ddc_probe_result.lock().ok().and_then(|mut g| g.take()) {
         if let Some(mon) = mon_opt {
             st.ddc_bus = mon.bus_path.clone();
@@ -611,32 +1025,32 @@ extern "C" fn on_popover_tick(data: *mut c_void) -> c_int {
                 let pct = ((b.current as u32 * 100 + st.ddc_bright_max as u32 / 2)
                     / st.ddc_bright_max as u32)
                     .min(100);
-                st.suppress_signals = true;
-                unsafe {
-                    gtk_widget_set_sensitive(st.ddc_bright_scale, 1);
-                    gtk_range_set_value(st.ddc_bright_scale, pct as f64);
+                st.gauge_available = true;
+                st.gauge_val = (pct as f64) / 100.0;
+                set_label(st.val_lbl, &format!("{pct}%"));
+                if !st.gauge_area.is_null() {
+                    unsafe { gtk_widget_queue_draw(st.gauge_area) };
                 }
-                st.suppress_signals = false;
-                set_label(st.ddc_bright_lbl, &format!("{pct}%"));
-                set_label(st.ddc_status_lbl, &format!("DDC/CI · {}", mon.bus_name));
             }
-            if let Some(c) = mon.contrast {
-                st.ddc_contrast_max = c.max.max(1);
-                let pct = ((c.current as u32 * 100 + st.ddc_contrast_max as u32 / 2)
-                    / st.ddc_contrast_max as u32)
-                    .min(100);
-                st.suppress_signals = true;
-                unsafe {
-                    gtk_range_set_value(st.ddc_contrast_scale, pct as f64);
-                    gtk_widget_show_all(st.ddc_contrast_row);
+        }
+    }
+
+    // 4. Auto-dismiss for non-focus-stealing hover/HUD mode once cursor leaves both bar & popover
+    if !st.pointer_inside && !st.gauge_dragging {
+        match st.mode {
+            PopoverMode::Hover => {
+                if !st.bar_hovering && st.last_activity.elapsed() > Duration::from_millis(340) {
+                    unsafe { gtk_main_quit() };
+                    return 0;
                 }
-                st.suppress_signals = false;
-                set_label(st.ddc_contrast_lbl, &format!("{pct}%"));
             }
-        } else if st.ddc_bus.is_empty() {
-            unsafe { gtk_widget_set_sensitive(st.ddc_bright_scale, 0) };
-            set_label(st.ddc_bright_lbl, "—");
-            set_label(st.ddc_status_lbl, "No DDC/CI monitor on /dev/i2c");
+            PopoverMode::Hud => {
+                if st.last_activity.elapsed() > Duration::from_millis(1500) {
+                    unsafe { gtk_main_quit() };
+                    return 0;
+                }
+            }
+            PopoverMode::Click => {}
         }
     }
 
@@ -645,56 +1059,17 @@ extern "C" fn on_popover_tick(data: *mut c_void) -> c_int {
 
 extern "C" fn on_popover_slow_tick(data: *mut c_void) -> c_int {
     let st = unsafe { &mut *(data as *mut PopoverState) };
-    if st.kind == "network" {
-        refresh_network_popover(st);
-    } else if st.kind == "dictation" {
-        refresh_dictation_popover(st);
+    if !st.is_menu {
+        if st.kind == "network" {
+            refresh_network(st);
+        } else if st.kind == "dictation" {
+            refresh_dictation(st);
+        }
     }
     1
 }
 
-fn make_link_btn(text: &str) -> *mut c_void {
-    let c = cstr(text);
-    unsafe {
-        let b = gtk_button_new_with_label(c.as_ptr());
-        add_class(b, "fp-link-btn");
-        b
-    }
-}
-
-fn make_kv_row(key: &str, val_widget: *mut c_void, first: bool) -> *mut c_void {
-    unsafe {
-        let row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-        add_class(row, if first { "fp-row-first" } else { "fp-row" });
-        let k = make_label(key, "fp-sub");
-        gtk_widget_set_valign(k, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(row, k, 0, 0, 0);
-        gtk_widget_set_valign(val_widget, GTK_ALIGN_CENTER);
-        gtk_box_pack_end(row, val_widget, 0, 0, 0);
-        row
-    }
-}
-
-fn make_header(icon_name: &str, title: &str, right_widget: *mut c_void) -> *mut c_void {
-    unsafe {
-        let hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
-        add_class(hdr, "fp-header");
-        let ico = make_icon(icon_name, 16);
-        add_class(ico, "sh-nav-icon");
-        let ttl = make_label(title, "fp-title");
-        gtk_widget_set_valign(ico, GTK_ALIGN_CENTER);
-        gtk_widget_set_valign(ttl, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(hdr, ico, 0, 0, 0);
-        gtk_box_pack_start(hdr, ttl, 1, 1, 0);
-        if !right_widget.is_null() {
-            gtk_widget_set_valign(right_widget, GTK_ALIGN_CENTER);
-            gtk_box_pack_end(hdr, right_widget, 0, 0, 0);
-        }
-        hdr
-    }
-}
-
-pub fn run_popover(kind_raw: &str, anchor_right: i32) {
+pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: PopoverMode) {
     let kind = match kind_raw.to_ascii_lowercase().as_str() {
         "sound" | "volume" | "audio" => "sound",
         "brightness" | "display" | "ddc" => "brightness",
@@ -702,23 +1077,25 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
         "dictation" | "mic" | "microphone" | "yapyap" => "dictation",
         _ => "sound",
     };
+    let tag = format!("{}:{kind}", if is_menu { "menu" } else { "popover" });
 
-    // Single-instance toggle: if a popover is already open, tell it our kind.
-    // If it was the same kind, it closes and we exit (clean toggle off!).
-    // If it was a different kind, it closes and we wait briefly then open ours.
     let sock_path = popover_socket_path();
     if let Ok(mut stream) = UnixStream::connect(&sock_path) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-        let _ = stream.write_all(kind.as_bytes());
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(160)));
+        let msg = match mode {
+            PopoverMode::Hover | PopoverMode::Hud => format!("keep:{tag}"),
+            PopoverMode::Click => tag.clone(),
+        };
+        let _ = stream.write_all(msg.as_bytes());
         let _ = stream.flush();
         let mut resp = [0u8; 16];
         let n = stream.read(&mut resp).unwrap_or(0);
         let reply = String::from_utf8_lossy(&resp[..n]);
-        if reply.trim() == "same" {
+        if reply.trim() == "same" || reply.trim() == "kept" {
             return;
         }
         drop(stream);
-        thread::sleep(Duration::from_millis(55));
+        thread::sleep(Duration::from_millis(45));
     }
     let _ = std::fs::remove_file(&sock_path);
     let ipc_listener = UnixListener::bind(&sock_path).ok().map(|l| {
@@ -750,11 +1127,28 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
         );
         g_object_unref(prov);
 
+        let card_w: i32 = if is_menu {
+            218
+        } else if kind == "sound" || kind == "brightness" {
+            246
+        } else {
+            238
+        };
+        let win_w = card_w + (2.0 * SHADOW_X) as i32;
+        let right_margin = (anchor_right - win_w / 2).max(2);
+
         let window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         add_class(window, "ferrite-popover");
         gtk_window_set_decorated(window, 0);
         gtk_window_set_resizable(window, 0);
         gtk_widget_set_app_paintable(window, 1);
+        gtk_widget_add_events(
+            window,
+            GDK_SCROLL_MASK
+                | GDK_SMOOTH_SCROLL_MASK
+                | GDK_ENTER_NOTIFY_MASK
+                | GDK_LEAVE_NOTIFY_MASK,
+        );
         let screen = gdk_screen_get_default();
         if !screen.is_null() {
             let vis = gdk_screen_get_rgba_visual(screen);
@@ -763,7 +1157,6 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
             }
         }
 
-        // Anchor bottom-right directly above ferrite-bar via zwlr_layer_shell_v1
         if gtk_layer_is_supported() != 0 {
             gtk_layer_init_for_window(window);
             gtk_layer_set_layer(window, GTK_LAYER_SHELL_LAYER_OVERLAY);
@@ -772,32 +1165,53 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
             gtk_layer_set_exclusive_zone(window, 0);
             gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_BOTTOM, 1);
             gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_RIGHT, 1);
-            // Offset accounts for SHADOW_PAD so visible card sits ~6px above ferrite-bar
-            gtk_layer_set_margin(window, GTK_LAYER_SHELL_EDGE_BOTTOM, 0);
-            let right_m = (anchor_right - 160).clamp(2, 640);
-            gtk_layer_set_margin(window, GTK_LAYER_SHELL_EDGE_RIGHT, right_m);
-            gtk_layer_set_keyboard_mode(window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+            // Negative bottom margin lets the transparent shadow tuck behind the bar edge
+            // so the callout triangle apex hovers ~4px cleanly above the triggering icon!
+            gtk_layer_set_margin(window, GTK_LAYER_SHELL_EDGE_BOTTOM, -10);
+            gtk_layer_set_margin(window, GTK_LAYER_SHELL_EDGE_RIGHT, right_margin);
+            let kb = match mode {
+                PopoverMode::Click => GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND,
+                PopoverMode::Hover | PopoverMode::Hud => GTK_LAYER_SHELL_KEYBOARD_MODE_NONE,
+            };
+            gtk_layer_set_keyboard_mode(window, kb);
         }
 
         let outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_margin_top(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_bottom(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_start(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_end(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_size_request(outer, 332, -1);
+        gtk_widget_set_margin_top(outer, SHADOW_TOP as c_int);
+        gtk_widget_set_margin_bottom(outer, (BEAK_H + SHADOW_BOT) as c_int);
+        gtk_widget_set_margin_start(outer, SHADOW_X as c_int);
+        gtk_widget_set_margin_end(outer, SHADOW_X as c_int);
+        gtk_widget_set_size_request(outer, card_w, -1);
 
-        let card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        add_class(card, "fp-card");
-        gtk_box_pack_start(outer, card, 1, 1, 0);
+        let content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(outer, content, 1, 1, 0);
         gtk_container_add(window, outer);
 
+        let now = Instant::now();
         let mut st = Box::new(PopoverState {
+            tag,
             kind: kind.into(),
+            is_menu,
+            mode,
+            anchor_right,
+            right_margin,
             window,
             ipc_listener,
-            opened_at: Instant::now(),
-            combo_open_guard: false,
+            opened_at: now,
+            last_activity: now,
+            pointer_inside: false,
+            bar_hovering: mode == PopoverMode::Hover,
             suppress_signals: false,
+
+            gauge_area: ptr::null_mut(),
+            gauge_val: 0.0,
+            gauge_available: false,
+            gauge_muted: false,
+            gauge_hovered: false,
+            gauge_dragging: false,
+            gauge_is_amber: kind == "brightness",
+            val_lbl: ptr::null_mut(),
+            mute_btn: ptr::null_mut(),
 
             vol_state: VolumeState {
                 pct: 100,
@@ -806,335 +1220,227 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
                 available: false,
             },
             mix_card: None,
-            cards: Vec::new(),
             outputs: Vec::new(),
-            vol_scale: ptr::null_mut(),
-            vol_val_lbl: ptr::null_mut(),
-            mute_btn: ptr::null_mut(),
-            out_combo: ptr::null_mut(),
 
             ddc_bus: String::new(),
             ddc_name: String::new(),
             ddc_bright_max: 100,
-            ddc_contrast_max: 100,
-            ddc_bright_scale: ptr::null_mut(),
-            ddc_bright_lbl: ptr::null_mut(),
-            ddc_contrast_row: ptr::null_mut(),
-            ddc_contrast_scale: ptr::null_mut(),
-            ddc_contrast_lbl: ptr::null_mut(),
-            ddc_status_lbl: ptr::null_mut(),
-            ddc_rescan_btn: ptr::null_mut(),
             ddc_probe_busy: Arc::new(AtomicBool::new(false)),
             ddc_probe_result: Arc::new(Mutex::new(None)),
             ddc_pending_bright: Arc::new(Mutex::new(None)),
-            ddc_pending_contrast: Arc::new(Mutex::new(None)),
             ddc_writer_running: Arc::new(AtomicBool::new(false)),
 
-            net_pill: ptr::null_mut(),
+            net_dot: ptr::null_mut(),
             net_iface_lbl: ptr::null_mut(),
             net_ip_lbl: ptr::null_mut(),
-            net_gw_lbl: ptr::null_mut(),
             net_dns_lbl: ptr::null_mut(),
             net_rate_lbl: ptr::null_mut(),
             last_net: None,
 
-            yy_pill: ptr::null_mut(),
+            yy_dot: ptr::null_mut(),
             yy_switch: ptr::null_mut(),
-            yy_mic_lbl: ptr::null_mut(),
             yy_toggling: Arc::new(AtomicBool::new(false)),
         });
 
-        match kind {
-            "sound" => {
-                let link = make_link_btn("Settings ›");
-                gtk_box_pack_start(
-                    card,
-                    make_header("ferrite-sound-symbolic", "Sound", link),
-                    0,
-                    0,
-                    0,
-                );
+        if is_menu {
+            add_class(content, "fp-menu-wrap");
+            build_context_menu(content, &mut st);
+            let st_ptr = Box::into_raw(st);
+            run_loop(st_ptr);
+        } else {
+            match kind {
+                "sound" => {
+                    add_class(content, "fp-gauge-wrap");
+                    let cards = audio::parse_cards();
+                    let (outputs, _) = audio::parse_pcm_devices(&cards);
+                    let (_has_mix, target) = audio::read_mix_target();
+                    let mix_card = target.map(|(c, _)| c).or_else(|| outputs.first().map(|p| p.card));
+                    let vol = audio::read_volume_state(mix_card);
+                    st.mix_card = mix_card;
+                    st.vol_state = vol;
+                    st.outputs = outputs;
+                    st.gauge_available = true;
+                    st.gauge_val = (vol.pct as f64) / 100.0;
+                    st.gauge_muted = vol.muted;
 
-                let cards = audio::parse_cards();
-                let (outputs, inputs) = audio::parse_pcm_devices(&cards);
-                let (_has_mix, target) = audio::read_mix_target();
-                let mix_card = target.map(|(c, _)| c).or_else(|| outputs.first().map(|p| p.card));
-                let vol = audio::read_volume_state(mix_card);
+                    let row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                    let mute_btn = gtk_button_new();
+                    add_class(mute_btn, "fp-icon-btn");
+                    st.mute_btn = mute_btn;
+                    update_mute_icon(&st);
 
-                st.cards = cards;
-                st.outputs = outputs.clone();
-                st.mix_card = mix_card;
-                st.vol_state = vol;
+                    let da = gtk_drawing_area_new();
+                    gtk_widget_set_size_request(da, 140, 28);
+                    gtk_widget_set_hexpand(da, 1);
+                    gtk_widget_add_events(
+                        da,
+                        GDK_BUTTON_PRESS_MASK
+                            | GDK_BUTTON_RELEASE_MASK
+                            | GDK_POINTER_MOTION_MASK
+                            | GDK_ENTER_NOTIFY_MASK
+                            | GDK_LEAVE_NOTIFY_MASK,
+                    );
+                    st.gauge_area = da;
 
-                // Master volume slider row
-                let vrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-                add_class(vrow, "fp-row-first");
-                let mute_btn = gtk_button_new();
-                add_class(mute_btn, "fp-icon-btn");
-                st.mute_btn = mute_btn;
-                update_sound_mute_icon(&st);
+                    let val_lbl = make_label(&format!("{}%", vol.pct), "fp-mono");
+                    gtk_widget_set_size_request(val_lbl, 34, -1);
+                    gtk_label_set_xalign(val_lbl, 1.0);
+                    st.val_lbl = val_lbl;
 
-                let vol_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
-                gtk_scale_set_draw_value(vol_scale, 0);
-                gtk_range_set_value(vol_scale, vol.pct as f64);
-                gtk_widget_set_hexpand(vol_scale, 1);
+                    gtk_box_pack_start(row, mute_btn, 0, 0, 0);
+                    gtk_box_pack_start(row, da, 1, 1, 0);
+                    gtk_box_pack_end(row, val_lbl, 0, 0, 0);
+                    gtk_box_pack_start(content, row, 0, 0, 0);
 
-                let vol_txt = if vol.muted {
-                    String::from("Muted")
-                } else {
-                    format!("{}%", vol.pct)
-                };
-                let vol_lbl = make_label(&vol_txt, "fp-mono");
-                gtk_widget_set_size_request(vol_lbl, 42, -1);
-                gtk_label_set_xalign(vol_lbl, 1.0);
-
-                gtk_box_pack_start(vrow, mute_btn, 0, 0, 0);
-                gtk_box_pack_start(vrow, vol_scale, 1, 1, 0);
-                gtk_box_pack_end(vrow, vol_lbl, 0, 0, 0);
-                gtk_box_pack_start(card, vrow, 0, 0, 0);
-
-                st.vol_scale = vol_scale;
-                st.vol_val_lbl = vol_lbl;
-
-                // Output device selector
-                let out_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-                add_class(out_box, "fp-row");
-                gtk_box_pack_start(out_box, make_label("Output Device", "fp-sub"), 0, 0, 0);
-                let combo = gtk_combo_box_text_new();
-                if outputs.is_empty() {
-                    combo_append(combo, "none", "No playback device");
-                    gtk_widget_set_sensitive(combo, 0);
-                } else {
-                    for p in &outputs {
-                        combo_append(combo, &p.spec(), &p.display_label());
-                    }
-                    let sel = target
-                        .map(|(c, d)| format!("{c},{d}"))
-                        .unwrap_or_else(|| outputs[0].spec());
-                    set_combo_id(combo, &sel);
+                    let st_ptr = Box::into_raw(st);
+                    let sv = st_ptr as *mut c_void;
+                    connect(mute_btn, "clicked", on_pop_mute_clicked as *const c_void, sv);
+                    connect(da, "draw", on_gauge_draw as *const c_void, sv);
+                    connect(da, "button-press-event", on_gauge_press as *const c_void, sv);
+                    connect(da, "button-release-event", on_gauge_release as *const c_void, sv);
+                    connect(da, "motion-notify-event", on_gauge_motion as *const c_void, sv);
+                    connect(da, "enter-notify-event", on_gauge_enter as *const c_void, sv);
+                    connect(da, "leave-notify-event", on_gauge_leave as *const c_void, sv);
+                    run_loop(st_ptr);
                 }
-                gtk_box_pack_start(out_box, combo, 0, 0, 0);
-                gtk_box_pack_start(card, out_box, 0, 0, 0);
-                st.out_combo = combo;
+                "brightness" => {
+                    add_class(content, "fp-gauge-wrap");
+                    let init_txt = if let Some((bus, name, cur, max)) = ddc::read_state_cache() {
+                        st.ddc_bus = bus;
+                        st.ddc_name = name;
+                        st.ddc_bright_max = max.max(1);
+                        let pct = ((cur as u32 * 100 + st.ddc_bright_max as u32 / 2)
+                            / st.ddc_bright_max as u32)
+                            .min(100);
+                        st.gauge_available = true;
+                        st.gauge_val = (pct as f64) / 100.0;
+                        format!("{pct}%")
+                    } else {
+                        st.gauge_available = false;
+                        "—".into()
+                    };
 
-                // Input summary
-                let mic_name = inputs
-                    .first()
-                    .map(|p| p.card_name.clone())
-                    .unwrap_or_else(|| "None detected".into());
-                let mic_lbl = make_label(&mic_name, "fp-val");
-                gtk_box_pack_start(card, make_kv_row("Microphone", mic_lbl, false), 0, 0, 0);
+                    let row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                    let ico = make_icon("ferrite-brightness-symbolic", 16);
+                    add_class(ico, if st.gauge_available { "fp-icon-amber" } else { "fp-icon-dim" });
+                    gtk_widget_set_size_request(ico, 24, 28);
 
-                let st_ptr = Box::into_raw(st);
-                let st_void = st_ptr as *mut c_void;
-                connect(link, "clicked", on_open_settings_sound as *const c_void, st_void);
-                connect(vol_scale, "value-changed", on_pop_vol_changed as *const c_void, st_void);
-                connect(mute_btn, "clicked", on_pop_mute_clicked as *const c_void, st_void);
-                connect(combo, "changed", on_pop_out_changed as *const c_void, st_void);
-                connect(combo, "notify::popup-shown", on_combo_popup_shown as *const c_void, st_void);
-                connect(combo, "popdown", on_combo_popdown as *const c_void, st_void);
-                run_popover_loop(st_ptr);
-            }
-            "brightness" => {
-                let link = make_link_btn("Settings ›");
-                gtk_box_pack_start(
-                    card,
-                    make_header("ferrite-brightness-symbolic", "Display Brightness", link),
-                    0,
-                    0,
-                    0,
-                );
+                    let da = gtk_drawing_area_new();
+                    gtk_widget_set_size_request(da, 140, 28);
+                    gtk_widget_set_hexpand(da, 1);
+                    gtk_widget_add_events(
+                        da,
+                        GDK_BUTTON_PRESS_MASK
+                            | GDK_BUTTON_RELEASE_MASK
+                            | GDK_POINTER_MOTION_MASK
+                            | GDK_ENTER_NOTIFY_MASK
+                            | GDK_LEAVE_NOTIFY_MASK,
+                    );
+                    st.gauge_area = da;
 
-                let cached = ddc::read_state_cache();
-                let (init_pct, init_status) = if let Some((bus, name, cur, max)) = cached {
-                    st.ddc_bus = bus;
-                    st.ddc_name = name.clone();
-                    st.ddc_bright_max = max.max(1);
-                    let pct = ((cur as u32 * 100 + st.ddc_bright_max as u32 / 2)
-                        / st.ddc_bright_max as u32)
-                        .min(100);
-                    (Some(pct), format!("DDC/CI · {name}"))
-                } else {
-                    (None, "Probing monitor over /dev/i2c…".into())
-                };
+                    let val_lbl = make_label(&init_txt, "fp-mono");
+                    gtk_widget_set_size_request(val_lbl, 34, -1);
+                    gtk_label_set_xalign(val_lbl, 1.0);
+                    st.val_lbl = val_lbl;
 
-                // Brightness slider
-                let brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-                add_class(brow, "fp-row-first");
-                let bico = make_icon("ferrite-brightness-symbolic", 15);
-                add_class(bico, "sh-nav-icon");
-                let bscale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
-                gtk_scale_set_draw_value(bscale, 0);
-                gtk_widget_set_hexpand(bscale, 1);
-                if let Some(p) = init_pct {
-                    gtk_range_set_value(bscale, p as f64);
-                } else {
-                    gtk_widget_set_sensitive(bscale, 0);
+                    gtk_box_pack_start(row, ico, 0, 0, 0);
+                    gtk_box_pack_start(row, da, 1, 1, 0);
+                    gtk_box_pack_end(row, val_lbl, 0, 0, 0);
+                    gtk_box_pack_start(content, row, 0, 0, 0);
+
+                    start_ddc_probe(&mut st);
+
+                    let st_ptr = Box::into_raw(st);
+                    let sv = st_ptr as *mut c_void;
+                    connect(da, "draw", on_gauge_draw as *const c_void, sv);
+                    connect(da, "button-press-event", on_gauge_press as *const c_void, sv);
+                    connect(da, "button-release-event", on_gauge_release as *const c_void, sv);
+                    connect(da, "motion-notify-event", on_gauge_motion as *const c_void, sv);
+                    connect(da, "enter-notify-event", on_gauge_enter as *const c_void, sv);
+                    connect(da, "leave-notify-event", on_gauge_leave as *const c_void, sv);
+                    run_loop(st_ptr);
                 }
-                let blbl = make_label(
-                    &init_pct.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into()),
-                    "fp-mono",
-                );
-                gtk_widget_set_size_request(blbl, 42, -1);
-                gtk_label_set_xalign(blbl, 1.0);
-                gtk_box_pack_start(brow, bico, 0, 0, 0);
-                gtk_box_pack_start(brow, bscale, 1, 1, 0);
-                gtk_box_pack_end(brow, blbl, 0, 0, 0);
-                gtk_box_pack_start(card, brow, 0, 0, 0);
+                "network" => {
+                    add_class(content, "fp-card");
+                    let top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
+                    add_class(top, "fp-row-first");
+                    let dot = make_label("●", "fp-dot-ok");
+                    let iface_lbl = make_label("—", "fp-title");
+                    let ip_lbl = make_label("—", "fp-mono");
+                    gtk_box_pack_start(top, dot, 0, 0, 0);
+                    gtk_box_pack_start(top, iface_lbl, 1, 1, 0);
+                    gtk_box_pack_end(top, ip_lbl, 0, 0, 0);
+                    gtk_box_pack_start(content, top, 0, 0, 0);
 
-                // Contrast slider (hidden until probe confirms VCP 0x12)
-                let crow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-                add_class(crow, "fp-row");
-                gtk_widget_set_no_show_all(crow, 1);
-                let clbl_k = make_label("Contrast", "fp-sub");
-                let cscale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
-                gtk_scale_set_draw_value(cscale, 0);
-                gtk_widget_set_hexpand(cscale, 1);
-                let clbl = make_label("—", "fp-mono");
-                gtk_widget_set_size_request(clbl, 42, -1);
-                gtk_label_set_xalign(clbl, 1.0);
-                gtk_box_pack_start(crow, clbl_k, 0, 0, 0);
-                gtk_box_pack_start(crow, cscale, 1, 1, 0);
-                gtk_box_pack_end(crow, clbl, 0, 0, 0);
-                gtk_box_pack_start(card, crow, 0, 0, 0);
+                    let bot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                    add_class(bot, "fp-row");
+                    let dns_lbl = make_label("—", "fp-sub");
+                    let rate_lbl = make_label("↓ 0 B/s  ↑ 0 B/s", "fp-mono-dim");
+                    gtk_box_pack_start(bot, dns_lbl, 1, 1, 0);
+                    gtk_box_pack_end(bot, rate_lbl, 0, 0, 0);
+                    gtk_box_pack_start(content, bot, 0, 0, 0);
 
-                // Footer status + Rescan button
-                let frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-                add_class(frow, "fp-row");
-                let status_lbl = make_label(&init_status, "fp-sub");
-                let rescan_btn = make_link_btn("Rescan");
-                gtk_box_pack_start(frow, status_lbl, 1, 1, 0);
-                gtk_box_pack_end(frow, rescan_btn, 0, 0, 0);
-                gtk_box_pack_start(card, frow, 0, 0, 0);
+                    st.net_dot = dot;
+                    st.net_iface_lbl = iface_lbl;
+                    st.net_ip_lbl = ip_lbl;
+                    st.net_dns_lbl = dns_lbl;
+                    st.net_rate_lbl = rate_lbl;
+                    refresh_network(&mut st);
 
-                st.ddc_bright_scale = bscale;
-                st.ddc_bright_lbl = blbl;
-                st.ddc_contrast_row = crow;
-                st.ddc_contrast_scale = cscale;
-                st.ddc_contrast_lbl = clbl;
-                st.ddc_status_lbl = status_lbl;
-                st.ddc_rescan_btn = rescan_btn;
+                    let st_ptr = Box::into_raw(st);
+                    run_loop(st_ptr);
+                }
+                _ => {
+                    // dictation
+                    add_class(content, "fp-card");
+                    let cfg = yapyap::load_config();
+                    let live = yapyap::read_live_state();
 
-                start_popover_ddc_probe(&mut st);
+                    let top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                    add_class(top, "fp-row-first");
+                    let ico = make_icon("ferrite-mic-symbolic", 15);
+                    add_class(ico, "sh-nav-icon");
+                    let ttl = make_label("YapYap", "fp-title");
+                    let dot = make_label("●", "fp-dot-muted");
+                    let sw = gtk_switch_new();
+                    gtk_switch_set_active(sw, if live.running { 1 } else { 0 });
+                    gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
+                    gtk_box_pack_start(top, ico, 0, 0, 0);
+                    gtk_box_pack_start(top, ttl, 0, 0, 0);
+                    gtk_box_pack_start(top, dot, 1, 1, 0);
+                    gtk_box_pack_end(top, sw, 0, 0, 0);
+                    gtk_box_pack_start(content, top, 0, 0, 0);
 
-                let st_ptr = Box::into_raw(st);
-                let st_void = st_ptr as *mut c_void;
-                connect(link, "clicked", on_open_settings_display as *const c_void, st_void);
-                connect(bscale, "value-changed", on_pop_bright_changed as *const c_void, st_void);
-                connect(cscale, "value-changed", on_pop_contrast_changed as *const c_void, st_void);
-                connect(rescan_btn, "clicked", on_pop_ddc_rescan as *const c_void, st_void);
-                run_popover_loop(st_ptr);
-            }
-            "network" => {
-                let pill = make_label("Checking", "fp-pill");
-                add_class(pill, "fp-pill-muted");
-                gtk_box_pack_start(
-                    card,
-                    make_header("ferrite-network-symbolic", "Network", pill),
-                    0,
-                    0,
-                    0,
-                );
+                    let bot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+                    add_class(bot, "fp-row");
+                    let chord = yapyap::format_chord_human(&cfg.hotkey_chord);
+                    let cap = make_label(&chord, "fp-keycap");
+                    let host = if cfg.local_server_enabled {
+                        cfg.local_model.clone()
+                    } else {
+                        cfg.server_url
+                            .trim_start_matches("https://")
+                            .trim_start_matches("http://")
+                            .split('/')
+                            .next()
+                            .unwrap_or("Remote")
+                            .to_string()
+                    };
+                    let host_lbl = make_label(&host, "fp-sub");
+                    gtk_label_set_ellipsize(host_lbl, 3);
+                    gtk_box_pack_start(bot, cap, 0, 0, 0);
+                    gtk_box_pack_end(bot, host_lbl, 0, 0, 0);
+                    gtk_box_pack_start(content, bot, 0, 0, 0);
 
-                let iface_lbl = make_label("—", "fp-val");
-                let ip_lbl = make_label("—", "fp-mono");
-                let gw_lbl = make_label("—", "fp-mono");
-                let dns_lbl = make_label("—", "fp-mono");
-                let rate_lbl = make_label("—", "fp-mono");
+                    st.yy_dot = dot;
+                    st.yy_switch = sw;
+                    refresh_dictation(&mut st);
 
-                gtk_box_pack_start(card, make_kv_row("Interface", iface_lbl, true), 0, 0, 0);
-                gtk_box_pack_start(card, make_kv_row("IPv4", ip_lbl, false), 0, 0, 0);
-                gtk_box_pack_start(card, make_kv_row("Gateway", gw_lbl, false), 0, 0, 0);
-                gtk_box_pack_start(card, make_kv_row("DNS", dns_lbl, false), 0, 0, 0);
-                gtk_box_pack_start(card, make_kv_row("Traffic", rate_lbl, false), 0, 0, 0);
-
-                st.net_pill = pill;
-                st.net_iface_lbl = iface_lbl;
-                st.net_ip_lbl = ip_lbl;
-                st.net_gw_lbl = gw_lbl;
-                st.net_dns_lbl = dns_lbl;
-                st.net_rate_lbl = rate_lbl;
-
-                refresh_network_popover(&mut st);
-
-                let st_ptr = Box::into_raw(st);
-                run_popover_loop(st_ptr);
-            }
-            _ => {
-                // "dictation"
-                let hdr_right = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-                let pill = make_label("Stopped", "fp-pill");
-                add_class(pill, "fp-pill-muted");
-                gtk_widget_set_valign(pill, GTK_ALIGN_CENTER);
-                let link = make_link_btn("Settings ›");
-                gtk_widget_set_valign(link, GTK_ALIGN_CENTER);
-                gtk_box_pack_start(hdr_right, pill, 0, 0, 0);
-                gtk_box_pack_start(hdr_right, link, 0, 0, 0);
-                gtk_box_pack_start(
-                    card,
-                    make_header("ferrite-mic-symbolic", "YapYap Dictation", hdr_right),
-                    0,
-                    0,
-                    0,
-                );
-
-                let cfg = yapyap::load_config();
-                let live = yapyap::read_live_state();
-
-                // Toggle row
-                let sw = gtk_switch_new();
-                gtk_switch_set_active(sw, if live.running { 1 } else { 0 });
-                let sw_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-                add_class(sw_row, "fp-row-first");
-                let sw_lbl = make_label("Voice Dictation", "fp-lbl");
-                gtk_box_pack_start(sw_row, sw_lbl, 1, 1, 0);
-                gtk_box_pack_end(sw_row, sw, 0, 0, 0);
-                gtk_box_pack_start(card, sw_row, 0, 0, 0);
-
-                // Hotkey row
-                let chord = yapyap::format_chord_human(&cfg.hotkey_chord);
-                let cap = make_label(&chord, "fp-keycap");
-                gtk_box_pack_start(card, make_kv_row("Push-to-talk", cap, false), 0, 0, 0);
-
-                // Engine mode row
-                let mode_str = if cfg.local_server_enabled {
-                    format!("Local · {}", cfg.local_model)
-                } else {
-                    let host = cfg
-                        .server_url
-                        .trim_start_matches("https://")
-                        .trim_start_matches("http://")
-                        .split('/')
-                        .next()
-                        .unwrap_or("Remote");
-                    format!("Remote · {host}")
-                };
-                let mode_lbl = make_label(&mode_str, "fp-val");
-                gtk_box_pack_start(card, make_kv_row("Backend", mode_lbl, false), 0, 0, 0);
-
-                // Active microphone row
-                let cards = audio::parse_cards();
-                let (_outs, ins) = audio::parse_pcm_devices(&cards);
-                let mic_str = if !cfg.capture_target.is_empty() {
-                    cfg.capture_target.clone()
-                } else {
-                    ins.first()
-                        .map(|p| p.card_name.clone())
-                        .unwrap_or_else(|| "Default capture".into())
-                };
-                let mic_lbl = make_label(&mic_str, "fp-val");
-                gtk_box_pack_start(card, make_kv_row("Microphone", mic_lbl, false), 0, 0, 0);
-
-                st.yy_pill = pill;
-                st.yy_switch = sw;
-                st.yy_mic_lbl = mic_lbl;
-                refresh_dictation_popover(&mut st);
-
-                let st_ptr = Box::into_raw(st);
-                let st_void = st_ptr as *mut c_void;
-                connect(link, "clicked", on_open_settings_dictation as *const c_void, st_void);
-                connect(sw, "notify::active", on_pop_yy_toggled as *const c_void, st_void);
-                run_popover_loop(st_ptr);
+                    let st_ptr = Box::into_raw(st);
+                    let sv = st_ptr as *mut c_void;
+                    connect(sw, "notify::active", on_yy_toggled as *const c_void, sv);
+                    run_loop(st_ptr);
+                }
             }
         }
     }
@@ -1142,16 +1448,101 @@ pub fn run_popover(kind_raw: &str, anchor_right: i32) {
     let _ = std::fs::remove_file(&sock_path);
 }
 
-unsafe fn run_popover_loop(st_ptr: *mut PopoverState) {
+unsafe fn build_context_menu(content: *mut c_void, st: &mut PopoverState) {
+    let st_raw = st as *mut PopoverState as *mut c_void;
     unsafe {
-        let st_void = st_ptr as *mut c_void;
+        match st.kind.as_str() {
+            "sound" => {
+                let cards = audio::parse_cards();
+                let (outputs, _) = audio::parse_pcm_devices(&cards);
+                let (_has_mix, target) = audio::read_mix_target();
+                let mix_card = target.map(|(c, _)| c).or_else(|| outputs.first().map(|p| p.card));
+                let vol = audio::read_volume_state(mix_card);
+                st.vol_state = vol;
+                st.mix_card = mix_card;
+
+                let m_item = make_menu_item(
+                    if vol.muted { "ferrite-sound-symbolic" } else { "ferrite-sound-muted-symbolic" },
+                    if vol.muted { "Unmute" } else { "Mute" },
+                    None,
+                );
+                connect(m_item, "clicked", on_menu_mute as *const c_void, st_raw);
+                gtk_box_pack_start(content, m_item, 0, 0, 0);
+
+                if !outputs.is_empty() {
+                    gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
+                    gtk_box_pack_start(content, make_label("OUTPUT", "fp-menu-sec"), 0, 0, 0);
+                    let cur_spec = target
+                        .map(|(c, d)| format!("{c},{d}"))
+                        .unwrap_or_else(|| outputs[0].spec());
+                    for p in outputs.iter().take(4) {
+                        let active = p.spec() == cur_spec;
+                        let item = make_menu_item("", &p.card_name, Some(active));
+                        let key = cstr("out-spec");
+                        let boxed = Box::into_raw(Box::new(p.spec())) as *mut c_void;
+                        g_object_set_data_full(item, key.as_ptr(), boxed, Some(drop_boxed_string));
+                        connect(item, "clicked", on_menu_select_output as *const c_void, ptr::null_mut());
+                        gtk_box_pack_start(content, item, 0, 0, 0);
+                    }
+                }
+
+                gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
+                let set_item = make_menu_item("ferrite-sound-symbolic", "Sound Settings", None);
+                connect(set_item, "clicked", on_menu_open_sound as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, set_item, 0, 0, 0);
+            }
+            "brightness" => {
+                let rescan = make_menu_item("view-refresh-symbolic", "Rescan Monitor", None);
+                connect(rescan, "clicked", on_menu_ddc_rescan as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, rescan, 0, 0, 0);
+
+                gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
+                let set_item = make_menu_item("ferrite-display-symbolic", "Display Settings", None);
+                connect(set_item, "clicked", on_menu_open_display as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, set_item, 0, 0, 0);
+            }
+            "network" => {
+                let cp = make_menu_item("ferrite-network-symbolic", "Copy IPv4", None);
+                connect(cp, "clicked", on_menu_copy_ip as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, cp, 0, 0, 0);
+
+                gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
+                let sens = make_menu_item("ferrite-sensors-symbolic", "System Sensors", None);
+                connect(sens, "clicked", on_menu_open_sensors as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, sens, 0, 0, 0);
+            }
+            _ => {
+                let live = yapyap::read_live_state();
+                let tog = make_menu_item(
+                    "ferrite-mic-symbolic",
+                    if live.running { "Stop Dictation" } else { "Start Dictation" },
+                    None,
+                );
+                connect(tog, "clicked", on_menu_yy_toggle as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, tog, 0, 0, 0);
+
+                gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
+                let set_item = make_menu_item("ferrite-shortcuts-symbolic", "Dictation Settings", None);
+                connect(set_item, "clicked", on_menu_open_dictation as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, set_item, 0, 0, 0);
+            }
+        }
+    }
+}
+
+unsafe fn run_loop(st_ptr: *mut PopoverState) {
+    unsafe {
+        let sv = st_ptr as *mut c_void;
         let window = (*st_ptr).window;
-        connect(window, "draw", on_popover_draw as *const c_void, st_void);
-        connect(window, "destroy", on_popover_destroy as *const c_void, st_void);
-        connect(window, "key-press-event", on_popover_key as *const c_void, st_void);
-        connect(window, "focus-out-event", on_popover_focus_out as *const c_void, st_void);
-        g_timeout_add(60, on_popover_tick, st_void);
-        g_timeout_add(1000, on_popover_slow_tick, st_void);
+        connect(window, "draw", on_callout_draw as *const c_void, sv);
+        connect(window, "destroy", on_popover_destroy as *const c_void, sv);
+        connect(window, "key-press-event", on_popover_key as *const c_void, sv);
+        connect(window, "focus-out-event", on_popover_focus_out as *const c_void, sv);
+        connect(window, "scroll-event", on_window_scroll as *const c_void, sv);
+        connect(window, "enter-notify-event", on_window_enter as *const c_void, sv);
+        connect(window, "leave-notify-event", on_window_leave as *const c_void, sv);
+        g_timeout_add(60, on_popover_tick, sv);
+        g_timeout_add(1000, on_popover_slow_tick, sv);
         gtk_widget_show_all(window);
         gtk_main();
         drop(Box::from_raw(st_ptr));

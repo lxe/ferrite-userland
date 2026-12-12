@@ -47,6 +47,7 @@ pub struct NetworkInfo {
     pub operstate: String,
     pub speed_mbps: Option<i32>,
     pub ipv4: String,
+    #[allow(dead_code)]
     pub gateway: String,
     pub dns: Vec<String>,
     pub rx_bytes: u64,

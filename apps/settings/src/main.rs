@@ -10,6 +10,7 @@ mod ddc;
 mod fonts;
 mod gtk;
 mod input;
+mod launcher;
 mod network;
 mod popover;
 mod system;
@@ -2447,7 +2448,12 @@ fn main() {
     let mut ntp_sync_mode = false;
     let mut ntp_server_arg: Option<String> = None;
     let mut popover_arg: Option<String> = None;
+    let mut menu_arg: Option<String> = None;
+    let mut popover_mode = popover::PopoverMode::Click;
     let mut anchor_right: i32 = 160;
+    let mut launcher_mode = false;
+    let mut wallpaper_picker_mode = false;
+    let mut toggle_icon_theme_mode = false;
     let mut ddc_probe_mode = false;
     let mut ddc_bump_arg: Option<i32> = None;
 
@@ -2460,10 +2466,22 @@ fn main() {
             }
         } else if a == "--popover" {
             popover_arg = args.next();
+        } else if a == "--menu" {
+            menu_arg = args.next();
+        } else if a == "--hover" {
+            popover_mode = popover::PopoverMode::Hover;
+        } else if a == "--hud" {
+            popover_mode = popover::PopoverMode::Hud;
         } else if a == "--anchor-right" {
             if let Some(v) = args.next().and_then(|s| s.parse::<i32>().ok()) {
                 anchor_right = v;
             }
+        } else if a == "--launcher" {
+            launcher_mode = true;
+        } else if a == "--wallpaper-picker" {
+            wallpaper_picker_mode = true;
+        } else if a == "--toggle-icon-theme" {
+            toggle_icon_theme_mode = true;
         } else if a == "--ddc-probe" {
             ddc_probe_mode = true;
         } else if a == "--ddc-bump" {
@@ -2495,9 +2513,26 @@ fn main() {
         return;
     }
 
-    // Quick tray popover mode (anchored above ferrite-bar via gtk-layer-shell)
+    if launcher_mode {
+        launcher::run_launcher();
+        return;
+    }
+    if wallpaper_picker_mode {
+        launcher::run_wallpaper_picker();
+        return;
+    }
+    if toggle_icon_theme_mode {
+        launcher::toggle_icon_theme();
+        return;
+    }
+
+    // Quick tray callout popover or right-click callout context menu
+    if let Some(kind) = menu_arg {
+        popover::run_popover(&kind, true, anchor_right, popover::PopoverMode::Click);
+        return;
+    }
     if let Some(kind) = popover_arg {
-        popover::run_popover(&kind, anchor_right);
+        popover::run_popover(&kind, false, anchor_right, popover_mode);
         return;
     }
 
