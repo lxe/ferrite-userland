@@ -1,21 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#22252e"/>
-      <stop offset="100%" stop-color="#14161c"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b3052" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#1d2029" stop-opacity="1" />
+      <stop offset="1" stop-color="#101218" stop-opacity="1" />
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
-      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
+      <stop offset="0.5" stop-color="#96c4ff" stop-opacity=".21" />
+      <stop offset="1" stop-color="#5aa0f8" stop-opacity=".23" />
+    </linearGradient>
+    <linearGradient id="face" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#96c4ff" stop-opacity="1" />
+      <stop offset="1" stop-color="#5aa0f8" stop-opacity="1" />
     </linearGradient>
   </defs>
-  <path d="M 128 8 C 214 8, 248 42, 248 128 C 248 214, 214 248, 128 248 C 42 248, 8 214, 8 128 C 8 42, 42 8, 128 8 Z"
-        fill="url(#bg)" stroke="url(#rim)" stroke-width="2.5"/>
-  
-  <path d="M 52 84 C 52 72 62 62 74 62 L 106 62 C 113 62 119 66 123 72 L 132 84 L 184 84 C 196 84 204 92 204 104 L 204 176 C 204 188 194 198 182 198 L 74 198 C 62 198 52 188 52 176 Z"
-        fill="none" stroke="#eef0f5" stroke-width="14" stroke-linejoin="round"/>
-  <path d="M 52 108 L 204 108" stroke="#eef0f5" stroke-width="10" stroke-opacity="0.35"/>
-  <rect x="74" y="76" width="38" height="10" rx="5" fill="#eb5e28"/>
-
+  <path fill="url(#tile)" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
+  <path fill="none" stroke="url(#rim)" stroke-width="1" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
+  <path fill="#5aa0f8" d="M14 42V22Q14 17 19 17H26C30 17 30 22 34 22H45Q50 22 50 27V42Z" />
+  <rect x="17" y="24" width="30" height="16" rx="3" fill="#eef0f6" />
+  <path fill="url(#face)" d="M13 32Q13 28 17 28H28C32 28 32 25.5 36 25.5H47Q51 25.5 51 30L49.5 43Q49 47 44 47H20Q15 47 14.5 43Z" />
+  <rect x="35" y="39" width="10" height="3" rx="1.5" fill="#1b3052" />
 </svg>

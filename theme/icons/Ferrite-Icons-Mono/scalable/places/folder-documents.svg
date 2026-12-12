@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="face" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity="1" />
+      <stop offset="0.333" stop-color="#d4d8e3" stop-opacity="1" />
+      <stop offset="0.667" stop-color="#adb2c0" stop-opacity="1" />
+      <stop offset="1" stop-color="#8d919e" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="panel" x2="0.18" y2="1">
+      <stop offset="0" stop-color="#adb2c0" stop-opacity=".58" />
+      <stop offset="0.5" stop-color="#252936" stop-opacity=".86" />
+      <stop offset="1" stop-color="#101218" stop-opacity=".74" />
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop offset="0" stop-color="#d4d8e3" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#adb2c0" stop-opacity="1" />
+      <stop offset="1" stop-color="#adb2c0" stop-opacity=".4" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#face)" d="M6 47V16Q6 9 13 9H23C28 9 29 15 34 15H51Q58 15 58 22V47Z" />
+  <rect x="9" y="17" width="46" height="26" rx="4" fill="#101218" />
+  <rect x="11" y="18" width="42" height="20" rx="3" fill="#eef0f6" />
+  <path fill="#101218" d="M4 29Q3.6 23 10 23H26C31 23 32 20 37 20H54Q60.4 20 60 26L58 48Q57.5 55 50 55H14Q6.5 55 6 48Z" />
+  <path fill="url(#panel)" d="M4 29Q3.6 23 10 23H26C31 23 32 20 37 20H54Q60.4 20 60 26L58 48Q57.5 55 50 55H14Q6.5 55 6 48Z" />
+  <path fill="none" stroke="url(#edge)" stroke-width="1.4" d="M4 29Q3.6 23 10 23H26C31 23 32 20 37 20H54Q60.4 20 60 26L58 48Q57.5 55 50 55H14Q6.5 55 6 48Z" />
+  <rect x="24" y="28" width="16" height="20" rx="2.5" fill="#d4d8e3" />
+  <path fill="none" stroke="#252936" stroke-width="2" d="M28 33H36M28 37H36M28 41H32" />
+</svg>

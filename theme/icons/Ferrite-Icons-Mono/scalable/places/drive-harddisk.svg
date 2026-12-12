@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop offset="0" stop-color="#252936" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#191c24" stop-opacity="1" />
+      <stop offset="1" stop-color="#101218" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
+      <stop offset="0.5" stop-color="#d4d8e3" stop-opacity=".21" />
+      <stop offset="1" stop-color="#adb2c0" stop-opacity=".23" />
+    </linearGradient>
+    <linearGradient id="face" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity="1" />
+      <stop offset="0.333" stop-color="#d4d8e3" stop-opacity="1" />
+      <stop offset="0.667" stop-color="#adb2c0" stop-opacity="1" />
+      <stop offset="1" stop-color="#8d919e" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="metal" x2="0.24" y2="1">
+      <stop offset="0" stop-color="#636773" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#252936" stop-opacity="1" />
+      <stop offset="1" stop-color="#191c24" stop-opacity="1" />
+    </linearGradient>
+  </defs>
+  <path fill="#101218" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
+  <path fill="url(#metal)" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
+  <path fill="none" stroke="url(#rim)" stroke-width="1.5" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
+  <rect x="5" y="37" width="54" height="17" rx="5" fill="#8d919e" />
+  <rect x="6" y="38" width="52" height="15" rx="4" fill="url(#tile)" />
+  <circle cx="48" cy="45.5" r="3" fill="url(#face)" />
+  <path fill="none" stroke="#eef0f6" stroke-width="3" d="M13 45.5h16" />
+  <path fill="none" stroke="#8d919e" stroke-width="2" d="M23 18H41" />
+</svg>

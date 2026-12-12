@@ -1,21 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#22252e"/>
-      <stop offset="100%" stop-color="#14161c"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b3052" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#1d2029" stop-opacity="1" />
+      <stop offset="1" stop-color="#101218" stop-opacity="1" />
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
-      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
+      <stop offset="0.5" stop-color="#96c4ff" stop-opacity=".21" />
+      <stop offset="1" stop-color="#5aa0f8" stop-opacity=".23" />
+    </linearGradient>
+    <linearGradient id="face" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#96c4ff" stop-opacity="1" />
+      <stop offset="1" stop-color="#5aa0f8" stop-opacity="1" />
     </linearGradient>
   </defs>
-  <path d="M 128 8 C 214 8, 248 42, 248 128 C 248 214, 214 248, 128 248 C 42 248, 8 214, 8 128 C 8 42, 42 8, 128 8 Z"
-        fill="url(#bg)" stroke="url(#rim)" stroke-width="2.5"/>
-  
-  <circle cx="128" cy="128" r="68" fill="none" stroke="#eef0f5" stroke-width="13"/>
-  <ellipse cx="128" cy="128" rx="34" ry="68" fill="none" stroke="#eef0f5" stroke-width="11" stroke-opacity="0.72"/>
-  <line x1="62" y1="128" x2="194" y2="128" stroke="#eef0f5" stroke-width="11" stroke-opacity="0.72"/>
-  <circle cx="164" cy="92" r="11" fill="#60a5fa"/>
-
+  <path fill="url(#tile)" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
+  <path fill="none" stroke="url(#rim)" stroke-width="1" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
+  <circle cx="32" cy="32" r="18" fill="url(#face)" />
+  <circle cx="32" cy="32" r="14" fill="#1b3052" />
+  <path fill="#eef0f6" d="M21 43L27 27 43 21 37 37Z" />
+  <path fill="#5aa0f8" d="M21 43L27 27 37 37Z" />
+  <circle cx="32" cy="32" r="2.7" fill="#101218" />
 </svg>

@@ -1,12 +1,26 @@
 [Icon Theme]
 Name=Ferrite-Icons
-Comment=Cohesive 1.75px geometric symbolic icon theme for Ferrite OS
+Comment=Ferrite OS application, file and symbolic icons
 Inherits=Adwaita,hicolor
-Directories=symbolic/actions,scalable/apps
+Directories=symbolic/actions,symbolic/places,symbolic/status,scalable/apps,scalable/places,scalable/mimetypes
 
 [symbolic/actions]
 Context=Actions
-Size=16
+Size=24
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[symbolic/places]
+Context=Places
+Size=24
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[symbolic/status]
+Context=Status
+Size=24
 MinSize=8
 MaxSize=512
 Type=Scalable
@@ -14,6 +28,20 @@ Type=Scalable
 [scalable/apps]
 Context=Applications
 Size=64
-MinSize=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[scalable/places]
+Context=Places
+Size=64
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[scalable/mimetypes]
+Context=MimeTypes
+Size=64
+MinSize=8
 MaxSize=512
 Type=Scalable

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
+      <stop offset="0.5" stop-color="#d4d8e3" stop-opacity=".21" />
+      <stop offset="1" stop-color="#adb2c0" stop-opacity=".23" />
+    </linearGradient>
+    <linearGradient id="face" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#eef0f6" stop-opacity="1" />
+      <stop offset="0.333" stop-color="#d4d8e3" stop-opacity="1" />
+      <stop offset="0.667" stop-color="#adb2c0" stop-opacity="1" />
+      <stop offset="1" stop-color="#8d919e" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="metal" x2="0.24" y2="1">
+      <stop offset="0" stop-color="#636773" stop-opacity="1" />
+      <stop offset="0.5" stop-color="#252936" stop-opacity="1" />
+      <stop offset="1" stop-color="#191c24" stop-opacity="1" />
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-15 32 15) translate(0 -1)">
+    <path fill="none" stroke="#d4d8e3" stroke-width="4" d="M24 15V12Q24 9 27 9H37Q40 9 40 12V15" />
+    <rect x="9" y="14" width="46" height="5" rx="2.5" fill="url(#face)" />
+  </g>
+  <path fill="#eef0f6" d="M19 22L28 14 36 20 43 13 49 22Z" />
+  <path fill="#101218" d="M12 21H52L49 50Q48 57 42 57H22Q16 57 15 50Z" />
+  <path fill="url(#metal)" d="M12 21H52L49 50Q48 57 42 57H22Q16 57 15 50Z" />
+  <path fill="none" stroke="url(#rim)" stroke-width="1.6" d="M12 21H52L49 50Q48 57 42 57H22Q16 57 15 50Z" />
+  <path fill="none" stroke="#d4d8e3" stroke-width="3.6" d="M23 30L24 48M32 30V48M41 30L40 48" />
+</svg>
