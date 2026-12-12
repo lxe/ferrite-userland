@@ -10,6 +10,8 @@ mod ddc;
 mod fonts;
 mod gtk;
 mod input;
+mod network;
+mod popover;
 mod system;
 mod time_ntp;
 mod yapyap;
@@ -2023,6 +2025,9 @@ extern "C" fn on_ddc_bright_changed(range: *mut c_void, data: *mut c_void) {
     let val = unsafe { gtk_range_get_value(range) }.round().max(0.0) as u16;
     let max = app.ddc_mon.as_ref().and_then(|m| m.brightness).map(|v| v.max.max(1)).unwrap_or(100);
     set_label(app.ddc_bright_lbl, &format!("{}%", (val as u32 * 100) / (max as u32)));
+    if let Some(ref m) = app.ddc_mon {
+        ddc::write_state_cache(&m.bus_path, &m.bus_name, val, max);
+    }
     app.ddc_pending_writes.insert(ddc::VCP_BRIGHTNESS, (val, Instant::now()));
 }
 
@@ -2431,11 +2436,20 @@ fn single_instance_socket_path() -> String {
 }
 
 fn main() {
+    // Arch's gdk-pixbuf2 delegates PNG/SVG decoding to libglycin; disable its Linux-namespace
+    // bubblewrap sandbox cleanly on Ferrite OS (which does not use mount/user namespaces).
+    if env::var_os("GLYCIN_DISABLE_SANDBOX").is_none() {
+        unsafe { env::set_var("GLYCIN_DISABLE_SANDBOX", "1") };
+    }
     let mut initial_page = String::from("sound");
     let mut explicit_page = false;
     let mut set_time_arg: Option<String> = None;
     let mut ntp_sync_mode = false;
     let mut ntp_server_arg: Option<String> = None;
+    let mut popover_arg: Option<String> = None;
+    let mut anchor_right: i32 = 160;
+    let mut ddc_probe_mode = false;
+    let mut ddc_bump_arg: Option<i32> = None;
 
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
@@ -2443,6 +2457,18 @@ fn main() {
             if let Some(p) = args.next() {
                 initial_page = p.to_ascii_lowercase();
                 explicit_page = true;
+            }
+        } else if a == "--popover" {
+            popover_arg = args.next();
+        } else if a == "--anchor-right" {
+            if let Some(v) = args.next().and_then(|s| s.parse::<i32>().ok()) {
+                anchor_right = v;
+            }
+        } else if a == "--ddc-probe" {
+            ddc_probe_mode = true;
+        } else if a == "--ddc-bump" {
+            if let Some(v) = args.next().and_then(|s| s.parse::<i32>().ok()) {
+                ddc_bump_arg = Some(v);
             }
         } else if a == "--set-time" {
             set_time_arg = args.next();
@@ -2454,6 +2480,25 @@ fn main() {
                 }
             }
         }
+    }
+
+    // Headless DDC/CI probe/bump helpers for ferrite-bar
+    if ddc_probe_mode {
+        let _ = ddc::probe_primary_monitor();
+        return;
+    }
+    if let Some(delta) = ddc_bump_arg {
+        if let Err(e) = ddc::bump_brightness(delta) {
+            eprintln!("ferrite-settings --ddc-bump: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    // Quick tray popover mode (anchored above ferrite-bar via gtk-layer-shell)
+    if let Some(kind) = popover_arg {
+        popover::run_popover(&kind, anchor_right);
+        return;
     }
 
     // Headless helper mode for sudo-elevated clock updates

@@ -4,12 +4,15 @@
 // live window management (click to minimize / restore, middle-click to close),
 // and right-side system tray (Dictation, Volume + wheel, Thermal, Settings, Clock).
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <cairo/cairo.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <net/if.h>
 #include <pango/pangocairo.h>
 #include <poll.h>
 #include <signal.h>
@@ -31,9 +34,9 @@
 #include "xdg-shell-client-protocol.h"
 #include "sni_tray.h"
 
-#define BAR_HEIGHT 38
+#define BAR_HEIGHT 39
 #define MAX_WINDOWS 32
-#define MAX_TRAY_ITEMS 6
+#define MAX_TRAY_ITEMS 10
 
 typedef struct {
     struct zwlr_foreign_toplevel_handle_v1 *handle;
@@ -48,6 +51,8 @@ typedef struct {
 
 typedef enum {
     TRAY_DICTATION = 0,
+    TRAY_NETWORK,
+    TRAY_BRIGHTNESS,
     TRAY_VOLUME,
     TRAY_THERMAL,
     TRAY_SETTINGS,
@@ -113,6 +118,9 @@ static bool running = true;
 // Cached telemetry state (refreshed ~1 Hz)
 static int cached_vol_pct = -1;
 static bool cached_vol_muted = false;
+static int cached_bright_pct = -1;
+static bool cached_net_up = false;
+static int cached_net_speed = -1;
 static int cached_temp_c = -1;
 static int cached_yy_state = 0; // 0=stopped, 1=running, 2=recording, 3=transcribing
 
@@ -268,8 +276,101 @@ static void read_dictation_state(void) {
     }
 }
 
+static void read_brightness(void) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    char path[256];
+    if (rt && *rt) snprintf(path, sizeof(path), "%s/ferrite-ddc.state", rt);
+    else snprintf(path, sizeof(path), "/tmp/ferrite-ddc.state");
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        cached_bright_pct = -1;
+        return;
+    }
+    char line[128];
+    int pct = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "pct=", 4) == 0) {
+            int v = atoi(line + 4);
+            if (v >= 0 && v <= 100) pct = v;
+        }
+    }
+    fclose(f);
+    cached_bright_pct = pct;
+}
+
+static void read_network(void) {
+    bool up = false;
+    int speed = -1;
+
+    // 1. Check /sys/class/net/* (standard Linux sysfs)
+    DIR *d = opendir("/sys/class/net");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            const char *name = ent->d_name;
+            if (name[0] == '.' || strcmp(name, "lo") == 0) continue;
+            if (strncmp(name, "docker", 6) == 0 || strncmp(name, "veth", 4) == 0 ||
+                strncmp(name, "br-", 3) == 0 || strncmp(name, "virbr", 5) == 0) continue;
+            char p[320], buf[32] = {0};
+            bool this_up = false;
+            snprintf(p, sizeof(p), "/sys/class/net/%s/operstate", name);
+            FILE *of = fopen(p, "r");
+            if (of) {
+                if (fgets(buf, sizeof(buf), of)) {
+                    buf[strcspn(buf, "\r\n")] = 0;
+                    if (strcmp(buf, "up") == 0) this_up = true;
+                }
+                fclose(of);
+            }
+            if (!this_up) {
+                snprintf(p, sizeof(p), "/sys/class/net/%s/carrier", name);
+                FILE *cf = fopen(p, "r");
+                if (cf) {
+                    int c = 0;
+                    if (fscanf(cf, "%d", &c) == 1 && c == 1) this_up = true;
+                    fclose(cf);
+                }
+            }
+            if (this_up) {
+                up = true;
+                snprintf(p, sizeof(p), "/sys/class/net/%s/speed", name);
+                FILE *sf = fopen(p, "r");
+                if (sf) {
+                    int sp = -1;
+                    if (fscanf(sf, "%d", &sp) == 1 && sp > 0) speed = sp;
+                    fclose(sf);
+                }
+                break;
+            }
+        }
+        closedir(d);
+    }
+
+    // 2. Fallback via getifaddrs() (Ferrite OS kernel exposes IPv4 interfaces directly)
+    if (!up) {
+        struct ifaddrs *ifap = NULL;
+        if (getifaddrs(&ifap) == 0 && ifap) {
+            for (struct ifaddrs *ifa = ifap; ifa; ifa = ifa->ifa_next) {
+                if (!ifa->ifa_name || !ifa->ifa_addr) continue;
+                if (strcmp(ifa->ifa_name, "lo") == 0) continue;
+                if ((ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
+                if (ifa->ifa_addr->sa_family == AF_INET) {
+                    up = true;
+                    break;
+                }
+            }
+            freeifaddrs(ifap);
+        }
+    }
+
+    cached_net_up = up;
+    cached_net_speed = speed;
+}
+
 static void refresh_telemetry(void) {
     read_volume();
+    read_brightness();
+    read_network();
     read_cpu_temp();
     read_dictation_state();
 }
@@ -312,6 +413,7 @@ static void draw_counter_logo(cairo_t *cr, double cx, double cy, double s) {
 
 static void draw_speaker_icon(cairo_t *cr, double x, double cy, bool muted) {
     cairo_save(cr);
+    cairo_new_path(cr);
     cairo_set_line_width(cr, 1.35);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
@@ -334,16 +436,108 @@ static void draw_speaker_icon(cairo_t *cr, double x, double cy, bool muted) {
         cairo_line_to(cr, x + 9.0, cy + 2.4);
         cairo_stroke(cr);
     } else {
+        cairo_new_sub_path(cr);
         cairo_arc(cr, x + 7.2, cy, 3.0, -0.75, 0.75);
         cairo_stroke(cr);
+        cairo_new_sub_path(cr);
         cairo_arc(cr, x + 7.2, cy, 5.4, -0.75, 0.75);
         cairo_stroke(cr);
     }
     cairo_restore(cr);
 }
 
+static void draw_sun_icon(cairo_t *cr, double cx, double cy) {
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_set_line_width(cr, 1.35);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
+    cairo_arc(cr, cx, cy, 2.7, 0, 2 * M_PI);
+    cairo_stroke(cr);
+    for (int i = 0; i < 8; i++) {
+        double a = i * (M_PI / 4.0);
+        double ca = cos(a), sa = sin(a);
+        cairo_move_to(cr, cx + ca * 4.5, cy + sa * 4.5);
+        cairo_line_to(cr, cx + ca * 6.0, cy + sa * 6.0);
+        cairo_stroke(cr);
+    }
+    cairo_restore(cr);
+}
+
+static void draw_network_icon(cairo_t *cr, double cx, double cy, bool up) {
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_set_line_width(cr, 1.35);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (up) cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
+    else cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.65);
+
+    // Crisp wired/ethernet topology icon (two linked nodes + bus line)
+    cairo_move_to(cr, cx - 5.5, cy + 1.5);
+    cairo_line_to(cr, cx + 5.5, cy + 1.5);
+    cairo_move_to(cr, cx, cy - 2.0);
+    cairo_line_to(cr, cx, cy + 1.5);
+    cairo_move_to(cr, cx - 3.6, cy + 1.5);
+    cairo_line_to(cr, cx - 3.6, cy + 3.6);
+    cairo_move_to(cr, cx + 3.6, cy + 1.5);
+    cairo_line_to(cr, cx + 3.6, cy + 3.6);
+    cairo_stroke(cr);
+
+    // Top node
+    cairo_rectangle(cr, cx - 2.2, cy - 5.6, 4.4, 3.6);
+    cairo_stroke(cr);
+    // Bottom-left & bottom-right nodes
+    cairo_rectangle(cr, cx - 5.4, cy + 3.6, 3.6, 2.8);
+    cairo_rectangle(cr, cx + 1.8, cy + 3.6, 3.6, 2.8);
+    cairo_stroke(cr);
+
+    // Status dot (top-right corner)
+    cairo_new_path(cr);
+    if (up) cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.95);
+    else cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.90);
+    cairo_arc(cr, cx + 5.5, cy - 4.2, 2.0, 0, 2 * M_PI);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
+static void draw_mic_icon(cairo_t *cr, double cx, double cy, int yy_state) {
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_set_line_width(cr, 1.35);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (yy_state == 2) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 1.0);
+    else if (yy_state == 3) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 1.0);
+    else if (yy_state == 1) cairo_set_source_rgba(cr, 0.88, 0.90, 0.93, 0.95);
+    else cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.75);
+
+    // Capsule (rounded vertical rect)
+    double cw = 4.2, ch = 6.8;
+    double x0 = cx - cw * 0.5, y0 = cy - 5.4;
+    double r = cw * 0.5;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, cx, y0 + r, r, M_PI, 2 * M_PI);
+    cairo_line_to(cr, x0 + cw, y0 + ch - r);
+    cairo_arc(cr, cx, y0 + ch - r, r, 0, M_PI);
+    cairo_close_path(cr);
+    cairo_stroke(cr);
+
+    // Cradle arc + stand
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, cy - 0.6, 4.3, 0.15, M_PI - 0.15);
+    cairo_stroke(cr);
+    cairo_move_to(cr, cx, cy + 3.7);
+    cairo_line_to(cr, cx, cy + 5.8);
+    cairo_move_to(cr, cx - 2.6, cy + 5.8);
+    cairo_line_to(cr, cx + 2.6, cy + 5.8);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
 static void draw_sliders_icon(cairo_t *cr, double cx, double cy) {
     cairo_save(cr);
+    cairo_new_path(cr);
     cairo_set_line_width(cr, 1.35);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
@@ -560,6 +754,7 @@ static void render(void) {
             cairo_fill(cr);
         }
         // Colored thermal dot
+        cairo_new_path(cr);
         if (cached_temp_c >= 85) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.95);
         else if (cached_temp_c >= 70) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.95);
         else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.90);
@@ -569,12 +764,14 @@ static void render(void) {
         rx -= 4.0;
     }
 
-    // Volume pill (live + scroll wheel)
-    if (cached_vol_pct >= 0) {
+    // Volume pill (always visible; live % + scroll wheel + Sound popover)
+    {
         char vb[24];
-        if (cached_vol_muted) snprintf(vb, sizeof(vb), "Muted");
+        bool has_vol = (cached_vol_pct >= 0);
+        if (!has_vol) vb[0] = 0;
+        else if (cached_vol_muted) snprintf(vb, sizeof(vb), "Muted");
         else snprintf(vb, sizeof(vb), "%d%%", cached_vol_pct);
-        double vw = measure_text(layout, f_tray, vb) + 32.0;
+        double vw = has_vol ? (measure_text(layout, f_tray, vb) + 32.0) : 30.0;
         rx -= vw;
         bool v_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, vw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_VOLUME, "", rx, py, vw, ph, true };
@@ -583,31 +780,76 @@ static void render(void) {
             cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
             cairo_fill(cr);
         }
-        draw_speaker_icon(cr, rx + 8.0, cy, cached_vol_muted);
-        draw_text_ellip(cr, layout, f_tray, vb, rx + 25.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
+        draw_speaker_icon(cr, rx + 8.0, cy, has_vol && cached_vol_muted);
+        if (has_vol) {
+            draw_text_ellip(cr, layout, f_tray, vb, rx + 25.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
+        }
         rx -= 4.0;
     }
 
-    // Dictation (YapYap) status pill
-    if (cached_yy_state > 0) {
-        const char *dlbl = (cached_yy_state == 2) ? "REC" :
-                           (cached_yy_state == 3) ? "…" : "Mic";
-        double dw = measure_text(layout, f_tray, dlbl) + 24.0;
+    // Display Brightness pill (always visible; DDC/CI % + scroll wheel + Brightness popover)
+    {
+        char bb[24];
+        bool has_b = (cached_bright_pct >= 0);
+        if (has_b) snprintf(bb, sizeof(bb), "%d%%", cached_bright_pct);
+        else bb[0] = 0;
+        double bw = has_b ? (measure_text(layout, f_tray, bb) + 30.0) : 30.0;
+        rx -= bw;
+        bool b_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, bw, ph);
+        tray[n_tray++] = (TrayItem){ TRAY_BRIGHTNESS, "", rx, py, bw, ph, true };
+        if (b_hov) {
+            squircle_path(cr, rx, py, bw, ph, 8.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            cairo_fill(cr);
+        }
+        draw_sun_icon(cr, has_b ? (rx + 14.0) : (rx + bw * 0.5), cy);
+        if (has_b) {
+            draw_text_ellip(cr, layout, f_tray, bb, rx + 24.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
+        }
+        rx -= 4.0;
+    }
+
+    // Network pill (always visible; live carrier status dot + Network popover)
+    {
+        double nw = 30.0;
+        rx -= nw;
+        bool n_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, nw, ph);
+        tray[n_tray++] = (TrayItem){ TRAY_NETWORK, "", rx, py, nw, ph, true };
+        if (n_hov) {
+            squircle_path(cr, rx, py, nw, ph, 8.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            cairo_fill(cr);
+        }
+        draw_network_icon(cr, rx + nw * 0.5, cy, cached_net_up);
+        rx -= 4.0;
+    }
+
+    // Microphone / YapYap Dictation pill (always visible; mic icon + state dot + Dictation popover)
+    {
+        bool show_txt = (cached_yy_state == 2 || cached_yy_state == 3);
+        const char *dlbl = (cached_yy_state == 2) ? "REC" : "…";
+        double dw = show_txt ? (measure_text(layout, f_tray, dlbl) + 30.0) : 30.0;
         rx -= dw;
         bool d_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, dw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_DICTATION, "", rx, py, dw, ph, true };
-        squircle_path(cr, rx, py, dw, ph, 8.0);
-        if (cached_yy_state == 2) cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.22);
-        else if (d_hov) cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
-        else cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.04);
-        cairo_fill(cr);
-        if (cached_yy_state == 2) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 1.0);
-        else if (cached_yy_state == 3) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 1.0);
-        else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.95);
-        cairo_arc(cr, rx + 9.5, cy, 3.0, 0, 2 * M_PI);
-        cairo_fill(cr);
-        draw_text_ellip(cr, layout, f_tray, dlbl, rx + 16.5, cy, 0, 0.933, 0.941, 0.961, 0.92);
-        rx -= 6.0;
+        if (cached_yy_state == 2 || d_hov) {
+            squircle_path(cr, rx, py, dw, ph, 8.0);
+            if (cached_yy_state == 2) cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.22);
+            else cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            cairo_fill(cr);
+        }
+        double mic_cx = show_txt ? (rx + 13.5) : (rx + dw * 0.5);
+        draw_mic_icon(cr, mic_cx, cy, cached_yy_state);
+        if (!show_txt && cached_yy_state == 1) {
+            cairo_new_path(cr);
+            cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.95);
+            cairo_arc(cr, mic_cx + 6.0, cy - 4.5, 2.0, 0, 2 * M_PI);
+            cairo_fill(cr);
+        }
+        if (show_txt) {
+            draw_text_ellip(cr, layout, f_tray, dlbl, rx + 23.0, cy, 0, 0.933, 0.941, 0.961, 0.95);
+        }
+        rx -= 4.0;
     }
 
     // ---- 2b. StatusNotifierItem (SNI) App Tray Icons ----
@@ -1315,13 +1557,30 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
         return;
     }
 
-    // 3. Built-in System Tray pills
+    // 3. Built-in System Tray pills (left-click opens Ferrite-Dark Rust quick popover)
     if (button == BTN_LEFT) {
         for (int i = 0; i < n_tray; i++) {
             if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
+            int anchor_r = (int)llround((double)logical_w - (tray[i].x + tray[i].w * 0.5));
+            if (anchor_r < 12) anchor_r = 12;
+            char cmd[128];
             switch (tray[i].kind) {
-                case TRAY_DICTATION: spawn_cmd("ferrite-settings --page dictation"); break;
-                case TRAY_VOLUME:    spawn_cmd("ferrite-settings --page sound"); break;
+                case TRAY_DICTATION:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover dictation --anchor-right %d", anchor_r);
+                    spawn_cmd(cmd);
+                    break;
+                case TRAY_NETWORK:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover network --anchor-right %d", anchor_r);
+                    spawn_cmd(cmd);
+                    break;
+                case TRAY_BRIGHTNESS:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d", anchor_r);
+                    spawn_cmd(cmd);
+                    break;
+                case TRAY_VOLUME:
+                    snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d", anchor_r);
+                    spawn_cmd(cmd);
+                    break;
                 case TRAY_THERMAL:   spawn_cmd("ferrite-settings --page sensors"); break;
                 case TRAY_SETTINGS:  spawn_cmd("ferrite-settings"); break;
                 case TRAY_CLOCK:     spawn_cmd("ferrite-settings --page time"); break;
@@ -1344,9 +1603,13 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t a
         }
     }
     for (int i = 0; i < n_tray; i++) {
-        if (tray[i].kind == TRAY_VOLUME &&
-            hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) {
+        if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
+        if (tray[i].kind == TRAY_VOLUME) {
             bump_volume(dv < 0 ? 5 : -5);
+            return;
+        }
+        if (tray[i].kind == TRAY_BRIGHTNESS) {
+            spawn_cmd(dv < 0 ? "ferrite-settings --ddc-bump 5" : "ferrite-settings --ddc-bump -5");
             return;
         }
     }
@@ -1489,6 +1752,7 @@ int main(void) {
     wl_surface_commit(surface);
 
     refresh_telemetry();
+    spawn_cmd("ferrite-settings --ddc-probe");
     sni_tray_init(on_sni_change, on_sni_menu_ready);
     int wl_fd = wl_display_get_fd(display);
     time_t last_poll = time(NULL);

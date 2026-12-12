@@ -4,6 +4,7 @@ export PATH="$HOME/.local/bin:$PATH"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-$XDG_DATA_HOME:/usr/local/share:/usr/share}"
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
+export GLYCIN_DISABLE_SANDBOX=1
 if [ -r "$HOME/.config/ferrite/font-smoothing.env" ]; then
   . "$HOME/.config/ferrite/font-smoothing.env"
 fi
@@ -33,6 +34,11 @@ if [ -n "$WALL" ]; then
   swaybg -i "$WALL" -m fill >/dev/null 2>&1 &
 else
   swaybg -c '#0e1015' >/dev/null 2>&1 &
+fi
+# Ensure D-Bus session bus is active before bar & apps start (for SNI tray & portals)
+if command -v ferrite-session >/dev/null 2>&1; then
+  BUS_ADDR=$(ferrite-session ensure-dbus 2>/dev/null || true)
+  [ -n "$BUS_ADDR" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
 fi
 /etc/xdg/labwc/ferrite-bar >/dev/null 2>&1 &
 command -v ferrite-session >/dev/null 2>&1 && ferrite-session run >/dev/null 2>&1 &

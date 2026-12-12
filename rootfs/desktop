@@ -34,6 +34,7 @@ if [ -r "$HOME/.config/ferrite/font-smoothing.env" ]; then
   . "$HOME/.config/ferrite/font-smoothing.env"
 fi
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
+export GLYCIN_DISABLE_SANDBOX=1
 export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=24
 export ELECTRON_OZONE_PLATFORM_HINT=wayland

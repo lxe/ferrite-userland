@@ -101,6 +101,27 @@ pub const GDK_KEY_Q: u32 = 0x0071;
 pub const GDK_KEY_W: u32 = 0x0077;
 pub const GDK_KEY_F: u32 = 0x0066;
 
+pub const GTK_LAYER_SHELL_LAYER_TOP: c_int = 2;
+pub const GTK_LAYER_SHELL_LAYER_OVERLAY: c_int = 3;
+pub const GTK_LAYER_SHELL_EDGE_LEFT: c_int = 0;
+pub const GTK_LAYER_SHELL_EDGE_RIGHT: c_int = 1;
+pub const GTK_LAYER_SHELL_EDGE_TOP: c_int = 2;
+pub const GTK_LAYER_SHELL_EDGE_BOTTOM: c_int = 3;
+pub const GTK_LAYER_SHELL_KEYBOARD_MODE_NONE: c_int = 0;
+pub const GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE: c_int = 1;
+pub const GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND: c_int = 2;
+
+unsafe extern "C" {
+    pub fn gtk_layer_is_supported() -> c_int;
+    pub fn gtk_layer_init_for_window(window: *mut c_void);
+    pub fn gtk_layer_set_layer(window: *mut c_void, layer: c_int);
+    pub fn gtk_layer_set_anchor(window: *mut c_void, edge: c_int, anchor: c_int);
+    pub fn gtk_layer_set_margin(window: *mut c_void, edge: c_int, margin: c_int);
+    pub fn gtk_layer_set_exclusive_zone(window: *mut c_void, zone: c_int);
+    pub fn gtk_layer_set_keyboard_mode(window: *mut c_void, mode: c_int);
+    pub fn gtk_layer_set_namespace(window: *mut c_void, ns: *const c_char);
+}
+
 unsafe extern "C" {
     pub fn g_set_prgname(prgname: *const c_char);
     pub fn g_set_application_name(name: *const c_char);

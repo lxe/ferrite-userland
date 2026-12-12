@@ -7,7 +7,7 @@ arch=('x86_64')
 url='https://github.com/lxe/ferrite-userland'
 license=('MIT')
 options=('!debug')
-depends=('gtk3' 'cairo' 'pango' 'glib2' 'alsa-utils')
+depends=('gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'glib2' 'alsa-utils')
 makedepends=('rust' 'cargo')
 
 _root() {

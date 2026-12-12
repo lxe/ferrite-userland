@@ -163,6 +163,9 @@ pub fn probe_primary_monitor() -> Option<DdcMonitor> {
             let volume = get_vcp(&bus_path, VCP_AUDIO_VOLUME).ok();
             let color_preset = get_vcp(&bus_path, VCP_COLOR_PRESET).ok();
             let input_source = get_vcp(&bus_path, VCP_INPUT_SOURCE).ok();
+            if let Some(b) = brightness {
+                write_state_cache(&bus_path, &bus_name, b.current, b.max);
+            }
             return Some(DdcMonitor {
                 bus_path,
                 bus_name,
@@ -176,6 +179,72 @@ pub fn probe_primary_monitor() -> Option<DdcMonitor> {
         }
     }
     None
+}
+
+pub fn state_cache_path() -> String {
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        if !rt.is_empty() {
+            return format!("{rt}/ferrite-ddc.state");
+        }
+    }
+    "/tmp/ferrite-ddc.state".into()
+}
+
+pub fn write_state_cache(bus_path: &str, bus_name: &str, current: u16, max: u16) {
+    let pct = if max > 0 {
+        ((current as u32 * 100 + (max as u32 / 2)) / max as u32).min(100)
+    } else {
+        0
+    };
+    let path = state_cache_path();
+    let tmp = format!("{path}.tmp");
+    let body = format!("pct={pct}\ncurrent={current}\nmax={max}\nbus={bus_path}\nname={bus_name}\n");
+    if fs::write(&tmp, body).is_ok() {
+        let _ = fs::rename(&tmp, &path);
+    }
+}
+
+pub fn read_state_cache() -> Option<(String, String, u16, u16)> {
+    let text = fs::read_to_string(state_cache_path()).ok()?;
+    let mut bus = String::new();
+    let mut name = String::new();
+    let mut current: Option<u16> = None;
+    let mut max: Option<u16> = None;
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("bus=") {
+            bus = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("name=") {
+            name = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("current=") {
+            current = v.trim().parse().ok();
+        } else if let Some(v) = line.strip_prefix("max=") {
+            max = v.trim().parse().ok();
+        }
+    }
+    if !bus.is_empty() {
+        Some((bus, name, current?, max?))
+    } else {
+        None
+    }
+}
+
+/// Adjust monitor DDC/CI brightness by `delta_pct` (-100..+100) and update the runtime cache.
+pub fn bump_brightness(delta_pct: i32) -> Result<u16, String> {
+    let (bus, name, cur, max) = if let Some(c) = read_state_cache() {
+        c
+    } else if let Some(mon) = probe_primary_monitor() {
+        let b = mon.brightness.ok_or_else(|| "monitor has no brightness VCP".to_string())?;
+        (mon.bus_path, mon.bus_name, b.current, b.max)
+    } else {
+        return Err("no DDC/CI monitor detected".into());
+    };
+    let max_i = max.max(1) as i32;
+    let cur_pct = ((cur as i32 * 100 + max_i / 2) / max_i).clamp(0, 100);
+    let new_pct = (cur_pct + delta_pct).clamp(0, 100);
+    let new_val = ((new_pct * max_i + 50) / 100).clamp(0, max_i) as u16;
+    set_vcp(&bus, VCP_BRIGHTNESS, new_val)?;
+    write_state_cache(&bus, &name, new_val, max);
+    Ok(new_pct as u16)
 }
 
 pub fn color_preset_choices() -> &'static [(u16, &'static str)] {

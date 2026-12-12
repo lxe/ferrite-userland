@@ -1,4 +1,5 @@
-export PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/bin"
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/bin"
+export GLYCIN_DISABLE_SANDBOX=1
 setopt NO_BEEP INTERACTIVE_COMMENTS APPEND_HISTORY
 unsetopt PROMPT_SP
 HISTFILE=~/.zsh_history HISTSIZE=10000 SAVEHIST=10000
