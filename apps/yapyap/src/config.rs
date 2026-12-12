@@ -59,6 +59,16 @@ pub fn config_path() -> PathBuf {
     PathBuf::from(home).join(".config").join("yapyap").join("config.toml")
 }
 
+pub fn ferrite_dictation_config_path() -> PathBuf {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("ferrite").join("dictation.toml");
+        }
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| "/home/lxe".into());
+    PathBuf::from(home).join(".config").join("ferrite").join("dictation.toml")
+}
+
 pub fn runtime_dir() -> PathBuf {
     if let Ok(d) = env::var("XDG_RUNTIME_DIR") {
         if !d.is_empty() {
@@ -148,11 +158,38 @@ fn parse_string_array(val: &str) -> Vec<String> {
 }
 
 pub fn load_config() -> Config {
-    let path = config_path();
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Config::default();
+    let mut cfg = match fs::read_to_string(config_path()) {
+        Ok(raw) => parse_config(&raw),
+        Err(_) => Config::default(),
     };
-    parse_config(&raw)
+    if let Ok(fraw) = fs::read_to_string(ferrite_dictation_config_path()) {
+        for line in fraw.lines() {
+            let cleaned = strip_inline_comment(line);
+            if cleaned.is_empty() || (cleaned.starts_with('[') && cleaned.ends_with(']')) {
+                continue;
+            }
+            let Some((k, v)) = cleaned.split_once('=') else { continue };
+            match (k.trim(), v.trim()) {
+                ("autostart", val) => cfg.autostart = val == "true",
+                ("local_server", val) => cfg.local_server_enabled = val == "true",
+                ("local_port", val) => {
+                    if let Ok(n) = val.parse::<u16>() {
+                        if n >= 1024 {
+                            cfg.local_server_port = n;
+                        }
+                    }
+                }
+                ("local_model", val) => {
+                    let m = unquote(val);
+                    if !m.is_empty() {
+                        cfg.local_model = m;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    cfg
 }
 
 pub fn parse_config(raw: &str) -> Config {
@@ -263,7 +300,7 @@ pub fn save_config(cfg: &Config) -> std::io::Result<()> {
     }
     let chord_items: Vec<String> = cfg.hotkey_chord.iter().map(|k| toml_escape(k)).collect();
     let content = format!(
-        "# Yap Yap client settings (Ferrite OS & lxe/yapyap compatible)\n\
+        "# Yap Yap client settings (strict lxe/yapyap schema)\n\
          \n\
          [server]\n\
          url = {}\n\
@@ -286,13 +323,7 @@ pub fn save_config(cfg: &Config) -> std::io::Result<()> {
          \n\
          [ducking]\n\
          enabled = {}\n\
-         volume = {:.2}\n\
-         \n\
-         [ferrite]\n\
-         autostart = {}\n\
-         local_server = {}\n\
-         local_port = {}\n\
-         local_model = {}\n",
+         volume = {:.2}\n",
         toml_escape(cfg.server_url.trim_end_matches('/')),
         toml_escape(&cfg.server_token),
         toml_escape(&cfg.server_language),
@@ -306,12 +337,26 @@ pub fn save_config(cfg: &Config) -> std::io::Result<()> {
         cfg.output_burst_pause_ms,
         cfg.ducking_enabled,
         cfg.ducking_volume,
+    );
+    fs::write(&path, content)?;
+    let fpath = ferrite_dictation_config_path();
+    if let Some(parent) = fpath.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let fcontent = format!(
+        "# Ferrite OS dictation runtime settings\n\
+         \n\
+         [ferrite]\n\
+         autostart = {}\n\
+         local_server = {}\n\
+         local_port = {}\n\
+         local_model = {}\n",
         cfg.autostart,
         cfg.local_server_enabled,
         cfg.local_server_port,
         toml_escape(&cfg.local_model),
     );
-    fs::write(&path, content)
+    fs::write(&fpath, fcontent)
 }
 
 pub fn write_status(active: bool, recording: bool, transcribing: bool, last_text: &str, last_error: &str) {

@@ -462,15 +462,19 @@ pub fn init_ferrite_icon_paths() {
         let mut dirs: Vec<std::path::PathBuf> = Vec::new();
         if let Ok(home) = std::env::var("HOME") {
             dirs.push(std::path::PathBuf::from(&home).join(".local/share/icons/Ferrite-Icons/symbolic/actions"));
+            dirs.push(std::path::PathBuf::from(&home).join(".local/share/icons/Ferrite-Icons/scalable/apps"));
         }
         dirs.push(std::path::PathBuf::from("/usr/share/icons/Ferrite-Icons/symbolic/actions"));
+        dirs.push(std::path::PathBuf::from("/usr/share/icons/Ferrite-Icons/scalable/apps"));
         // Also support running straight from a source build checkout
         if let Ok(exe) = std::env::current_exe() {
             if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
                 dirs.push(root.join("theme/icons/Ferrite-Icons/symbolic/actions"));
+                dirs.push(root.join("theme/icons/Ferrite-Icons/scalable/apps"));
             }
         }
         dirs.push(std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../theme/icons/Ferrite-Icons/symbolic/actions")));
+        dirs.push(std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../theme/icons/Ferrite-Icons/scalable/apps")));
         for d in dirs.into_iter().rev() {
             if d.is_dir() {
                 let c = cstr(&d.to_string_lossy());
@@ -735,7 +739,7 @@ extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_voi
             let pat = cairo_pattern_create_linear(0.0, 0.5, 0.0, ah - 0.5);
             cairo_pattern_add_color_stop_rgba(pat, 0.0, b_top.0, b_top.1, b_top.2, b_top.3 * alpha_mul);
             cairo_pattern_add_color_stop_rgba(pat, 0.32, b_base.0, b_base.1, b_base.2, b_base.3 * alpha_mul);
-            cairo_pattern_add_color_stop_rgba(pat, 1.0, b_base.0, b_base.1, b_base.2, b_base.3 * 0.85 * alpha_mul);
+            cairo_pattern_add_color_stop_rgba(pat, 1.0, b_base.0, b_base.1, b_base.2, b_base.3 * alpha_mul);
             cairo_set_source(cr, pat);
             cairo_set_line_width(cr, 1.0);
             cairo_stroke(cr);

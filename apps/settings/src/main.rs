@@ -58,7 +58,6 @@ window.ferrite-settings.background {
 
 .sh-about-hero {
   padding: 20px 22px;
-  margin-bottom: 18px;
 }
 
 .sh-about-name {
@@ -3460,6 +3459,7 @@ fn main() {
 
         let time_hero = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
         add_class(time_hero, "sh-about-hero");
+        gtk_widget_set_margin_bottom(time_hero, 18);
         attach_squircle(time_hero, SquircleKind::Card);
         let time_ico = make_icon("ferrite-clock-symbolic", 36);
         let time_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
@@ -3601,6 +3601,7 @@ fn main() {
 
         let about_hero = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
         add_class(about_hero, "sh-about-hero");
+        gtk_widget_set_margin_bottom(about_hero, 18);
         attach_squircle(about_hero, SquircleKind::Card);
         let hero_ico = make_icon("ferrite-os", 48);
         let hero_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);

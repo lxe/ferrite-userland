@@ -126,6 +126,16 @@ pub fn config_path() -> PathBuf {
     PathBuf::from(home).join(".config").join("yapyap").join("config.toml")
 }
 
+pub fn ferrite_dictation_config_path() -> PathBuf {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("ferrite").join("dictation.toml");
+        }
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| "/home/lxe".into());
+    PathBuf::from(home).join(".config").join("ferrite").join("dictation.toml")
+}
+
 pub fn runtime_dir() -> PathBuf {
     if let Ok(d) = env::var("XDG_RUNTIME_DIR") {
         if !d.is_empty() {
@@ -536,6 +546,27 @@ pub fn load_config() -> YapYapConfig {
             _ => {}
         }
     }
+    if let Ok(fraw) = fs::read_to_string(ferrite_dictation_config_path()) {
+        for line in fraw.lines() {
+            let cleaned = strip_comment(line);
+            if cleaned.is_empty() || (cleaned.starts_with('[') && cleaned.ends_with(']')) { continue }
+            let Some((k, v)) = cleaned.split_once('=') else { continue };
+            match (k.trim(), v.trim()) {
+                ("autostart", val) => cfg.autostart = val == "true",
+                ("local_server", val) => cfg.local_server_enabled = val == "true",
+                ("local_port", val) => {
+                    if let Ok(n) = val.parse::<u16>() {
+                        if n >= 1024 { cfg.local_server_port = n; }
+                    }
+                }
+                ("local_model", val) => {
+                    let m = unquote(val);
+                    if !m.is_empty() { cfg.local_model = m; }
+                }
+                _ => {}
+            }
+        }
+    }
     cfg
 }
 
@@ -562,7 +593,7 @@ pub fn save_config(cfg: &YapYapConfig) -> Result<(), String> {
     }
     let chord: Vec<String> = cfg.hotkey_chord.iter().map(|k| toml_esc(k)).collect();
     let content = format!(
-        "# YapYap client settings (Ferrite OS & lxe/yapyap compatible)\n\
+        "# YapYap client settings (strict lxe/yapyap schema)\n\
          \n\
          [server]\n\
          url = {}\n\
@@ -585,13 +616,7 @@ pub fn save_config(cfg: &YapYapConfig) -> Result<(), String> {
          \n\
          [ducking]\n\
          enabled = {}\n\
-         volume = {:.2}\n\
-         \n\
-         [ferrite]\n\
-         autostart = {}\n\
-         local_server = {}\n\
-         local_port = {}\n\
-         local_model = {}\n",
+         volume = {:.2}\n",
         toml_esc(cfg.server_url.trim_end_matches('/')),
         toml_esc(&cfg.server_token),
         toml_esc(&cfg.server_language),
@@ -605,15 +630,31 @@ pub fn save_config(cfg: &YapYapConfig) -> Result<(), String> {
         cfg.output_burst_pause_ms,
         cfg.ducking_enabled,
         cfg.ducking_volume,
-        cfg.autostart,
-        cfg.local_server_enabled,
-        cfg.local_server_port,
-        toml_esc(&cfg.local_model),
     );
     fs::write(&path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
     if !cfg.server_token.is_empty() {
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
+    // Store Ferrite-specific dictation options separately so ~/.config/yapyap/config.toml
+    // stays 100% compatible with upstream lxe/yapyap's strict section validator.
+    let fpath = ferrite_dictation_config_path();
+    if let Some(p) = fpath.parent() {
+        fs::create_dir_all(p).map_err(|e| format!("mkdir {}: {e}", p.display()))?;
+    }
+    let fcontent = format!(
+        "# Ferrite OS dictation runtime settings\n\
+         \n\
+         [ferrite]\n\
+         autostart = {}\n\
+         local_server = {}\n\
+         local_port = {}\n\
+         local_model = {}\n",
+        cfg.autostart,
+        cfg.local_server_enabled,
+        cfg.local_server_port,
+        toml_esc(&cfg.local_model),
+    );
+    fs::write(&fpath, fcontent).map_err(|e| format!("write {}: {e}", fpath.display()))?;
     Ok(())
 }
 
