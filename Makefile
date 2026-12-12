@@ -119,6 +119,7 @@ install-user: build
 		"$$H/.local/share/icons/Ferrite-Icons/scalable/apps" \
 		"$$H/.local/share/ferrite" \
 		"$$H/.config/gtk-3.0" \
+		"$$H/.config/fontconfig/conf.d" \
 		"$$H/.config/labwc" \
 		"$$H/.config/foot" \
 		"$$H/.config/fuzzel" \
@@ -144,6 +145,7 @@ install-user: build
 	install -m 644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$H/.local/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
 	install -m 644 "$(ROOT)/theme/labwc/themerc" "$$H/.local/share/themes/Ferrite-Dark/openbox-3/themerc"; \
 	install -m 644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$H/.config/gtk-3.0/settings.ini"; \
+	install -m 644 "$(ROOT)/theme/fonts-fallback.conf" "$$H/.config/fontconfig/conf.d/59-ferrite-fallback.conf"; \
 	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/index.theme" "$$H/.local/share/icons/Ferrite-Icons/index.theme"; \
 	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg "$$H/.local/share/icons/Ferrite-Icons/symbolic/actions/"; \
 	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/scalable/apps/"*.svg "$$H/.local/share/icons/Ferrite-Icons/scalable/apps/"; \
@@ -199,6 +201,7 @@ install-rootfs: build
 	install -Dm644 "$(ROOT)/config/wireplumber/wireplumber.conf.d/10-ferrite.conf" "$$D/etc/wireplumber/wireplumber.conf.d/10-ferrite.conf"; \
 	install -Dm644 "$(ROOT)/config/xdg-desktop-portal/portals.conf" "$$D/etc/xdg/xdg-desktop-portal/portals.conf"; \
 	install -Dm644 "$(ROOT)/theme/fonts-local.conf" "$$D/etc/fonts/local.conf"; \
+	install -Dm644 "$(ROOT)/theme/fonts-fallback.conf" "$$D/etc/fonts/conf.d/59-ferrite-fallback.conf"; \
 	install -Dm644 "$(ROOT)/config/zshrc" "$$D/root/.zshrc"; \
 	install -Dm644 "$(ROOT)/theme/index.theme" "$$D/usr/share/themes/Ferrite-Dark/index.theme"; \
 	install -Dm644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$D/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \

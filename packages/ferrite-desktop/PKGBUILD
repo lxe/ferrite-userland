@@ -10,8 +10,9 @@ options=('!debug')
 depends=(
   'ferrite-labwc' 'ferrite-settings' 'ferrite-yapyap'
   'swaybg' 'wlr-randr' 'foot' 'fuzzel' 'thunar' 'grim' 'slurp' 'wl-clipboard'
-  'gtk3' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
-  'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono'
+  'gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
+  'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono' 'noto-fonts' 'noto-fonts-cjk'
+  'noto-fonts-emoji' 'noto-fonts-extra' 'ttf-liberation' 'ttf-nerd-fonts-symbols-common'
 )
 makedepends=('gcc' 'pkgconf' 'wayland' 'wayland-protocols' 'cairo' 'pango' 'librsvg' 'systemd-libs')
 
@@ -118,6 +119,7 @@ package() {
   install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"
   install -Dm644 "${root}/config/fuzzel.ini" "${pkgdir}/etc/xdg/fuzzel/fuzzel.ini"
   install -Dm644 "${root}/theme/fonts-local.conf" "${pkgdir}/etc/fonts/local.conf"
+  install -Dm644 "${root}/theme/fonts-fallback.conf" "${pkgdir}/etc/fonts/conf.d/59-ferrite-fallback.conf"
   install -Dm644 "${root}/config/zshrc" "${pkgdir}/etc/skel/.zshrc"
 
   # Theme (Ferrite-Dark GTK3 + labwc/Openbox)

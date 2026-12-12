@@ -185,6 +185,10 @@ pub fn apply_config(c: &FontSmoothingConfig) -> Result<String, String> {
              <edit name=\"lcdfilter\" mode=\"assign\" binding=\"strong\"><const>{lf}</const></edit>\n\
              <edit name=\"embeddedbitmap\" mode=\"assign\" binding=\"strong\"><bool>{eb}</bool></edit>\n\
            </match>\n\
+           <match target=\"font\">\n\
+             <test name=\"color\" compare=\"eq\"><bool>true</bool></test>\n\
+             <edit name=\"embeddedbitmap\" mode=\"assign\" binding=\"strong\"><bool>true</bool></edit>\n\
+           </match>\n\
          </fontconfig>\n",
         aa = c.antialias,
         hi = c.hinting,

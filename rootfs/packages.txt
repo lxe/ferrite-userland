@@ -8,5 +8,6 @@ pciutils usbutils alsa-utils evtest
 # Wayland desktop (labwc + wlroots build/runtime deps + apps + capture + fonts/icons)
 labwc wlroots0.20 libsfdo swaybg wlr-randr foot fuzzel thunar grim slurp wl-clipboard wf-recorder
 pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr
-gtk3 adwaita-icon-theme inter-font ttf-iosevkaterm-nerd ttf-jetbrains-mono ttf-dejavu
+gtk3 gtk-layer-shell adwaita-icon-theme inter-font ttf-iosevkaterm-nerd ttf-jetbrains-mono ttf-dejavu
+noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra ttf-liberation ttf-nerd-fonts-symbols-common
 meson ninja wayland-protocols glslang
