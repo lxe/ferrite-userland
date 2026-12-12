@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -27,6 +28,8 @@
 #include "viewporter-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+#include "sni_tray.h"
 
 #define BAR_HEIGHT 38
 #define MAX_WINDOWS 32
@@ -67,11 +70,28 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct zwlr_foreign_toplevel_manager_v1 *toplevel_mgr;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *frac_mgr;
+static struct xdg_wm_base *xdg_wm_base;
 
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 static struct wp_viewport *viewport;
 static struct wp_fractional_scale_v1 *frac_scale;
+
+// Native Wayland DBusMenu popup state
+static struct wl_surface *popup_surface;
+static struct wp_viewport *popup_viewport;
+static struct xdg_surface *popup_xdg_surface;
+static struct xdg_popup *popup_xdg_popup;
+static bool popup_open = false;
+static bool popup_configured = false;
+static bool popup_needs_redraw = false;
+static uint32_t popup_w = 200;
+static uint32_t popup_h = 40;
+static double popup_row_y[SNI_MAX_MENU_ITEMS + 1];
+static double popup_row_h[SNI_MAX_MENU_ITEMS + 1];
+static int popup_row_count = 0;
+static int popup_hover_row = -1;
+static SniMenu active_menu;
 
 static WindowItem windows[MAX_WINDOWS];
 static int n_windows = 0;
@@ -83,7 +103,9 @@ static int n_tray = 0;
 static uint32_t logical_w = 0;
 static uint32_t logical_h = BAR_HEIGHT;
 static uint32_t scale120 = 120;
+static struct wl_surface *ptr_surface = NULL;
 static double ptr_x = -1, ptr_y = -1;
+static uint32_t last_btn_serial = 0;
 static bool configured = false;
 static bool needs_redraw = false;
 static bool running = true;
@@ -452,7 +474,7 @@ static void render(void) {
     launcher_y = 5.0;
     launcher_w = 32.0;
     launcher_h = H - 10.0;
-    bool l_hov = hit_rect(ptr_x, ptr_y, launcher_x, launcher_y, launcher_w, launcher_h);
+    bool l_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, launcher_x, launcher_y, launcher_w, launcher_h);
     if (l_hov) {
         squircle_path(cr, launcher_x, launcher_y, launcher_w, launcher_h, 8.0);
         cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.09);
@@ -472,12 +494,38 @@ static void render(void) {
     double py = 5.0;
     double ph = H - 10.0;
 
-    // Clock
+    // Clock (re-read /etc/localtime & 24h preference live so Settings timezone/format changes apply immediately)
+    static time_t last_tz_mtime = 0;
+    static ino_t last_tz_ino = 0;
+    struct stat tz_st;
+    if (stat("/etc/localtime", &tz_st) == 0) {
+        if (tz_st.st_mtime != last_tz_mtime || tz_st.st_ino != last_tz_ino) {
+            last_tz_mtime = tz_st.st_mtime;
+            last_tz_ino = tz_st.st_ino;
+            tzset();
+        }
+    }
+    bool use_24h = true;
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char tfp[256];
+        snprintf(tfp, sizeof(tfp), "%s/.config/ferrite/time.conf", home);
+        FILE *tf = fopen(tfp, "r");
+        if (tf) {
+            char line[128];
+            while (fgets(line, sizeof(line), tf)) {
+                if (strncmp(line, "use_24h=", 8) == 0) {
+                    use_24h = (line[8] != '0');
+                }
+            }
+            fclose(tf);
+        }
+    }
     time_t now = time(NULL);
     struct tm lt;
     localtime_r(&now, &lt);
-    char clk[32];
-    strftime(clk, sizeof(clk), "%a %b %-d  %H:%M", &lt);
+    char clk[40];
+    strftime(clk, sizeof(clk), use_24h ? "%a %b %-d  %H:%M" : "%a %b %-d  %-I:%M %p", &lt);
     double clk_w = measure_text(layout, f_clock, clk) + 16.0;
     rx -= clk_w;
     tray[n_tray++] = (TrayItem){ TRAY_CLOCK, "", rx, py, clk_w, ph, true };
@@ -488,7 +536,7 @@ static void render(void) {
     // Settings icon button
     double set_w = 30.0;
     rx -= set_w;
-    bool s_hov = hit_rect(ptr_x, ptr_y, rx, py, set_w, ph);
+    bool s_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, set_w, ph);
     tray[n_tray++] = (TrayItem){ TRAY_SETTINGS, "", rx, py, set_w, ph, true };
     if (s_hov) {
         squircle_path(cr, rx, py, set_w, ph, 8.0);
@@ -504,7 +552,7 @@ static void render(void) {
         snprintf(tb, sizeof(tb), "%d°C", cached_temp_c);
         double tw = measure_text(layout, f_tray, tb) + 22.0;
         rx -= tw;
-        bool t_hov = hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
+        bool t_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_THERMAL, "", rx, py, tw, ph, true };
         if (t_hov) {
             squircle_path(cr, rx, py, tw, ph, 8.0);
@@ -528,7 +576,7 @@ static void render(void) {
         else snprintf(vb, sizeof(vb), "%d%%", cached_vol_pct);
         double vw = measure_text(layout, f_tray, vb) + 32.0;
         rx -= vw;
-        bool v_hov = hit_rect(ptr_x, ptr_y, rx, py, vw, ph);
+        bool v_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, vw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_VOLUME, "", rx, py, vw, ph, true };
         if (v_hov) {
             squircle_path(cr, rx, py, vw, ph, 8.0);
@@ -546,7 +594,7 @@ static void render(void) {
                            (cached_yy_state == 3) ? "…" : "Mic";
         double dw = measure_text(layout, f_tray, dlbl) + 24.0;
         rx -= dw;
-        bool d_hov = hit_rect(ptr_x, ptr_y, rx, py, dw, ph);
+        bool d_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, dw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_DICTATION, "", rx, py, dw, ph, true };
         squircle_path(cr, rx, py, dw, ph, 8.0);
         if (cached_yy_state == 2) cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.22);
@@ -560,6 +608,77 @@ static void render(void) {
         cairo_fill(cr);
         draw_text_ellip(cr, layout, f_tray, dlbl, rx + 16.5, cy, 0, 0.933, 0.941, 0.961, 0.92);
         rx -= 6.0;
+    }
+
+    // ---- 2b. StatusNotifierItem (SNI) App Tray Icons ----
+    int n_sni = sni_tray_count();
+    int visible_sni = 0;
+    for (int i = 0; i < n_sni; i++) {
+        SniItem *it = sni_tray_item(i);
+        it->w = 0;
+        if (sni_tray_item_visible(it)) visible_sni++;
+    }
+    if (visible_sni > 0) {
+        // Subtle separator between SNI app icons and system telemetry pills
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.075);
+        cairo_rectangle(cr, rx - 1.0, 10.0, 1.0, H - 20.0);
+        cairo_fill(cr);
+        rx -= 7.0;
+
+        int icon_phys_px = (int)llround(18.0 * scale);
+        if (icon_phys_px < 16) icon_phys_px = 16;
+
+        for (int i = n_sni - 1; i >= 0; i--) {
+            SniItem *it = sni_tray_item(i);
+            if (!sni_tray_item_visible(it)) continue;
+            double sw = 28.0;
+            if (rx - sw < div_x + 80.0) break;
+            rx -= sw;
+            it->x = rx;
+            it->y = py;
+            it->w = sw;
+            it->h = ph;
+
+            bool hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, it->x, it->y, it->w, it->h);
+            if (hov) {
+                squircle_path(cr, it->x, it->y, it->w, it->h, 8.0);
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.09);
+                cairo_fill(cr);
+            }
+
+            cairo_surface_t *icon = sni_tray_resolve_icon(it, icon_phys_px);
+            if (icon) {
+                double ic_x = it->x + (it->w - 18.0) * 0.5;
+                double ic_y = cy - 9.0;
+                cairo_save(cr);
+                cairo_translate(cr, ic_x, ic_y);
+                cairo_scale(cr, 18.0 / (double)icon_phys_px, 18.0 / (double)icon_phys_px);
+                cairo_set_source_surface(cr, icon, 0, 0);
+                cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+                cairo_paint(cr);
+                cairo_restore(cr);
+            } else {
+                // Crisp fallback monogram pill when an app hasn't supplied an icon yet
+                squircle_path(cr, it->x + 5.0, cy - 9.0, 18.0, 18.0, 5.0);
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.11);
+                cairo_fill(cr);
+                char mono[2] = { '?', '\0' };
+                const char *src = it->title[0] ? it->title : (it->id[0] ? it->id : "A");
+                mono[0] = (char)((src[0] >= 'a' && src[0] <= 'z') ? (src[0] - 32) : src[0]);
+                double mw = measure_text(layout, f_clock, mono);
+                draw_text_ellip(cr, layout, f_clock, mono,
+                                it->x + (it->w - mw) * 0.5, cy, 0,
+                                0.933, 0.941, 0.961, 0.92);
+            }
+
+            if (strcasecmp(it->status, "NeedsAttention") == 0) {
+                cairo_set_source_rgba(cr, 0.922, 0.369, 0.157, 1.0);
+                cairo_arc(cr, it->x + it->w - 6.0, it->y + it->h - 6.0, 2.5, 0, 2 * M_PI);
+                cairo_fill(cr);
+            }
+            rx -= 2.0;
+        }
+        rx -= 4.0;
     }
 
     // Subtle divider before tray
@@ -587,7 +706,7 @@ static void render(void) {
             win->y = py;
             win->w = item_w;
             win->h = ph;
-            bool hov = hit_rect(ptr_x, ptr_y, win->x, win->y, win->w, win->h);
+            bool hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, win->x, win->y, win->w, win->h);
 
             squircle_path(cr, win->x + 0.5, win->y + 0.5, win->w - 1.0, win->h - 1.0, 8.0);
             if (win->activated) {
@@ -759,34 +878,401 @@ static const struct zwlr_foreign_toplevel_manager_v1_listener mgr_listener = {
     .finished = mgr_finished,
 };
 
-// ---------------- Wayland Pointer, Layer & Registry ----------------
+// ---------------- Native Wayland DBusMenu Popup ----------------
 
-static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial,
-                      struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
-    (void)data; (void)p; (void)serial; (void)s;
-    ptr_x = wl_fixed_to_double(sx);
-    ptr_y = wl_fixed_to_double(sy);
+static void popup_close(void) {
+    if (ptr_surface == popup_surface) {
+        ptr_surface = NULL;
+        ptr_x = -1;
+        ptr_y = -1;
+    }
+    if (popup_xdg_popup) { xdg_popup_destroy(popup_xdg_popup); popup_xdg_popup = NULL; }
+    if (popup_xdg_surface) { xdg_surface_destroy(popup_xdg_surface); popup_xdg_surface = NULL; }
+    if (popup_viewport) { wp_viewport_destroy(popup_viewport); popup_viewport = NULL; }
+    if (popup_surface) { wl_surface_destroy(popup_surface); popup_surface = NULL; }
+    popup_open = false;
+    popup_configured = false;
+    popup_needs_redraw = false;
+    popup_hover_row = -1;
+    popup_row_count = 0;
+}
+
+static void popup_render(void) {
+    if (!popup_open || !popup_configured || !popup_surface || !shm || popup_w == 0 || popup_h == 0) return;
+    popup_needs_redraw = false;
+
+    double scale = (double)scale120 / 120.0;
+    uint32_t phys_w = (uint32_t)llround(popup_w * scale);
+    uint32_t phys_h = (uint32_t)llround(popup_h * scale);
+    if (phys_w == 0 || phys_h == 0) return;
+
+    int stride = (int)phys_w * 4;
+    size_t size = (size_t)stride * (size_t)phys_h;
+    int fd = create_shm_file(size);
+    if (fd < 0) return;
+
+    void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) { close(fd); return; }
+
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
+    struct wl_buffer *buf = wl_shm_pool_create_buffer(
+        pool, 0, (int32_t)phys_w, (int32_t)phys_h, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_buffer_add_listener(buf, &buffer_listener, NULL);
+
+    cairo_surface_t *cs = cairo_image_surface_create_for_data(
+        (unsigned char *)data, CAIRO_FORMAT_ARGB32, (int)phys_w, (int)phys_h, stride);
+    cairo_t *cr = cairo_create(cs);
+
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    cairo_scale(cr, scale, scale);
+
+    cairo_font_options_t *fopt = cairo_font_options_create();
+    cairo_font_options_set_antialias(fopt, CAIRO_ANTIALIAS_GRAY);
+    cairo_font_options_set_hint_style(fopt, CAIRO_HINT_STYLE_SLIGHT);
+    cairo_font_options_set_hint_metrics(fopt, CAIRO_HINT_METRICS_ON);
+    cairo_set_font_options(cr, fopt);
+
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    pango_cairo_context_set_font_options(pango_layout_get_context(layout), fopt);
+    PangoFontDescription *f_item = pango_font_description_from_string("Inter Medium 9.5");
+    PangoFontDescription *f_hdr = pango_font_description_from_string("Inter SemiBold 9");
+
+    double W = (double)popup_w;
+    double H = (double)popup_h;
+
+    // Obsidian squircle surface + crisp 1px border
+    squircle_path(cr, 0.5, 0.5, W - 1.0, H - 1.0, 10.0);
+    cairo_set_source_rgba(cr, 0.078, 0.090, 0.122, 0.98);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.11);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+
+    bool has_back = (active_menu.stack_depth > 0);
+    double y = 6.0;
+    popup_row_count = 0;
+
+    if (has_back) {
+        int ridx = popup_row_count++;
+        popup_row_y[ridx] = y;
+        popup_row_h[ridx] = 28.0;
+        if (popup_hover_row == ridx) {
+            squircle_path(cr, 6.0, y + 1.0, W - 12.0, 26.0, 6.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.09);
+            cairo_fill(cr);
+        }
+        draw_text_ellip(cr, layout, f_hdr, "‹  Back", 14.0, y + 14.0, W - 28.0,
+                        0.776, 0.788, 0.816, 0.92);
+        y += 28.0;
+        // Separator below Back row
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+        cairo_rectangle(cr, 10.0, y + 4.0, W - 20.0, 1.0);
+        cairo_fill(cr);
+        y += 9.0;
+    }
+
+    for (int i = 0; i < active_menu.count; i++) {
+        const SniMenuItem *mi = &active_menu.items[i];
+        int ridx = popup_row_count++;
+        popup_row_y[ridx] = y;
+        if (mi->is_separator) {
+            popup_row_h[ridx] = 9.0;
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            cairo_rectangle(cr, 10.0, y + 4.0, W - 20.0, 1.0);
+            cairo_fill(cr);
+            y += 9.0;
+            continue;
+        }
+        popup_row_h[ridx] = 28.0;
+        if (mi->enabled && popup_hover_row == ridx) {
+            squircle_path(cr, 6.0, y + 1.0, W - 12.0, 26.0, 6.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.10);
+            cairo_fill(cr);
+        }
+
+        double row_cy = y + 14.0;
+        double text_x = 14.0;
+        if (mi->toggle_type == 1) {
+            // Checkmark indicator
+            if (mi->toggle_state == 1) {
+                cairo_set_source_rgba(cr, 0.922, 0.369, 0.157, 1.0);
+                cairo_set_line_width(cr, 1.6);
+                cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+                cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+                cairo_move_to(cr, 13.0, row_cy);
+                cairo_line_to(cr, 15.8, row_cy + 2.8);
+                cairo_line_to(cr, 20.8, row_cy - 3.0);
+                cairo_stroke(cr);
+            }
+            text_x = 26.0;
+        } else if (mi->toggle_type == 2) {
+            // Radio dot indicator
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.25);
+            cairo_set_line_width(cr, 1.2);
+            cairo_arc(cr, 16.5, row_cy, 4.0, 0, 2 * M_PI);
+            cairo_stroke(cr);
+            if (mi->toggle_state == 1) {
+                cairo_set_source_rgba(cr, 0.922, 0.369, 0.157, 1.0);
+                cairo_arc(cr, 16.5, row_cy, 2.2, 0, 2 * M_PI);
+                cairo_fill(cr);
+            }
+            text_x = 26.0;
+        }
+
+        double max_w = W - text_x - (mi->has_submenu ? 24.0 : 14.0);
+        double alpha = mi->enabled ? 0.94 : 0.38;
+        draw_text_ellip(cr, layout, f_item, mi->label, text_x, row_cy, max_w,
+                        0.933, 0.941, 0.961, alpha);
+
+        if (mi->has_submenu) {
+            draw_text_ellip(cr, layout, f_item, "›", W - 18.0, row_cy, 0,
+                            0.776, 0.788, 0.816, mi->enabled ? 0.80 : 0.35);
+        }
+        y += 28.0;
+    }
+
+    pango_font_description_free(f_item);
+    pango_font_description_free(f_hdr);
+    g_object_unref(layout);
+    cairo_font_options_destroy(fopt);
+    cairo_destroy(cr);
+    cairo_surface_destroy(cs);
+    munmap(data, size);
+
+    if (popup_viewport) {
+        wp_viewport_set_source(popup_viewport, wl_fixed_from_int(0), wl_fixed_from_int(0),
+                               wl_fixed_from_int((int)phys_w), wl_fixed_from_int((int)phys_h));
+        wp_viewport_set_destination(popup_viewport, (int32_t)popup_w, (int32_t)popup_h);
+    }
+    wl_surface_attach(popup_surface, buf, 0, 0);
+    wl_surface_damage_buffer(popup_surface, 0, 0, (int32_t)phys_w, (int32_t)phys_h);
+    wl_surface_commit(popup_surface);
+}
+
+static void popup_xdg_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial) {
+    (void)data;
+    xdg_surface_ack_configure(xs, serial);
+    popup_configured = true;
+    popup_needs_redraw = true;
+    popup_render();
+}
+
+static const struct xdg_surface_listener popup_xdg_surface_listener = {
+    .configure = popup_xdg_surface_configure,
+};
+
+static void popup_xdg_configure(void *data, struct xdg_popup *xp,
+                                int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)data; (void)xp; (void)x; (void)y;
+    if (w > 0) popup_w = (uint32_t)w;
+    if (h > 0) popup_h = (uint32_t)h;
+}
+
+static void popup_xdg_done(void *data, struct xdg_popup *xp) {
+    (void)data; (void)xp;
+    popup_close();
+}
+
+static void popup_xdg_repositioned(void *data, struct xdg_popup *xp, uint32_t token) {
+    (void)data; (void)xp; (void)token;
+}
+
+static const struct xdg_popup_listener popup_xdg_popup_listener = {
+    .configure = popup_xdg_configure,
+    .popup_done = popup_xdg_done,
+    .repositioned = popup_xdg_repositioned,
+};
+
+static void on_sni_change(void) {
     needs_redraw = true;
 }
 
+static void on_sni_menu_ready(const SniMenu *menu) {
+    if (!menu || !xdg_wm_base || !compositor || !layer_surface) return;
+    popup_close();
+    active_menu = *menu;
+
+    // Compute exact popup dimensions using an offscreen measurement surface
+    cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_t *tcr = cairo_create(tmp);
+    PangoLayout *layout = pango_cairo_create_layout(tcr);
+    PangoFontDescription *f_item = pango_font_description_from_string("Inter Medium 9.5");
+
+    double max_w = 152.0;
+    double total_h = 12.0;
+    if (active_menu.stack_depth > 0) {
+        total_h += 28.0 + 9.0;
+    }
+    for (int i = 0; i < active_menu.count; i++) {
+        const SniMenuItem *mi = &active_menu.items[i];
+        if (mi->is_separator) {
+            total_h += 9.0;
+            continue;
+        }
+        total_h += 28.0;
+        double lw = measure_text(layout, f_item, mi->label);
+        double extra = 28.0 + (mi->toggle_type ? 14.0 : 0.0) + (mi->has_submenu ? 16.0 : 0.0);
+        if (lw + extra > max_w) max_w = lw + extra;
+    }
+
+    pango_font_description_free(f_item);
+    g_object_unref(layout);
+    cairo_destroy(tcr);
+    cairo_surface_destroy(tmp);
+
+    if (max_w > 280.0) max_w = 280.0;
+    if (total_h > 480.0) total_h = 480.0;
+    popup_w = (uint32_t)ceil(max_w);
+    popup_h = (uint32_t)ceil(total_h);
+
+    popup_surface = wl_compositor_create_surface(compositor);
+    if (!popup_surface) return;
+    if (viewporter) popup_viewport = wp_viewporter_get_viewport(viewporter, popup_surface);
+
+    popup_xdg_surface = xdg_wm_base_get_xdg_surface(xdg_wm_base, popup_surface);
+    xdg_surface_add_listener(popup_xdg_surface, &popup_xdg_surface_listener, NULL);
+
+    struct xdg_positioner *pos = xdg_wm_base_create_positioner(xdg_wm_base);
+    int32_t ax = (int32_t)llround(active_menu.anchor_x) - 14;
+    if (ax < 0) ax = 0;
+    xdg_positioner_set_size(pos, (int32_t)popup_w, (int32_t)popup_h);
+    xdg_positioner_set_anchor_rect(pos, ax, 0, 28, (int32_t)logical_h);
+    xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP);
+    xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_TOP);
+    xdg_positioner_set_offset(pos, 0, -6);
+    xdg_positioner_set_constraint_adjustment(
+        pos,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y);
+
+    popup_xdg_popup = xdg_surface_get_popup(popup_xdg_surface, NULL, pos);
+    xdg_positioner_destroy(pos);
+    xdg_popup_add_listener(popup_xdg_popup, &popup_xdg_popup_listener, NULL);
+    zwlr_layer_surface_v1_get_popup(layer_surface, popup_xdg_popup);
+    if (seat && last_btn_serial) {
+        xdg_popup_grab(popup_xdg_popup, seat, last_btn_serial);
+    }
+
+    popup_open = true;
+    popup_configured = false;
+    popup_needs_redraw = true;
+    popup_hover_row = -1;
+    wl_surface_commit(popup_surface);
+    wl_display_flush(display);
+}
+
+static void xdg_wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
+    (void)data;
+    xdg_wm_base_pong(wm, serial);
+}
+
+static const struct xdg_wm_base_listener xdg_wm_listener = {
+    .ping = xdg_wm_ping,
+};
+
+// ---------------- Wayland Pointer, Layer & Registry ----------------
+
+static int find_popup_row_at(double y) {
+    for (int i = 0; i < popup_row_count; i++) {
+        if (y >= popup_row_y[i] && y < popup_row_y[i] + popup_row_h[i]) return i;
+    }
+    return -1;
+}
+
+static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial,
+                      struct wl_surface *s, wl_fixed_t sx, wl_fixed_t sy) {
+    (void)data; (void)p; (void)serial;
+    ptr_surface = s;
+    ptr_x = wl_fixed_to_double(sx);
+    ptr_y = wl_fixed_to_double(sy);
+    if (s == popup_surface) {
+        popup_hover_row = find_popup_row_at(ptr_y);
+        popup_needs_redraw = true;
+    } else {
+        needs_redraw = true;
+    }
+}
+
 static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
-    (void)data; (void)p; (void)serial; (void)s;
-    ptr_x = -1;
-    ptr_y = -1;
-    needs_redraw = true;
+    (void)data; (void)p; (void)serial;
+    if (ptr_surface == s) {
+        ptr_surface = NULL;
+        ptr_x = -1;
+        ptr_y = -1;
+    }
+    if (s == popup_surface) {
+        popup_hover_row = -1;
+        popup_needs_redraw = true;
+    } else {
+        needs_redraw = true;
+    }
 }
 
 static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)p; (void)time;
     ptr_x = wl_fixed_to_double(sx);
     ptr_y = wl_fixed_to_double(sy);
-    needs_redraw = true;
+    if (ptr_surface == popup_surface) {
+        int r = find_popup_row_at(ptr_y);
+        if (r != popup_hover_row) {
+            popup_hover_row = r;
+            popup_needs_redraw = true;
+        }
+    } else {
+        needs_redraw = true;
+    }
 }
 
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                        uint32_t time, uint32_t button, uint32_t state) {
-    (void)data; (void)p; (void)serial; (void)time;
+    (void)data; (void)p; (void)time;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        last_btn_serial = serial;
+        return;
+    }
     if (state != WL_POINTER_BUTTON_STATE_RELEASED) return;
+    last_btn_serial = serial;
+
+    // 0. Native DBusMenu popup interaction
+    if (popup_open && ptr_surface == popup_surface) {
+        if (button == BTN_LEFT) {
+            int r = find_popup_row_at(ptr_y);
+            bool has_back = (active_menu.stack_depth > 0);
+            if (has_back && r == 0) {
+                sni_tray_menu_go_back(&active_menu);
+                return;
+            }
+            int idx = has_back ? (r - 1) : r;
+            if (idx >= 0 && idx < active_menu.count) {
+                const SniMenuItem *mi = &active_menu.items[idx];
+                if (!mi->is_separator && mi->enabled) {
+                    if (mi->has_submenu) {
+                        sni_tray_menu_open_submenu(&active_menu, mi->id);
+                    } else {
+                        SniMenu copy = active_menu;
+                        int32_t id = mi->id;
+                        popup_close();
+                        sni_tray_menu_click(&copy, id);
+                    }
+                }
+            }
+        } else {
+            popup_close();
+        }
+        return;
+    }
+
+    if (popup_open) {
+        popup_close();
+    }
+
+    if (ptr_surface != surface) return;
 
     // 1. Launcher
     if (button == BTN_LEFT && hit_rect(ptr_x, ptr_y, launcher_x, launcher_y, launcher_w, launcher_h)) {
@@ -811,7 +1297,25 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
         return;
     }
 
-    // 3. System Tray items
+    // 2b. StatusNotifierItem (SNI) App Tray icons
+    int n_sni = sni_tray_count();
+    for (int i = 0; i < n_sni; i++) {
+        SniItem *it = sni_tray_item(i);
+        if (!hit_rect(ptr_x, ptr_y, it->x, it->y, it->w, it->h)) continue;
+        double anchor_x = it->x + it->w * 0.5;
+        int ix = (int)llround(anchor_x);
+        int iy = (int)logical_h;
+        if (button == BTN_LEFT) {
+            sni_tray_activate(it, ix, iy, anchor_x);
+        } else if (button == BTN_RIGHT) {
+            sni_tray_context_menu(it, ix, iy, anchor_x);
+        } else if (button == BTN_MIDDLE) {
+            sni_tray_secondary_activate(it, ix, iy);
+        }
+        return;
+    }
+
+    // 3. Built-in System Tray pills
     if (button == BTN_LEFT) {
         for (int i = 0; i < n_tray; i++) {
             if (!hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) continue;
@@ -820,7 +1324,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                 case TRAY_VOLUME:    spawn_cmd("ferrite-settings --page sound"); break;
                 case TRAY_THERMAL:   spawn_cmd("ferrite-settings --page sensors"); break;
                 case TRAY_SETTINGS:  spawn_cmd("ferrite-settings"); break;
-                case TRAY_CLOCK:     spawn_cmd("ferrite-settings --page about"); break;
+                case TRAY_CLOCK:     spawn_cmd("ferrite-settings --page time"); break;
             }
             return;
         }
@@ -829,8 +1333,16 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
 
 static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t val) {
     (void)data; (void)p; (void)time;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || ptr_surface != surface) return;
     double dv = wl_fixed_to_double(val);
+    int n_sni = sni_tray_count();
+    for (int i = 0; i < n_sni; i++) {
+        SniItem *it = sni_tray_item(i);
+        if (hit_rect(ptr_x, ptr_y, it->x, it->y, it->w, it->h)) {
+            sni_tray_scroll(it, dv < 0 ? 120 : -120);
+            return;
+        }
+    }
     for (int i = 0; i < n_tray; i++) {
         if (tray[i].kind == TRAY_VOLUME &&
             hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) {
@@ -921,6 +1433,10 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name,
         viewporter = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
     } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
         frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+        uint32_t bv = ver < 3 ? ver : 3;
+        xdg_wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, bv);
+        xdg_wm_base_add_listener(xdg_wm_base, &xdg_wm_listener, NULL);
     }
 }
 
@@ -973,10 +1489,12 @@ int main(void) {
     wl_surface_commit(surface);
 
     refresh_telemetry();
+    sni_tray_init(on_sni_change, on_sni_menu_ready);
     int wl_fd = wl_display_get_fd(display);
     time_t last_poll = time(NULL);
 
     while (running) {
+        sni_tray_dispatch();
         while (wl_display_prepare_read(display) != 0) {
             if (wl_display_dispatch_pending(display) < 0) {
                 running = false;
@@ -984,16 +1502,33 @@ int main(void) {
             }
         }
         if (!running) break;
-        if (configured && needs_redraw) {
+        if ((configured && needs_redraw) || (popup_open && popup_configured && popup_needs_redraw)) {
             wl_display_cancel_read(display);
-            render();
+            if (configured && needs_redraw) render();
+            if (popup_open && popup_configured && popup_needs_redraw) popup_render();
             wl_display_flush(display);
             continue;
         }
         wl_display_flush(display);
-        struct pollfd pfd = { .fd = wl_fd, .events = POLLIN };
-        int ret = poll(&pfd, 1, 1000);
-        if (ret > 0 && (pfd.revents & POLLIN)) {
+
+        struct pollfd pfds[2];
+        pfds[0].fd = wl_fd;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        nfds_t nfds = 1;
+
+        short bus_ev = POLLIN;
+        int timeout_ms = 1000;
+        int bus_fd = sni_tray_get_poll_fd(&bus_ev, &timeout_ms);
+        if (bus_fd >= 0) {
+            pfds[1].fd = bus_fd;
+            pfds[1].events = bus_ev;
+            pfds[1].revents = 0;
+            nfds = 2;
+        }
+
+        int ret = poll(pfds, nfds, timeout_ms);
+        if (ret > 0 && (pfds[0].revents & POLLIN)) {
             if (wl_display_read_events(display) < 0) {
                 running = false;
                 break;
@@ -1002,18 +1537,30 @@ int main(void) {
         } else {
             wl_display_cancel_read(display);
         }
+
+        if (nfds == 2 && (pfds[1].revents != 0 || ret == 0)) {
+            sni_tray_dispatch();
+        }
+
         time_t now = time(NULL);
         if (now != last_poll) {
             last_poll = now;
             refresh_telemetry();
+            sni_tray_maybe_reconnect();
             needs_redraw = true;
         }
         if (configured && needs_redraw) {
             render();
             wl_display_flush(display);
         }
+        if (popup_open && popup_configured && popup_needs_redraw) {
+            popup_render();
+            wl_display_flush(display);
+        }
     }
 
+    popup_close();
+    sni_tray_shutdown();
     wl_display_disconnect(display);
     return 0;
 }

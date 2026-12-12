@@ -158,6 +158,7 @@ unsafe extern "C" {
     pub fn gtk_window_set_decorated(win: *mut c_void, decorated: c_int);
     pub fn gtk_window_set_titlebar(win: *mut c_void, titlebar: *mut c_void);
     pub fn gtk_window_set_icon_name(win: *mut c_void, name: *const c_char);
+    pub fn gtk_window_present(win: *mut c_void);
     pub fn gtk_window_begin_move_drag(
         win: *mut c_void,
         button: c_int,
@@ -321,6 +322,7 @@ unsafe extern "C" {
         step: c_double,
     ) -> *mut c_void;
     pub fn gtk_scale_set_draw_value(scale: *mut c_void, draw: c_int);
+    pub fn gtk_range_set_range(range: *mut c_void, min: c_double, max: c_double);
     pub fn gtk_range_set_value(range: *mut c_void, val: c_double);
     pub fn gtk_range_get_value(range: *mut c_void) -> c_double;
 

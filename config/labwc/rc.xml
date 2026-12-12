@@ -164,15 +164,20 @@
     </device>
   </libinput>
   <windowRules>
-    <!-- Borderless CSD apps: compositor drop shadows + crisp resize border without duplicate titlebar -->
+    <!-- Chromeless/CSD windows automatically receive borderless squircle clips + shadows
+         via ferrite-labwc; ferrite-settings opts out because it paints its own shadow chrome. -->
+    <windowRule identifier="ferrite-settings" type="normal" serverDecoration="no">
+      <action name="SetDecorations" decorations="none"/>
+    </windowRule>
+    <!-- Explicit fallback rules for running against unpatched labwc -->
     <windowRule identifier="antigravity" type="normal">
       <action name="SetDecorations" decorations="border" forceSSD="yes"/>
     </windowRule>
     <windowRule identifier="helium" type="normal">
       <action name="SetDecorations" decorations="border" forceSSD="yes"/>
     </windowRule>
-    <windowRule identifier="ferrite-settings" type="normal">
-      <action name="SetDecorations" decorations="none"/>
+    <windowRule identifier="super-harness" type="normal">
+      <action name="SetDecorations" decorations="border" forceSSD="yes"/>
     </windowRule>
   </windowRules>
 </labwc_config>

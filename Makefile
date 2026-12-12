@@ -42,14 +42,15 @@ build-bar:
 	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/bar/wlr-layer-shell-unstable-v1-protocol.c"
 	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-protocol.c"
-	gcc -O2 -Wall -Wextra -I"$(BUILD)/bar" \
+	gcc -O2 -Wall -Wextra -I"$(BUILD)/bar" -I"$(ROOT)/apps/bar" \
 		"$(ROOT)/apps/bar/ferrite-bar.c" \
+		"$(ROOT)/apps/bar/sni_tray.c" \
 		"$(BUILD)/bar/fractional-scale-v1-protocol.c" \
 		"$(BUILD)/bar/viewporter-protocol.c" \
 		"$(BUILD)/bar/xdg-shell-protocol.c" \
 		"$(BUILD)/bar/wlr-layer-shell-unstable-v1-protocol.c" \
 		"$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
-		$$(pkg-config --cflags --libs wayland-client pangocairo cairo) -lm \
+		$$(pkg-config --cflags --libs wayland-client pangocairo cairo libsystemd librsvg-2.0) -lm \
 		-o "$(BUILD)/ferrite-bar-bin"
 
 build-shims:

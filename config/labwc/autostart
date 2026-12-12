@@ -4,6 +4,10 @@ export PATH="$HOME/.local/bin:$PATH"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-$XDG_DATA_HOME:/usr/local/share:/usr/share}"
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
+if [ -r "$HOME/.config/ferrite/font-smoothing.env" ]; then
+  . "$HOME/.config/ferrite/font-smoothing.env"
+fi
+command -v ferrite-settings >/dev/null 2>&1 && ferrite-settings --ntp-sync >/dev/null 2>&1 &
 
 # Apply unified Ferrite HiDPI scale + optional mode on labwc startup
 if command -v wlr-randr >/dev/null 2>&1; then

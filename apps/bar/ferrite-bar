@@ -24,14 +24,34 @@ else
   kill_existing >/dev/null 2>&1 || true
 fi
 
-if [ -x "$HOME/.local/bin/ferrite-bar-bin" ]; then
-  "$HOME/.local/bin/ferrite-bar-bin" >/dev/null 2>&1 &
+# Ensure a user session D-Bus daemon is available for StatusNotifierItem system tray
+RT_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+mkdir -p -m 700 "$RT_DIR" 2>/dev/null || true
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ "${DBUS_SESSION_BUS_ADDRESS:-}" = "disabled:" ]; then
+  DBUS_SOCK="$RT_DIR/bus"
+  if [ ! -S "$DBUS_SOCK" ] && command -v dbus-daemon >/dev/null 2>&1; then
+    dbus-daemon --session --address="unix:path=$DBUS_SOCK" --fork --nopidfile >/dev/null 2>&1 || true
+  fi
+  if [ -S "$DBUS_SOCK" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK"
+  fi
+fi
+
+launch_bar() {
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$1" </dev/null >/dev/null 2>&1 &
+  else
+    "$1" </dev/null >/dev/null 2>&1 &
+  fi
   echo $! > "$PIDFILE"
+}
+
+if [ -x "$HOME/.local/bin/ferrite-bar-bin" ]; then
+  launch_bar "$HOME/.local/bin/ferrite-bar-bin"
   exit 0
 fi
 
 if [ -x /usr/local/bin/ferrite-bar-bin ]; then
-  /usr/local/bin/ferrite-bar-bin >/dev/null 2>&1 &
-  echo $! > "$PIDFILE"
+  launch_bar /usr/local/bin/ferrite-bar-bin
   exit 0
 fi

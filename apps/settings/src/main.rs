@@ -6,21 +6,31 @@
 //! monochrome porcelain controls, and live kernel/ALSA/labwc/hwmon integration.
 
 mod audio;
+mod ddc;
+mod fonts;
 mod gtk;
 mod input;
 mod system;
+mod time_ntp;
 mod yapyap;
 
 use audio::{CardInfo, PcmDevice, VolumeState};
+use ddc::DdcMonitor;
+use fonts::FontSmoothingConfig;
 use gtk::*;
 use input::InputSettings;
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{c_char, c_int, c_void};
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use system::{DisplayInfo, RaplTracker};
+use time_ntp::TimeConfig;
 use yapyap::{DownloadProgress, YapYapConfig};
 
 const THEME_CSS: &str = include_str!("../../../theme/gtk-3.0/gtk.css");
@@ -585,11 +595,25 @@ const PAGES: &[NavPage] = &[
         keywords: "shortcuts keybindings hotkeys keys super alt tab snap close terminal launcher",
     },
     NavPage {
+        id: "fonts",
+        title: "Fonts",
+        icon: "ferrite-font-symbolic",
+        section: "Desktop",
+        keywords: "font fonts smoothing antialias hinting subpixel rgba lcdfilter freetype crisp text rendering",
+    },
+    NavPage {
         id: "display",
         title: "Display",
         icon: "ferrite-display-symbolic",
         section: "System",
-        keywords: "display monitor resolution scale hidpi fractional refresh wlr-randr",
+        keywords: "display monitor resolution scale hidpi fractional refresh wlr-randr ddc brightness contrast sharpness input",
+    },
+    NavPage {
+        id: "time",
+        title: "Time & Date",
+        icon: "ferrite-clock-symbolic",
+        section: "System",
+        keywords: "time date clock timezone location ntp sync utc 24h calendar region",
     },
     NavPage {
         id: "sensors",
@@ -736,8 +760,9 @@ struct App {
     stack: *mut c_void,
     pane_title: *mut c_void,
     footer_bar: *mut c_void,
-    status_label: *mut c_void,
     active_page: &'static str,
+    ipc_listener: Option<UnixListener>,
+    ipc_sock_path: String,
 
     updating_ui: bool,
 
@@ -821,10 +846,67 @@ struct App {
     ms_middle_sw: *mut c_void,
     ms_dblclick_step: *mut StepperState,
 
-    // Display widgets & state
+    // Display & DDC/CI widgets & state
     disp: DisplayInfo,
     disp_mode_combo: *mut c_void,
     disp_scale_combo: *mut c_void,
+    ddc_mon: Option<DdcMonitor>,
+    ddc_status_lbl: *mut c_void,
+    ddc_rescan_btn: *mut c_void,
+    ddc_bright_row: *mut c_void,
+    ddc_bright_scale: *mut c_void,
+    ddc_bright_lbl: *mut c_void,
+    ddc_contrast_row: *mut c_void,
+    ddc_contrast_scale: *mut c_void,
+    ddc_contrast_lbl: *mut c_void,
+    ddc_sharp_row: *mut c_void,
+    ddc_sharp_scale: *mut c_void,
+    ddc_sharp_lbl: *mut c_void,
+    ddc_vol_row: *mut c_void,
+    ddc_vol_scale: *mut c_void,
+    ddc_vol_lbl: *mut c_void,
+    ddc_color_row: *mut c_void,
+    ddc_color_combo: *mut c_void,
+    ddc_input_row: *mut c_void,
+    ddc_input_combo: *mut c_void,
+    ddc_probing: Arc<AtomicBool>,
+    ddc_probe_result: Arc<Mutex<Option<Option<DdcMonitor>>>>,
+    ddc_pending_writes: HashMap<u8, (u16, Instant)>,
+
+    // Font smoothing widgets & state
+    font_cfg: FontSmoothingConfig,
+    font_preset_combo: *mut c_void,
+    font_aa_sw: *mut c_void,
+    font_hint_sw: *mut c_void,
+    font_hintstyle_combo: *mut c_void,
+    font_rgba_combo: *mut c_void,
+    font_lcd_combo: *mut c_void,
+    font_interp_combo: *mut c_void,
+    font_autohint_sw: *mut c_void,
+    font_bitmap_sw: *mut c_void,
+    font_note_lbl: *mut c_void,
+
+    // Time, Date, Location & NTP widgets & state
+    time_cfg: TimeConfig,
+    time_clock_lbl: *mut c_void,
+    time_date_lbl: *mut c_void,
+    time_tz_sub_lbl: *mut c_void,
+    time_auto_tz_sw: *mut c_void,
+    time_loc_lbl: *mut c_void,
+    time_detect_btn: *mut c_void,
+    time_tz_combo: *mut c_void,
+    time_24h_sw: *mut c_void,
+    time_ntp_sw: *mut c_void,
+    time_ntp_entry: *mut c_void,
+    time_sync_btn: *mut c_void,
+    time_sync_lbl: *mut c_void,
+    time_manual_date_entry: *mut c_void,
+    time_manual_time_entry: *mut c_void,
+    time_manual_btn: *mut c_void,
+    time_ntp_busy: Arc<AtomicBool>,
+    time_ntp_result: Arc<Mutex<Option<Result<time_ntp::NtpResult, String>>>>,
+    time_geo_busy: Arc<AtomicBool>,
+    time_geo_result: Arc<Mutex<Option<Result<time_ntp::GeoLocation, String>>>>,
 
     // System & Sensors widgets & state
     rapl: RaplTracker,
@@ -848,8 +930,8 @@ struct App {
     bento_board_box: *mut c_void,
 }
 
-fn set_status(app: &App, msg: &str) {
-    set_label(app.status_label, msg);
+fn set_status(_app: &App, _msg: &str) {
+    // Bottom taskbar status text removed per user design; feedback stays inline in each page.
 }
 
 fn set_pill(w: *mut c_void, text: &str, variant: &str) {
@@ -861,7 +943,7 @@ fn set_pill(w: *mut c_void, text: &str, variant: &str) {
 }
 
 fn page_has_save_cta(page_id: &str) -> bool {
-    matches!(page_id, "dictation" | "keyboard" | "mouse" | "display")
+    matches!(page_id, "dictation" | "keyboard" | "mouse" | "fonts" | "display" | "time")
 }
 
 fn update_footer_cta(app: &mut App, page_id: &'static str) {
@@ -877,6 +959,8 @@ fn select_page(app: &mut App, page_id: &str) {
         "input" => "keyboard",
         "yapyap" => "dictation",
         "system" => "sensors",
+        "clock" | "date" | "location" | "ntp" => "time",
+        "font" | "appearance" | "smoothing" => "fonts",
         other => other,
     };
     if let Some(page) = app.nav_entries.iter().find(|e| e.page.id == target).map(|e| (e.page, e.row)) {
@@ -1027,8 +1111,187 @@ fn refresh_sound(app: &mut App) {
     app.updating_ui = false;
 }
 
+fn poll_single_instance(app: &mut App) {
+    let mut requested: Vec<String> = Vec::new();
+    if let Some(ref listener) = app.ipc_listener {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
+            let mut buf = String::new();
+            let _ = stream.read_to_string(&mut buf);
+            requested.push(buf.trim().to_string());
+        }
+    }
+    if !requested.is_empty() {
+        for req in requested {
+            if !req.is_empty() && req != "present" {
+                select_page(app, &req);
+            }
+        }
+        unsafe { gtk_window_present(app.window) };
+    }
+}
+
+fn start_ddc_probe(app: &mut App) {
+    if app.ddc_probing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    set_label(app.ddc_status_lbl, "Scanning DDC/CI buses...");
+    unsafe { gtk_widget_set_sensitive(app.ddc_rescan_btn, 0) };
+    let res_slot = app.ddc_probe_result.clone();
+    thread::spawn(move || {
+        let mon = ddc::probe_primary_monitor();
+        if let Ok(mut g) = res_slot.lock() {
+            *g = Some(mon);
+        }
+    });
+}
+
+fn apply_ddc_monitor_ui(app: &mut App, mon: Option<DdcMonitor>) {
+    app.ddc_mon = mon.clone();
+    app.updating_ui = true;
+    unsafe {
+        if let Some(ref m) = mon {
+            set_label(app.ddc_status_lbl, &format!("Connected ({} · {})", m.bus_path, m.bus_name));
+            if let Some(v) = m.brightness {
+                gtk_widget_set_visible(app.ddc_bright_row, 1);
+                gtk_range_set_range(app.ddc_bright_scale, 0.0, (v.max.max(1)) as f64);
+                gtk_range_set_value(app.ddc_bright_scale, v.current as f64);
+                set_label(app.ddc_bright_lbl, &format!("{}%", (v.current as u32 * 100) / (v.max.max(1) as u32)));
+            } else {
+                gtk_widget_set_visible(app.ddc_bright_row, 0);
+            }
+            if let Some(v) = m.contrast {
+                gtk_widget_set_visible(app.ddc_contrast_row, 1);
+                gtk_range_set_range(app.ddc_contrast_scale, 0.0, (v.max.max(1)) as f64);
+                gtk_range_set_value(app.ddc_contrast_scale, v.current as f64);
+                set_label(app.ddc_contrast_lbl, &format!("{}%", (v.current as u32 * 100) / (v.max.max(1) as u32)));
+            } else {
+                gtk_widget_set_visible(app.ddc_contrast_row, 0);
+            }
+            if let Some(v) = m.sharpness {
+                gtk_widget_set_visible(app.ddc_sharp_row, 1);
+                gtk_range_set_range(app.ddc_sharp_scale, 0.0, (v.max.max(1)) as f64);
+                gtk_range_set_value(app.ddc_sharp_scale, v.current as f64);
+                set_label(app.ddc_sharp_lbl, &format!("{}", v.current));
+            } else {
+                gtk_widget_set_visible(app.ddc_sharp_row, 0);
+            }
+            if let Some(v) = m.volume {
+                gtk_widget_set_visible(app.ddc_vol_row, 1);
+                gtk_range_set_range(app.ddc_vol_scale, 0.0, (v.max.max(1)) as f64);
+                gtk_range_set_value(app.ddc_vol_scale, v.current as f64);
+                set_label(app.ddc_vol_lbl, &format!("{}%", (v.current as u32 * 100) / (v.max.max(1) as u32)));
+            } else {
+                gtk_widget_set_visible(app.ddc_vol_row, 0);
+            }
+            if let Some(v) = m.color_preset {
+                gtk_widget_set_visible(app.ddc_color_row, 1);
+                set_combo_id(app.ddc_color_combo, &format!("{}", v.current));
+            } else {
+                gtk_widget_set_visible(app.ddc_color_row, 0);
+            }
+            if let Some(v) = m.input_source {
+                gtk_widget_set_visible(app.ddc_input_row, 1);
+                set_combo_id(app.ddc_input_combo, &format!("{}", v.current));
+            } else {
+                gtk_widget_set_visible(app.ddc_input_row, 0);
+            }
+        } else {
+            set_label(app.ddc_status_lbl, "No DDC/CI monitor detected (requires /dev/i2c-* & DDC/CI enabled on monitor)");
+            gtk_widget_set_visible(app.ddc_bright_row, 0);
+            gtk_widget_set_visible(app.ddc_contrast_row, 0);
+            gtk_widget_set_visible(app.ddc_sharp_row, 0);
+            gtk_widget_set_visible(app.ddc_vol_row, 0);
+            gtk_widget_set_visible(app.ddc_color_row, 0);
+            gtk_widget_set_visible(app.ddc_input_row, 0);
+        }
+    }
+    app.updating_ui = false;
+}
+
+fn poll_ddc_and_time(app: &mut App) {
+    // 1. DDC/CI probe completion
+    let probed = app.ddc_probe_result.lock().ok().and_then(|mut g| g.take());
+    if let Some(mon) = probed {
+        app.ddc_probing.store(false, Ordering::Release);
+        unsafe { gtk_widget_set_sensitive(app.ddc_rescan_btn, 1) };
+        apply_ddc_monitor_ui(app, mon);
+    }
+
+    // 2. Debounced DDC/CI VCP writes (flush once slider pauses for 120ms)
+    if !app.ddc_pending_writes.is_empty() {
+        let now = Instant::now();
+        let ready: Vec<(u8, u16)> = app
+            .ddc_pending_writes
+            .iter()
+            .filter(|(_, (_, ts))| now.duration_since(*ts) >= Duration::from_millis(120))
+            .map(|(&vcp, &(val, _))| (vcp, val))
+            .collect();
+        if !ready.is_empty() {
+            for (vcp, _) in &ready {
+                app.ddc_pending_writes.remove(vcp);
+            }
+            if let Some(ref m) = app.ddc_mon {
+                let bus = m.bus_path.clone();
+                thread::spawn(move || {
+                    for (vcp, val) in ready {
+                        let _ = ddc::set_vcp(&bus, vcp, val);
+                    }
+                });
+            }
+        }
+    }
+
+    // 3. Async NTP sync completion
+    let ntp_done = app.time_ntp_result.lock().ok().and_then(|mut g| g.take());
+    if let Some(res) = ntp_done {
+        app.time_ntp_busy.store(false, Ordering::Release);
+        unsafe { gtk_widget_set_sensitive(app.time_sync_btn, 1) };
+        match res {
+            Ok(r) => {
+                set_label(
+                    app.time_sync_lbl,
+                    &format!("Synced with {} ({:+.1} ms)", r.server, r.offset_ms),
+                );
+                refresh_time_clock(app);
+            }
+            Err(e) => set_label(app.time_sync_lbl, &format!("Sync failed: {e}")),
+        }
+    }
+
+    // 4. Async GeoIP location detection completion
+    let geo_done = app.time_geo_result.lock().ok().and_then(|mut g| g.take());
+    if let Some(res) = geo_done {
+        app.time_geo_busy.store(false, Ordering::Release);
+        unsafe { gtk_widget_set_sensitive(app.time_detect_btn, 1) };
+        match res {
+            Ok(loc) => {
+                app.time_cfg.location_label = loc.label.clone();
+                set_label(app.time_loc_lbl, &loc.label);
+                let _ = time_ntp::set_timezone(&loc.timezone);
+                app.updating_ui = true;
+                set_combo_id(app.time_tz_combo, &loc.timezone);
+                app.updating_ui = false;
+                let _ = time_ntp::save_config(&app.time_cfg);
+                refresh_time_clock(app);
+            }
+            Err(e) => set_label(app.time_loc_lbl, &e),
+        }
+    }
+}
+
+fn refresh_time_clock(app: &App) {
+    let (date_s, time_s, off_s) = time_ntp::format_local_now(app.time_cfg.use_24h);
+    let tz = time_ntp::current_timezone();
+    set_label(app.time_clock_lbl, &time_s);
+    set_label(app.time_date_lbl, &date_s);
+    set_label(app.time_tz_sub_lbl, &format!("{tz} ({off_s})"));
+}
+
 extern "C" fn on_mic_meter_tick(data: *mut c_void) -> c_int {
     let app = unsafe { &mut *(data as *mut App) };
+    poll_single_instance(app);
+    poll_ddc_and_time(app);
     let active = app.mic_stop.as_ref().is_some_and(|f| !f.load(Ordering::Acquire));
     if !active {
         if app.mic_stop.is_some() {
@@ -1352,6 +1615,7 @@ extern "C" fn on_slow_poll(data: *mut c_void) -> c_int {
     refresh_sound(app);
     refresh_yapyap_state(app);
     refresh_sensors(app);
+    refresh_time_clock(app);
     1
 }
 
@@ -1738,7 +2002,7 @@ extern "C" fn on_ms_scroll_changed(range: *mut c_void, data: *mut c_void) {
     set_label(app.ms_scroll_lbl, &format!("{:.1}×", v));
 }
 
-// ---------------- Display Callback ----------------
+// ---------------- Display & DDC/CI Callbacks ----------------
 
 fn save_current_display(app: &mut App) {
     let mode = get_combo_id(app.disp_mode_combo);
@@ -1749,12 +2013,246 @@ fn save_current_display(app: &mut App) {
     }
 }
 
+extern "C" fn on_ddc_rescan_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    start_ddc_probe(app);
+}
+
+extern "C" fn on_ddc_bright_changed(range: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    let val = unsafe { gtk_range_get_value(range) }.round().max(0.0) as u16;
+    let max = app.ddc_mon.as_ref().and_then(|m| m.brightness).map(|v| v.max.max(1)).unwrap_or(100);
+    set_label(app.ddc_bright_lbl, &format!("{}%", (val as u32 * 100) / (max as u32)));
+    app.ddc_pending_writes.insert(ddc::VCP_BRIGHTNESS, (val, Instant::now()));
+}
+
+extern "C" fn on_ddc_contrast_changed(range: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    let val = unsafe { gtk_range_get_value(range) }.round().max(0.0) as u16;
+    let max = app.ddc_mon.as_ref().and_then(|m| m.contrast).map(|v| v.max.max(1)).unwrap_or(100);
+    set_label(app.ddc_contrast_lbl, &format!("{}%", (val as u32 * 100) / (max as u32)));
+    app.ddc_pending_writes.insert(ddc::VCP_CONTRAST, (val, Instant::now()));
+}
+
+extern "C" fn on_ddc_sharp_changed(range: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    let val = unsafe { gtk_range_get_value(range) }.round().max(0.0) as u16;
+    set_label(app.ddc_sharp_lbl, &format!("{val}"));
+    app.ddc_pending_writes.insert(ddc::VCP_SHARPNESS, (val, Instant::now()));
+}
+
+extern "C" fn on_ddc_vol_changed(range: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    let val = unsafe { gtk_range_get_value(range) }.round().max(0.0) as u16;
+    let max = app.ddc_mon.as_ref().and_then(|m| m.volume).map(|v| v.max.max(1)).unwrap_or(100);
+    set_label(app.ddc_vol_lbl, &format!("{}%", (val as u32 * 100) / (max as u32)));
+    app.ddc_pending_writes.insert(ddc::VCP_AUDIO_VOLUME, (val, Instant::now()));
+}
+
+extern "C" fn on_ddc_color_changed(combo: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    if let Some(id) = get_combo_id(combo) {
+        if let Ok(val) = id.parse::<u16>() {
+            app.ddc_pending_writes.insert(ddc::VCP_COLOR_PRESET, (val, Instant::now()));
+        }
+    }
+}
+
+extern "C" fn on_ddc_input_changed(combo: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    if let Some(id) = get_combo_id(combo) {
+        if let Ok(val) = id.parse::<u16>() {
+            app.ddc_pending_writes.insert(ddc::VCP_INPUT_SOURCE, (val, Instant::now()));
+        }
+    }
+}
+
+// ---------------- Font Smoothing Callbacks ----------------
+
+fn sync_font_widgets(app: &mut App) {
+    app.updating_ui = true;
+    unsafe {
+        gtk_switch_set_active(app.font_aa_sw, if app.font_cfg.antialias { 1 } else { 0 });
+        gtk_switch_set_active(app.font_hint_sw, if app.font_cfg.hinting { 1 } else { 0 });
+        gtk_switch_set_active(app.font_autohint_sw, if app.font_cfg.autohint { 1 } else { 0 });
+        gtk_switch_set_active(app.font_bitmap_sw, if app.font_cfg.embeddedbitmap { 1 } else { 0 });
+    }
+    set_combo_id(app.font_hintstyle_combo, &app.font_cfg.hintstyle);
+    set_combo_id(app.font_rgba_combo, &app.font_cfg.rgba);
+    set_combo_id(app.font_lcd_combo, &app.font_cfg.lcdfilter);
+    set_combo_id(app.font_interp_combo, &format!("{}", app.font_cfg.ft_interpreter));
+    set_combo_id(app.font_preset_combo, fonts::detect_preset(&app.font_cfg));
+    app.updating_ui = false;
+}
+
+extern "C" fn on_font_preset_changed(combo: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    let Some(id) = get_combo_id(combo) else { return };
+    if id == "custom" { return }
+    app.font_cfg = fonts::preset_config(&id);
+    sync_font_widgets(app);
+}
+
+fn save_current_fonts(app: &mut App) {
+    app.font_cfg.antialias = unsafe { gtk_switch_get_active(app.font_aa_sw) } != 0;
+    app.font_cfg.hinting = unsafe { gtk_switch_get_active(app.font_hint_sw) } != 0;
+    app.font_cfg.autohint = unsafe { gtk_switch_get_active(app.font_autohint_sw) } != 0;
+    app.font_cfg.embeddedbitmap = unsafe { gtk_switch_get_active(app.font_bitmap_sw) } != 0;
+    if let Some(v) = get_combo_id(app.font_hintstyle_combo) { app.font_cfg.hintstyle = v; }
+    if let Some(v) = get_combo_id(app.font_rgba_combo) { app.font_cfg.rgba = v; }
+    if let Some(v) = get_combo_id(app.font_lcd_combo) { app.font_cfg.lcdfilter = v; }
+    if let Some(v) = get_combo_id(app.font_interp_combo) {
+        if let Ok(n) = v.parse::<u32>() { app.font_cfg.ft_interpreter = n; }
+    }
+    app.updating_ui = true;
+    set_combo_id(app.font_preset_combo, fonts::detect_preset(&app.font_cfg));
+    app.updating_ui = false;
+    match fonts::apply_config(&app.font_cfg) {
+        Ok(_) => set_label(app.font_note_lbl, "Saved fontconfig, GTK & FreeType settings (new apps pick up changes immediately)"),
+        Err(e) => set_label(app.font_note_lbl, &format!("Save failed: {e}")),
+    }
+}
+
+// ---------------- Time, Date, Location & NTP Callbacks ----------------
+
+fn trigger_ntp_sync(app: &mut App) {
+    if app.time_ntp_busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let srv = get_entry_text(app.time_ntp_entry).trim().to_string();
+    let srv = if srv.is_empty() { "pool.ntp.org".into() } else { srv };
+    app.time_cfg.ntp_server = srv.clone();
+    set_label(app.time_sync_lbl, &format!("Syncing with {srv}..."));
+    unsafe { gtk_widget_set_sensitive(app.time_sync_btn, 0) };
+    let slot = app.time_ntp_result.clone();
+    thread::spawn(move || {
+        let res = time_ntp::sync_ntp(&srv);
+        if let Ok(mut g) = slot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn trigger_geo_detect(app: &mut App) {
+    if app.time_geo_busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    set_label(app.time_loc_lbl, "Detecting location...");
+    unsafe { gtk_widget_set_sensitive(app.time_detect_btn, 0) };
+    let slot = app.time_geo_result.clone();
+    thread::spawn(move || {
+        let res = time_ntp::detect_location();
+        if let Ok(mut g) = slot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn update_manual_time_sensitivity(app: &App) {
+    let manual = !app.time_cfg.ntp_enabled;
+    unsafe {
+        gtk_widget_set_sensitive(app.time_manual_date_entry, if manual { 1 } else { 0 });
+        gtk_widget_set_sensitive(app.time_manual_time_entry, if manual { 1 } else { 0 });
+        gtk_widget_set_sensitive(app.time_manual_btn, if manual { 1 } else { 0 });
+    }
+}
+
+extern "C" fn on_time_sync_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    trigger_ntp_sync(app);
+}
+
+extern "C" fn on_time_detect_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    trigger_geo_detect(app);
+}
+
+extern "C" fn on_time_tz_changed(combo: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    if let Some(tz) = get_combo_id(combo) {
+        if time_ntp::set_timezone(&tz).is_ok() {
+            refresh_time_clock(app);
+        }
+    }
+}
+
+extern "C" fn on_time_24h_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    app.time_cfg.use_24h = unsafe { gtk_switch_get_active(sw) } != 0;
+    let _ = time_ntp::save_config(&app.time_cfg);
+    refresh_time_clock(app);
+}
+
+extern "C" fn on_time_ntp_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    app.time_cfg.ntp_enabled = unsafe { gtk_switch_get_active(sw) } != 0;
+    update_manual_time_sensitivity(app);
+    let _ = time_ntp::save_config(&app.time_cfg);
+    if app.time_cfg.ntp_enabled {
+        trigger_ntp_sync(app);
+    }
+}
+
+extern "C" fn on_time_auto_tz_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    if app.updating_ui { return }
+    app.time_cfg.auto_tz = unsafe { gtk_switch_get_active(sw) } != 0;
+    let _ = time_ntp::save_config(&app.time_cfg);
+    if app.time_cfg.auto_tz {
+        trigger_geo_detect(app);
+    }
+}
+
+extern "C" fn on_time_manual_apply_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    let d = get_entry_text(app.time_manual_date_entry);
+    let t = get_entry_text(app.time_manual_time_entry);
+    match time_ntp::set_manual_local_datetime(&d, &t) {
+        Ok(()) => {
+            set_label(app.time_sync_lbl, "Manual date & time applied");
+            refresh_time_clock(app);
+        }
+        Err(e) => set_label(app.time_sync_lbl, &e),
+    }
+}
+
+fn save_current_time(app: &mut App) {
+    app.time_cfg.ntp_enabled = unsafe { gtk_switch_get_active(app.time_ntp_sw) } != 0;
+    app.time_cfg.auto_tz = unsafe { gtk_switch_get_active(app.time_auto_tz_sw) } != 0;
+    app.time_cfg.use_24h = unsafe { gtk_switch_get_active(app.time_24h_sw) } != 0;
+    let srv = get_entry_text(app.time_ntp_entry).trim().to_string();
+    if !srv.is_empty() {
+        app.time_cfg.ntp_server = srv;
+    }
+    if let Some(tz) = get_combo_id(app.time_tz_combo) {
+        let _ = time_ntp::set_timezone(&tz);
+    }
+    let _ = time_ntp::save_config(&app.time_cfg);
+    update_manual_time_sensitivity(app);
+    refresh_time_clock(app);
+    if app.time_cfg.ntp_enabled {
+        trigger_ntp_sync(app);
+    }
+}
+
 extern "C" fn on_footer_save_clicked(_btn: *mut c_void, data: *mut c_void) {
     let app = unsafe { &mut *(data as *mut App) };
     match app.active_page {
         "dictation" => save_current_yapyap(app),
         "keyboard" | "mouse" => save_current_input(app),
+        "fonts" => save_current_fonts(app),
         "display" => save_current_display(app),
+        "time" => save_current_time(app),
         _ => {}
     }
 }
@@ -1828,6 +2326,10 @@ extern "C" fn on_close_clicked(_btn: *mut c_void, data: *mut c_void) {
 extern "C" fn on_destroy(_w: *mut c_void, data: *mut c_void) {
     let app = unsafe { &mut *(data as *mut App) };
     stop_mic(app);
+    app.ipc_listener = None;
+    if !app.ipc_sock_path.is_empty() {
+        let _ = std::fs::remove_file(&app.ipc_sock_path);
+    }
     unsafe { gtk_main_quit() };
 }
 
@@ -1920,18 +2422,93 @@ fn make_page_box() -> *mut c_void {
     }
 }
 
-fn main() {
-    audio::silence_alsa_stderr();
+fn single_instance_socket_path() -> String {
+    if let Ok(rt) = env::var("XDG_RUNTIME_DIR") {
+        if !rt.is_empty() {
+            return format!("{rt}/ferrite-settings.sock");
+        }
+    }
+    "/tmp/ferrite-settings.sock".into()
+}
 
+fn main() {
     let mut initial_page = String::from("sound");
+    let mut explicit_page = false;
+    let mut set_time_arg: Option<String> = None;
+    let mut ntp_sync_mode = false;
+    let mut ntp_server_arg: Option<String> = None;
+
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--page" || a == "-p" {
             if let Some(p) = args.next() {
                 initial_page = p.to_ascii_lowercase();
+                explicit_page = true;
+            }
+        } else if a == "--set-time" {
+            set_time_arg = args.next();
+        } else if a == "--ntp-sync" {
+            ntp_sync_mode = true;
+            if let Some(next) = args.next() {
+                if !next.starts_with('-') {
+                    ntp_server_arg = Some(next);
+                }
             }
         }
     }
+
+    // Headless helper mode for sudo-elevated clock updates
+    if let Some(spec) = set_time_arg {
+        let Some((s_str, ns_str)) = spec.split_once(':') else {
+            std::process::exit(2);
+        };
+        let (Ok(sec), Ok(nsec)) = (s_str.parse::<u64>(), ns_str.parse::<u32>()) else {
+            std::process::exit(2);
+        };
+        if let Err(e) = time_ntp::apply_system_time(sec, nsec) {
+            eprintln!("ferrite-settings --set-time: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    // Headless NTP (+ optional initial auto-timezone) sync mode for boot/autostart
+    if ntp_sync_mode {
+        let mut cfg = time_ntp::load_config();
+        let srv = ntp_server_arg.unwrap_or_else(|| cfg.ntp_server.clone());
+        if cfg.auto_tz && !std::path::Path::new("/etc/localtime").exists() {
+            if let Ok(loc) = time_ntp::detect_location() {
+                let _ = time_ntp::set_timezone(&loc.timezone);
+                cfg.location_label = loc.label;
+                let _ = time_ntp::save_config(&cfg);
+            }
+        }
+        if cfg.ntp_enabled {
+            match time_ntp::sync_ntp(&srv) {
+                Ok(r) => println!("NTP synced with {} (offset {:+.1} ms)", r.server, r.offset_ms),
+                Err(e) => {
+                    eprintln!("NTP sync failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return;
+    }
+
+    // Single-instance enforcement: if already running, raise it (and switch page) then exit.
+    let ipc_sock_path = single_instance_socket_path();
+    if let Ok(mut stream) = UnixStream::connect(&ipc_sock_path) {
+        let msg = if explicit_page { initial_page.as_str() } else { "present" };
+        let _ = stream.write_all(msg.as_bytes());
+        return;
+    }
+    let _ = std::fs::remove_file(&ipc_sock_path);
+    let ipc_listener = UnixListener::bind(&ipc_sock_path).ok().map(|l| {
+        let _ = l.set_nonblocking(true);
+        l
+    });
+
+    audio::silence_alsa_stderr();
 
     unsafe {
         let prg = cstr("ferrite-settings");
@@ -2691,8 +3268,289 @@ fn main() {
         );
         gtk_box_pack_start(disp_body, grp_disp, 0, 0, 0);
 
+        // ---- DDC/CI Hardware Monitor Controls ----
+        let grp_ddc = make_group("Monitor Hardware Controls (DDC/CI)");
+        let ddc_hdr_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let ddc_status_lbl = make_label("Scanning DDC/CI buses...", "sh-text-muted-sm");
+        let ddc_rescan_btn = make_icon_button("ferrite-display-symbolic", "Rescan", None);
+        attach_squircle(ddc_rescan_btn, SquircleKind::Button);
+        gtk_box_pack_start(ddc_hdr_box, ddc_status_lbl, 1, 1, 0);
+        gtk_box_pack_end(ddc_hdr_box, ddc_rescan_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_ddc, make_row("DDC/CI Bus", "", ddc_hdr_box), 0, 0, 0);
+
+        let ddc_bright_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let ddc_bright_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
+        gtk_scale_set_draw_value(ddc_bright_scale, 0);
+        gtk_widget_set_size_request(ddc_bright_scale, 220, -1);
+        let ddc_bright_lbl = make_label("—", "sh-value-mono");
+        gtk_widget_set_size_request(ddc_bright_lbl, 44, -1);
+        gtk_label_set_xalign(ddc_bright_lbl, 1.0);
+        gtk_box_pack_start(ddc_bright_box, ddc_bright_scale, 1, 1, 0);
+        gtk_box_pack_start(ddc_bright_box, ddc_bright_lbl, 0, 0, 0);
+        let ddc_bright_row = make_row("Brightness", "Hardware backlight luminance (VCP 0x10)", ddc_bright_box);
+        gtk_widget_set_no_show_all(ddc_bright_row, 1);
+        gtk_widget_show_all(ddc_bright_box);
+        gtk_box_pack_start(grp_ddc, ddc_bright_row, 0, 0, 0);
+
+        let ddc_contrast_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let ddc_contrast_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
+        gtk_scale_set_draw_value(ddc_contrast_scale, 0);
+        gtk_widget_set_size_request(ddc_contrast_scale, 220, -1);
+        let ddc_contrast_lbl = make_label("—", "sh-value-mono");
+        gtk_widget_set_size_request(ddc_contrast_lbl, 44, -1);
+        gtk_label_set_xalign(ddc_contrast_lbl, 1.0);
+        gtk_box_pack_start(ddc_contrast_box, ddc_contrast_scale, 1, 1, 0);
+        gtk_box_pack_start(ddc_contrast_box, ddc_contrast_lbl, 0, 0, 0);
+        let ddc_contrast_row = make_row("Contrast", "Panel contrast ratio (VCP 0x12)", ddc_contrast_box);
+        gtk_widget_set_no_show_all(ddc_contrast_row, 1);
+        gtk_widget_show_all(ddc_contrast_box);
+        gtk_box_pack_start(grp_ddc, ddc_contrast_row, 0, 0, 0);
+
+        let ddc_sharp_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let ddc_sharp_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
+        gtk_scale_set_draw_value(ddc_sharp_scale, 0);
+        gtk_widget_set_size_request(ddc_sharp_scale, 220, -1);
+        let ddc_sharp_lbl = make_label("—", "sh-value-mono");
+        gtk_widget_set_size_request(ddc_sharp_lbl, 44, -1);
+        gtk_label_set_xalign(ddc_sharp_lbl, 1.0);
+        gtk_box_pack_start(ddc_sharp_box, ddc_sharp_scale, 1, 1, 0);
+        gtk_box_pack_start(ddc_sharp_box, ddc_sharp_lbl, 0, 0, 0);
+        let ddc_sharp_row = make_row("Sharpness", "Monitor sharpness filter (VCP 0x87)", ddc_sharp_box);
+        gtk_widget_set_no_show_all(ddc_sharp_row, 1);
+        gtk_widget_show_all(ddc_sharp_box);
+        gtk_box_pack_start(grp_ddc, ddc_sharp_row, 0, 0, 0);
+
+        let ddc_vol_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let ddc_vol_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
+        gtk_scale_set_draw_value(ddc_vol_scale, 0);
+        gtk_widget_set_size_request(ddc_vol_scale, 220, -1);
+        let ddc_vol_lbl = make_label("—", "sh-value-mono");
+        gtk_widget_set_size_request(ddc_vol_lbl, 44, -1);
+        gtk_label_set_xalign(ddc_vol_lbl, 1.0);
+        gtk_box_pack_start(ddc_vol_box, ddc_vol_scale, 1, 1, 0);
+        gtk_box_pack_start(ddc_vol_box, ddc_vol_lbl, 0, 0, 0);
+        let ddc_vol_row = make_row("Monitor speaker volume", "Built-in display audio (VCP 0x62)", ddc_vol_box);
+        gtk_widget_set_no_show_all(ddc_vol_row, 1);
+        gtk_widget_show_all(ddc_vol_box);
+        gtk_box_pack_start(grp_ddc, ddc_vol_row, 0, 0, 0);
+
+        let ddc_color_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(ddc_color_combo, 220, -1);
+        for &(val, lbl) in ddc::color_preset_choices() {
+            combo_append(ddc_color_combo, &format!("{val}"), lbl);
+        }
+        let ddc_color_row = make_row("Color preset", "Monitor white-point profile (VCP 0x14)", ddc_color_combo);
+        gtk_widget_set_no_show_all(ddc_color_row, 1);
+        gtk_widget_show_all(ddc_color_combo);
+        gtk_box_pack_start(grp_ddc, ddc_color_row, 0, 0, 0);
+
+        let ddc_input_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(ddc_input_combo, 220, -1);
+        for &(val, lbl) in ddc::input_source_choices() {
+            combo_append(ddc_input_combo, &format!("{val}"), lbl);
+        }
+        let ddc_input_row = make_row("Input source", "Active display port (VCP 0x60)", ddc_input_combo);
+        gtk_widget_set_no_show_all(ddc_input_row, 1);
+        gtk_widget_show_all(ddc_input_combo);
+        gtk_box_pack_start(grp_ddc, ddc_input_row, 0, 0, 0);
+
+        gtk_box_pack_start(disp_body, grp_ddc, 0, 0, 0);
+
         let p_disp = cstr("display");
         gtk_stack_add_named(stack, wrap_scroll(disp_body), p_disp.as_ptr());
+
+        // ================= PAGE: FONTS (Font Smoothing) =================
+        let font_cfg = fonts::load_config();
+        let font_body = make_page_box();
+
+        let grp_font_pre = make_group("Font Smoothing");
+        let font_preset_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(font_preset_combo, 260, -1);
+        for &(id, lbl) in &[
+            ("crisp", "Ferrite Crisp (Grayscale + Slight)"),
+            ("smooth", "Smooth (macOS-like, No Hinting)"),
+            ("subpixel", "Subpixel LCD (RGB + Slight)"),
+            ("sharp", "Sharp Classic (Full Hinting)"),
+            ("custom", "Custom"),
+        ] {
+            combo_append(font_preset_combo, id, lbl);
+        }
+        gtk_box_pack_start(
+            grp_font_pre,
+            make_row("Rendering preset", "Recommended: Ferrite Crisp for HiDPI / OLED panels", font_preset_combo),
+            0, 0, 0,
+        );
+
+        let font_aa_sw = gtk_switch_new();
+        gtk_widget_set_valign(font_aa_sw, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(grp_font_pre, make_row("Anti-aliasing", "Smooth curved glyph edges", font_aa_sw), 0, 0, 0);
+
+        let font_hint_sw = gtk_switch_new();
+        gtk_widget_set_valign(font_hint_sw, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(grp_font_pre, make_row("Hinting", "Align glyph stems to the pixel grid", font_hint_sw), 0, 0, 0);
+
+        let font_hintstyle_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(font_hintstyle_combo, 220, -1);
+        for &(id, lbl) in &[
+            ("hintnone", "None"),
+            ("hintslight", "Slight (Vertical only)"),
+            ("hintmedium", "Medium"),
+            ("hintfull", "Full"),
+        ] {
+            combo_append(font_hintstyle_combo, id, lbl);
+        }
+        gtk_box_pack_start(grp_font_pre, make_row("Hinting strength", "", font_hintstyle_combo), 0, 0, 0);
+
+        let font_rgba_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(font_rgba_combo, 220, -1);
+        for &(id, lbl) in &[
+            ("none", "Grayscale (No subpixel)"),
+            ("rgb", "RGB Horizontal"),
+            ("bgr", "BGR Horizontal"),
+            ("vrgb", "RGB Vertical"),
+            ("vbgr", "BGR Vertical"),
+        ] {
+            combo_append(font_rgba_combo, id, lbl);
+        }
+        gtk_box_pack_start(grp_font_pre, make_row("Subpixel rendering", "Use Grayscale on HiDPI / OLED to prevent color fringing", font_rgba_combo), 0, 0, 0);
+
+        let font_lcd_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(font_lcd_combo, 220, -1);
+        for &(id, lbl) in &[
+            ("lcdnone", "None"),
+            ("lcddefault", "Default"),
+            ("lcdlight", "Light"),
+            ("lcdlegacy", "Legacy"),
+        ] {
+            combo_append(font_lcd_combo, id, lbl);
+        }
+        gtk_box_pack_start(grp_font_pre, make_row("LCD filter", "", font_lcd_combo), 0, 0, 0);
+        gtk_box_pack_start(font_body, grp_font_pre, 0, 0, 0);
+
+        let grp_font_adv = make_group("FreeType Engine");
+        let font_interp_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(font_interp_combo, 220, -1);
+        for &(id, lbl) in &[
+            ("40", "v40 Modern (Default)"),
+            ("38", "v38 Infinality"),
+            ("35", "v35 Classic"),
+        ] {
+            combo_append(font_interp_combo, id, lbl);
+        }
+        gtk_box_pack_start(grp_font_adv, make_row("TrueType interpreter", "", font_interp_combo), 0, 0, 0);
+
+        let font_autohint_sw = gtk_switch_new();
+        gtk_widget_set_valign(font_autohint_sw, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(grp_font_adv, make_row("Force auto-hinter", "Ignore embedded TrueType hinting instructions", font_autohint_sw), 0, 0, 0);
+
+        let font_bitmap_sw = gtk_switch_new();
+        gtk_widget_set_valign(font_bitmap_sw, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(grp_font_adv, make_row("Embedded bitmaps", "Allow legacy bitmap strikes inside vector fonts", font_bitmap_sw), 0, 0, 0);
+
+        let font_note_lbl = make_label("The quick brown fox jumps over the lazy dog — 0123456789", "sh-text-muted-sm");
+        gtk_box_pack_start(grp_font_adv, make_row("Preview", "", font_note_lbl), 0, 0, 0);
+        gtk_box_pack_start(font_body, grp_font_adv, 0, 0, 0);
+
+        let p_fonts = cstr("fonts");
+        gtk_stack_add_named(stack, wrap_scroll(font_body), p_fonts.as_ptr());
+
+        // ================= PAGE: TIME & DATE + LOCATION + NTP =================
+        let time_cfg = time_ntp::load_config();
+        let time_body = make_page_box();
+
+        let time_hero = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+        add_class(time_hero, "sh-about-hero");
+        attach_squircle(time_hero, SquircleKind::Card);
+        let time_ico = make_icon("ferrite-clock-symbolic", 36);
+        let time_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+        gtk_widget_set_valign(time_col, GTK_ALIGN_CENTER);
+        let time_clock_lbl = make_label("--:--:--", "sh-about-name");
+        let time_meta_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        let time_date_lbl = make_label("---- -- --", "sh-about-sub");
+        let time_tz_sub_lbl = make_label("UTC", "sh-text-muted-sm");
+        gtk_box_pack_start(time_meta_row, time_date_lbl, 0, 0, 0);
+        gtk_box_pack_start(time_meta_row, time_tz_sub_lbl, 0, 0, 0);
+        gtk_box_pack_start(time_col, time_clock_lbl, 0, 0, 0);
+        gtk_box_pack_start(time_col, time_meta_row, 0, 0, 0);
+        gtk_box_pack_start(time_hero, time_ico, 0, 0, 0);
+        gtk_box_pack_start(time_hero, time_col, 1, 1, 0);
+        gtk_box_pack_start(time_body, time_hero, 0, 0, 0);
+
+        let grp_loc = make_group("Location & Timezone");
+        let time_auto_tz_sw = gtk_switch_new();
+        gtk_widget_set_valign(time_auto_tz_sw, GTK_ALIGN_CENTER);
+        gtk_switch_set_active(time_auto_tz_sw, if time_cfg.auto_tz { 1 } else { 0 });
+        gtk_box_pack_start(
+            grp_loc,
+            make_row("Automatic timezone", "Detect region & timezone from network location", time_auto_tz_sw),
+            0, 0, 0,
+        );
+
+        let loc_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let init_loc = if time_cfg.location_label.is_empty() {
+            "Not detected yet".to_string()
+        } else {
+            time_cfg.location_label.clone()
+        };
+        let time_loc_lbl = make_label(&init_loc, "sh-text-muted-sm");
+        let time_detect_btn = make_icon_button("ferrite-network-symbolic", "Detect", None);
+        attach_squircle(time_detect_btn, SquircleKind::Button);
+        gtk_box_pack_start(loc_box, time_loc_lbl, 1, 1, 0);
+        gtk_box_pack_end(loc_box, time_detect_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_loc, make_row("Location", "", loc_box), 0, 0, 0);
+
+        let time_tz_combo = gtk_combo_box_text_new();
+        gtk_widget_set_size_request(time_tz_combo, 260, -1);
+        let cur_tz = time_ntp::current_timezone();
+        for tz in time_ntp::list_timezones() {
+            combo_append(time_tz_combo, &tz, &tz);
+        }
+        set_combo_id(time_tz_combo, &cur_tz);
+        gtk_box_pack_start(grp_loc, make_row("Timezone", "", time_tz_combo), 0, 0, 0);
+
+        let time_24h_sw = gtk_switch_new();
+        gtk_widget_set_valign(time_24h_sw, GTK_ALIGN_CENTER);
+        gtk_switch_set_active(time_24h_sw, if time_cfg.use_24h { 1 } else { 0 });
+        gtk_box_pack_start(grp_loc, make_row("24-hour clock", "Applies to Settings and taskbar clock", time_24h_sw), 0, 0, 0);
+        gtk_box_pack_start(time_body, grp_loc, 0, 0, 0);
+
+        let grp_ntp = make_group("Network Time (NTP)");
+        let time_ntp_sw = gtk_switch_new();
+        gtk_widget_set_valign(time_ntp_sw, GTK_ALIGN_CENTER);
+        gtk_switch_set_active(time_ntp_sw, if time_cfg.ntp_enabled { 1 } else { 0 });
+        gtk_box_pack_start(grp_ntp, make_row("Automatic date & time", "Synchronize system & hardware RTC via SNTP", time_ntp_sw), 0, 0, 0);
+
+        let time_ntp_entry = gtk_entry_new();
+        gtk_widget_set_size_request(time_ntp_entry, 240, -1);
+        set_entry_text(time_ntp_entry, &time_cfg.ntp_server);
+        gtk_box_pack_start(grp_ntp, make_row("NTP server", "", time_ntp_entry), 0, 0, 0);
+
+        let ntp_act_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        let time_sync_lbl = make_label("Ready", "sh-text-muted-sm");
+        let time_sync_btn = make_icon_button("ferrite-clock-symbolic", "Sync Now", None);
+        attach_squircle(time_sync_btn, SquircleKind::Button);
+        gtk_box_pack_start(ntp_act_box, time_sync_lbl, 1, 1, 0);
+        gtk_box_pack_end(ntp_act_box, time_sync_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_ntp, make_row("Clock sync", "", ntp_act_box), 0, 0, 0);
+
+        let (init_date, init_time, _) = time_ntp::format_local_now(true);
+        let manual_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        let time_manual_date_entry = gtk_entry_new();
+        gtk_entry_set_width_chars(time_manual_date_entry, 11);
+        set_entry_text(time_manual_date_entry, &init_date);
+        let time_manual_time_entry = gtk_entry_new();
+        gtk_entry_set_width_chars(time_manual_time_entry, 9);
+        set_entry_text(time_manual_time_entry, &init_time);
+        let time_manual_btn = make_icon_button("ferrite-check-symbolic", "Set", None);
+        attach_squircle(time_manual_btn, SquircleKind::Button);
+        gtk_box_pack_start(manual_box, time_manual_date_entry, 0, 0, 0);
+        gtk_box_pack_start(manual_box, time_manual_time_entry, 0, 0, 0);
+        gtk_box_pack_start(manual_box, time_manual_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_ntp, make_row("Manual date & time", "Available when Automatic date & time is off", manual_box), 0, 0, 0);
+        gtk_box_pack_start(time_body, grp_ntp, 0, 0, 0);
+
+        let p_time = cstr("time");
+        gtk_stack_add_named(stack, wrap_scroll(time_body), p_time.as_ptr());
 
         // ================= PAGE 7: SENSORS =================
         let sens_body = make_page_box();
@@ -2771,12 +3629,11 @@ fn main() {
         let footer_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
         add_class(footer_bar, "sh-status-bar");
         gtk_widget_set_size_request(footer_bar, -1, 56);
-        let status_label = make_label("", "sh-status-text");
-        gtk_widget_set_valign(status_label, GTK_ALIGN_CENTER);
+        let footer_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         let save_btn = make_icon_button("ferrite-save-symbolic", "Save & Apply", Some("suggested-action"));
         attach_squircle(save_btn, SquircleKind::Cta);
         gtk_widget_set_valign(save_btn, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(footer_bar, status_label, 1, 1, 0);
+        gtk_box_pack_start(footer_bar, footer_spacer, 1, 1, 0);
         gtk_box_pack_end(footer_bar, save_btn, 0, 0, 0);
         gtk_widget_show_all(footer_bar);
         gtk_widget_set_no_show_all(footer_bar, 1);
@@ -2795,8 +3652,9 @@ fn main() {
             stack,
             pane_title,
             footer_bar,
-            status_label,
             active_page: "sound",
+            ipc_listener,
+            ipc_sock_path,
             updating_ui: false,
 
             vol_scale,
@@ -2878,6 +3736,61 @@ fn main() {
             disp,
             disp_mode_combo,
             disp_scale_combo,
+            ddc_mon: None,
+            ddc_status_lbl,
+            ddc_rescan_btn,
+            ddc_bright_row,
+            ddc_bright_scale,
+            ddc_bright_lbl,
+            ddc_contrast_row,
+            ddc_contrast_scale,
+            ddc_contrast_lbl,
+            ddc_sharp_row,
+            ddc_sharp_scale,
+            ddc_sharp_lbl,
+            ddc_vol_row,
+            ddc_vol_scale,
+            ddc_vol_lbl,
+            ddc_color_row,
+            ddc_color_combo,
+            ddc_input_row,
+            ddc_input_combo,
+            ddc_probing: Arc::new(AtomicBool::new(false)),
+            ddc_probe_result: Arc::new(Mutex::new(None)),
+            ddc_pending_writes: HashMap::new(),
+
+            font_cfg,
+            font_preset_combo,
+            font_aa_sw,
+            font_hint_sw,
+            font_hintstyle_combo,
+            font_rgba_combo,
+            font_lcd_combo,
+            font_interp_combo,
+            font_autohint_sw,
+            font_bitmap_sw,
+            font_note_lbl,
+
+            time_cfg,
+            time_clock_lbl,
+            time_date_lbl,
+            time_tz_sub_lbl,
+            time_auto_tz_sw,
+            time_loc_lbl,
+            time_detect_btn,
+            time_tz_combo,
+            time_24h_sw,
+            time_ntp_sw,
+            time_ntp_entry,
+            time_sync_btn,
+            time_sync_lbl,
+            time_manual_date_entry,
+            time_manual_time_entry,
+            time_manual_btn,
+            time_ntp_busy: Arc::new(AtomicBool::new(false)),
+            time_ntp_result: Arc::new(Mutex::new(None)),
+            time_geo_busy: Arc::new(AtomicBool::new(false)),
+            time_geo_result: Arc::new(Mutex::new(None)),
 
             rapl: RaplTracker::new(),
             sys_os_lbl,
@@ -2933,6 +3846,24 @@ fn main() {
 
         connect(ms_speed_scale, "value-changed", on_ms_speed_changed as *const c_void, app_void);
         connect(ms_scroll_scale, "value-changed", on_ms_scroll_changed as *const c_void, app_void);
+        connect(ddc_rescan_btn, "clicked", on_ddc_rescan_clicked as *const c_void, app_void);
+        connect(ddc_bright_scale, "value-changed", on_ddc_bright_changed as *const c_void, app_void);
+        connect(ddc_contrast_scale, "value-changed", on_ddc_contrast_changed as *const c_void, app_void);
+        connect(ddc_sharp_scale, "value-changed", on_ddc_sharp_changed as *const c_void, app_void);
+        connect(ddc_vol_scale, "value-changed", on_ddc_vol_changed as *const c_void, app_void);
+        connect(ddc_color_combo, "changed", on_ddc_color_changed as *const c_void, app_void);
+        connect(ddc_input_combo, "changed", on_ddc_input_changed as *const c_void, app_void);
+
+        connect(font_preset_combo, "changed", on_font_preset_changed as *const c_void, app_void);
+
+        connect(time_auto_tz_sw, "notify::active", on_time_auto_tz_toggled as *const c_void, app_void);
+        connect(time_detect_btn, "clicked", on_time_detect_clicked as *const c_void, app_void);
+        connect(time_tz_combo, "changed", on_time_tz_changed as *const c_void, app_void);
+        connect(time_24h_sw, "notify::active", on_time_24h_toggled as *const c_void, app_void);
+        connect(time_ntp_sw, "notify::active", on_time_ntp_toggled as *const c_void, app_void);
+        connect(time_sync_btn, "clicked", on_time_sync_clicked as *const c_void, app_void);
+        connect(time_manual_btn, "clicked", on_time_manual_apply_clicked as *const c_void, app_void);
+
         connect(save_btn, "clicked", on_footer_save_clicked as *const c_void, app_void);
 
         let app_ref = &mut *app_ptr;
@@ -2941,6 +3872,10 @@ fn main() {
         refresh_sound(app_ref);
         refresh_yapyap_state(app_ref);
         refresh_sensors(app_ref);
+        sync_font_widgets(app_ref);
+        refresh_time_clock(app_ref);
+        update_manual_time_sensitivity(app_ref);
+        start_ddc_probe(app_ref);
 
         g_timeout_add(1100, on_slow_poll, app_void);
         g_timeout_add(60, on_mic_meter_tick, app_void);

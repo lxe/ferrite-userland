@@ -10,10 +10,10 @@ options=('!debug')
 depends=(
   'ferrite-labwc' 'ferrite-settings' 'ferrite-yapyap'
   'swaybg' 'wlr-randr' 'foot' 'fuzzel' 'thunar' 'grim' 'slurp' 'wl-clipboard'
-  'gtk3' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme'
+  'gtk3' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
   'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono'
 )
-makedepends=('gcc' 'pkgconf' 'wayland' 'wayland-protocols' 'cairo' 'pango')
+makedepends=('gcc' 'pkgconf' 'wayland' 'wayland-protocols' 'cairo' 'pango' 'librsvg' 'systemd-libs')
 
 _root() {
   printf '%s' "${FERRITE_USERLAND_ROOT:-$(cd "${startdir}/../.." && pwd)}"
@@ -58,14 +58,15 @@ build() {
     "${root}/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" \
     "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c"
 
-  gcc -O2 -Wall -Wextra -I"${proto_dir}" \
+  gcc -O2 -Wall -Wextra -I"${proto_dir}" -I"${root}/apps/bar" \
     "${root}/apps/bar/ferrite-bar.c" \
+    "${root}/apps/bar/sni_tray.c" \
     "${proto_dir}/fractional-scale-v1-protocol.c" \
     "${proto_dir}/viewporter-protocol.c" \
     "${proto_dir}/xdg-shell-protocol.c" \
     "${proto_dir}/wlr-layer-shell-unstable-v1-protocol.c" \
     "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
-    $(pkg-config --cflags --libs wayland-client pangocairo cairo) -lm \
+    $(pkg-config --cflags --libs wayland-client pangocairo cairo libsystemd librsvg-2.0) -lm \
     -o "${srcdir}/build/ferrite-bar-bin"
 
   # 2. Shims and helpers

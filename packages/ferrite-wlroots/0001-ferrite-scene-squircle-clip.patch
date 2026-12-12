@@ -610,7 +610,7 @@ index af738bb..cf70196 100644
  
  	pixman_image_set_clip_region32(buffer->image, NULL);
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 7bc8b76..9d081ef 100644
+index 7bc8b76..2fa22db 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -1,4 +1,5 @@
@@ -627,7 +627,7 @@ index 7bc8b76..9d081ef 100644
 +		} else {
 +			pixman_region32_fini(opaque);
 +			pixman_region32_init_rect(opaque, x, y, width, height);
- 		}
++		}
 +
 +		if (scene_buffer->corner_radius > 0.0f &&
 +				scene_buffer->corner_mask != WLR_CORNER_NONE) {
@@ -662,7 +662,7 @@ index 7bc8b76..9d081ef 100644
 +				pixman_region32_subtract(opaque, opaque, &corner);
 +				pixman_region32_fini(&corner);
 +			}
-+		}
+ 		}
 +		return;
  	}
  
@@ -694,7 +694,40 @@ index 7bc8b76..9d081ef 100644
  void wlr_scene_buffer_set_dest_size(struct wlr_scene_buffer *scene_buffer,
  		int width, int height) {
  	if (scene_buffer->dst_width == width && scene_buffer->dst_height == height) {
-@@ -1499,7 +1558,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1465,13 +1524,31 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 	int x = entry->x - data->logical.x;
+ 	int y = entry->y - data->logical.y;
+ 
++	int logical_w = 0, logical_h = 0;
++	scene_node_get_size(node, &logical_w, &logical_h);
+ 	struct wlr_box dst_box = {
+ 		.x = x,
+ 		.y = y,
++		.width = logical_w,
++		.height = logical_h,
+ 	};
+-	scene_node_get_size(node, &dst_box.width, &dst_box.height);
+ 	transform_output_box(&dst_box, data);
+ 
++	bool fractional_normal = data->transform == WL_OUTPUT_TRANSFORM_NORMAL &&
++		fabsf(data->scale - roundf(data->scale)) > 1e-4f;
++	if (fractional_normal && node->type == WLR_SCENE_NODE_RECT) {
++		int unit_px = (int)lroundf(data->scale);
++		if (unit_px < 1) {
++			unit_px = 1;
++		}
++		if (logical_w == 1 && dst_box.width > unit_px) {
++			dst_box.width = unit_px;
++		}
++		if (logical_h == 1 && dst_box.height > unit_px) {
++			dst_box.height = unit_px;
++		}
++	}
++
+ 	pixman_region32_t opaque;
+ 	pixman_region32_init(&opaque);
+ 	scene_node_opaque_region(node, x, y, &opaque);
+@@ -1499,7 +1576,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  	case WLR_SCENE_NODE_BUFFER:;
  		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
  
@@ -706,7 +739,7 @@ index 7bc8b76..9d081ef 100644
  			// Render the buffer as a rect, this is likely to be more efficient
  			wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
  				.box = dst_box,
-@@ -1538,6 +1600,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1538,6 +1618,44 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
  		float luminance_multiplier = get_luminance_multiplier(&src_lum, &srgb_lum);
  
@@ -729,19 +762,40 @@ index 7bc8b76..9d081ef 100644
 +			}
 +		}
 +
++		enum wlr_scale_filter_mode filter_mode = scene_buffer->filter_mode;
++		if (fractional_normal &&
++				scene_buffer->transform == WL_OUTPUT_TRANSFORM_NORMAL &&
++				wlr_fbox_empty(&scene_buffer->src_box)) {
++			int tex_w = texture->width;
++			int tex_h = texture->height;
++			int exp_w = (int)lroundf((float)logical_w * data->scale);
++			int exp_h = (int)lroundf((float)logical_h * data->scale);
++			if (abs(tex_w - exp_w) <= 1 && abs(dst_box.width - tex_w) == 1) {
++				dst_box.width = tex_w;
++			}
++			if (abs(tex_h - exp_h) <= 1 && abs(dst_box.height - tex_h) == 1) {
++				dst_box.height = tex_h;
++			}
++			if (dst_box.width == tex_w && dst_box.height == tex_h) {
++				filter_mode = WLR_SCALE_FILTER_NEAREST;
++			}
++		}
++
  		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
  			.texture = texture,
  			.src_box = scene_buffer->src_box,
-@@ -1546,7 +1627,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1545,8 +1663,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			.transform = transform,
  			.clip = &render_region,
  			.alpha = &scene_buffer->opacity,
- 			.filter_mode = scene_buffer->filter_mode,
+-			.filter_mode = scene_buffer->filter_mode,
 -			.blend_mode = !data->output->scene->calculate_visibility ||
++			.filter_mode = filter_mode,
 +			.blend_mode = has_corners || !data->output->scene->calculate_visibility ||
  					!pixman_region32_empty(&opaque) ?
  				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
  			.transfer_function = scene_buffer->transfer_function,
-@@ -1556,6 +1637,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1556,6 +1674,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.luminance_multiplier = &luminance_multiplier,
  			.wait_timeline = scene_buffer->wait_timeline,
  			.wait_point = scene_buffer->wait_point,
@@ -751,7 +805,7 @@ index 7bc8b76..9d081ef 100644
  		});
  
  		struct wlr_scene_output_sample_event sample_event = {
-@@ -2087,6 +2171,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+@@ -2087,6 +2208,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
  	if (buffer->buffer == NULL) {
  		return SCANOUT_INELIGIBLE;
  	}

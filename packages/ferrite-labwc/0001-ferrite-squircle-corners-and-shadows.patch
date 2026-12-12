@@ -45,6 +45,53 @@ index 2fb499a..40feefa 100644
  		struct lab_data_buffer *shadow_corner_top;
  		struct lab_data_buffer *shadow_corner_bottom;
  		struct lab_data_buffer *shadow_edge;
+diff --git a/include/view.h b/include/view.h
+index 46943ab..c084e98 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -557,6 +557,8 @@ void view_maximize(struct view *view, enum view_axis axis);
+ void view_set_fullscreen(struct view *view, bool fullscreen);
+ void view_toggle_maximize(struct view *view, enum view_axis axis);
+ bool view_wants_decorations(struct view *view);
++enum lab_ssd_mode view_default_csd_ssd_mode(struct view *view);
++void view_snap_to_pixel_grid(struct view *view, struct wlr_box *geo, bool snap_size);
+ void view_toggle_decorations(struct view *view);
+ 
+ void view_set_layer(struct view *view, enum view_layer layer);
+diff --git a/src/decorations/kde-deco.c b/src/decorations/kde-deco.c
+index 9b3a55f..121cc01 100644
+--- a/src/decorations/kde-deco.c
++++ b/src/decorations/kde-deco.c
+@@ -56,8 +56,10 @@ handle_mode(struct wl_listener *listener, void *data)
+ 
+ 	if (kde_deco->view->ssd_preference == LAB_SSD_PREF_SERVER) {
+ 		view_set_ssd_mode(kde_deco->view, LAB_SSD_MODE_FULL);
+-	} else {
+-		view_set_ssd_mode(kde_deco->view, LAB_SSD_MODE_NONE);
++	} else if (!kde_deco->view->been_mapped
++			|| kde_deco->view->ssd_mode != LAB_SSD_MODE_NONE) {
++		view_set_ssd_mode(kde_deco->view,
++			view_default_csd_ssd_mode(kde_deco->view));
+ 	}
+ }
+ 
+diff --git a/src/decorations/xdg-deco.c b/src/decorations/xdg-deco.c
+index e195e02..ae9e832 100644
+--- a/src/decorations/xdg-deco.c
++++ b/src/decorations/xdg-deco.c
+@@ -84,8 +84,10 @@ xdg_deco_request_mode(struct wl_listener *listener, void *data)
+ 	}
+ 	if (client_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
+ 		view_set_ssd_mode(xdg_deco->view, LAB_SSD_MODE_FULL);
+-	} else {
+-		view_set_ssd_mode(xdg_deco->view, LAB_SSD_MODE_NONE);
++	} else if (!xdg_deco->view->been_mapped
++			|| xdg_deco->view->ssd_mode != LAB_SSD_MODE_NONE) {
++		view_set_ssd_mode(xdg_deco->view,
++			view_default_csd_ssd_mode(xdg_deco->view));
+ 	}
+ }
+ 
 diff --git a/src/ssd/ssd-border.c b/src/ssd/ssd-border.c
 index c2c99f8..3733b5f 100644
 --- a/src/ssd/ssd-border.c
@@ -782,8 +829,132 @@ index 71e577c..8454ef2 100644
  		zdrop(&theme->window[active].shadow_corner_top);
  		zdrop(&theme->window[active].shadow_corner_bottom);
  		zdrop(&theme->window[active].shadow_edge);
+diff --git a/src/view.c b/src/view.c
+index 21005f2..cbdca49 100644
+--- a/src/view.c
++++ b/src/view.c
+@@ -1,3 +1,4 @@
++#include <math.h>
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "view.h"
+ #include <assert.h>
+@@ -569,10 +570,86 @@ view_moved(struct view *view)
+ 	}
+ }
+ 
++static int
++gcd_int(int a, int b)
++{
++	while (b != 0) {
++		int t = a % b;
++		a = b;
++		b = t;
++	}
++	return a > 0 ? a : 1;
++}
++
++static int
++output_pixel_align_step(struct output *output)
++{
++	if (!output || !output->wlr_output) {
++		return 1;
++	}
++	float scale = output->wlr_output->scale;
++	if (scale <= 0.0f) {
++		return 1;
++	}
++	int num120 = (int)lroundf(scale * 120.0f);
++	if (num120 <= 0) {
++		return 1;
++	}
++	int step = 120 / gcd_int(num120, 120);
++	return (step >= 2 && step <= 6) ? step : 1;
++}
++
++static int
++snap_to_step(int v, int origin, int step)
++{
++	if (step <= 1) {
++		return v;
++	}
++	int rel = v - origin;
++	int rem = rel % step;
++	if (rem < 0) {
++		rem += step;
++	}
++	int snapped = (rem * 2 >= step) ? (rel + (step - rem)) : (rel - rem);
++	return origin + snapped;
++}
++
++void
++view_snap_to_pixel_grid(struct view *view, struct wlr_box *geo, bool snap_size)
++{
++	if (!view || !geo || !view_is_floating(view)) {
++		return;
++	}
++	struct output *out = view->output
++		? view->output
++		: output_nearest_to(geo->x + geo->width / 2, geo->y + geo->height / 2);
++	int step = output_pixel_align_step(out);
++	if (step <= 1 || !out || !out->wlr_output) {
++		return;
++	}
++	struct wlr_box ob = {0};
++	wlr_output_layout_get_box(server.output_layout, out->wlr_output, &ob);
++	geo->x = snap_to_step(geo->x, ob.x, step);
++	geo->y = snap_to_step(geo->y, ob.y, step);
++	if (snap_size) {
++		if (geo->width > 0) {
++			geo->width = MAX(step, snap_to_step(geo->width, 0, step));
++		}
++		if (geo->height > 0) {
++			geo->height = MAX(step, snap_to_step(geo->height, 0, step));
++		}
++	}
++}
++
+ void
+ view_move_resize(struct view *view, struct wlr_box geo)
+ {
+ 	assert(view);
++	if (view_is_floating(view)) {
++		bool size_changed = geo.width != view->pending.width
++			|| geo.height != view->pending.height;
++		view_snap_to_pixel_grid(view, &geo, size_changed);
++	}
+ 	if (view->impl->configure) {
+ 		view->impl->configure(view, geo);
+ 	}
+@@ -1514,6 +1591,27 @@ view_wants_decorations(struct view *view)
+ 	}
+ }
+ 
++enum lab_ssd_mode
++view_default_csd_ssd_mode(struct view *view)
++{
++	/*
++	 * Respect explicit per-window opt-out (e.g. ferrite-settings paints its
++	 * own transparent squircle chrome and shadow).
++	 */
++	if (window_rules_get_property(view, "serverDecoration") == LAB_PROP_FALSE) {
++		return LAB_SSD_MODE_NONE;
++	}
++	/*
++	 * Give chromeless/CSD windows (Electron, Chromium, Superharness, Helium,
++	 * etc.) the compositor's 1px squircle border rim, 4-corner quartic
++	 * squircle clip, and drop shadow without adding a duplicate titlebar.
++	 */
++	if (rc.corner_radius > 0 || rc.shadows_enabled) {
++		return LAB_SSD_MODE_BORDER;
++	}
++	return LAB_SSD_MODE_NONE;
++}
++
+ void
+ view_set_decorations(struct view *view, enum lab_ssd_mode mode, bool force_ssd)
+ {
 diff --git a/src/xdg.c b/src/xdg.c
-index 3c62b52..d3e388d 100644
+index 3c62b52..e61442b 100644
 --- a/src/xdg.c
 +++ b/src/xdg.c
 @@ -22,6 +22,7 @@
@@ -803,3 +974,20 @@ index 3c62b52..d3e388d 100644
  }
  
  static int
+@@ -858,7 +861,7 @@ handle_map(struct wl_listener *listener, void *data)
+ 		if (view_wants_decorations(view)) {
+ 			view_set_ssd_mode(view, LAB_SSD_MODE_FULL);
+ 		} else {
+-			view_set_ssd_mode(view, LAB_SSD_MODE_NONE);
++			view_set_ssd_mode(view, view_default_csd_ssd_mode(view));
+ 		}
+ 
+ 		/*
+@@ -874,6 +877,7 @@ handle_map(struct wl_listener *listener, void *data)
+ 			view->pending.height = xdg_surface->geometry.height;
+ 			set_initial_position(view);
+ 		}
++		view_snap_to_pixel_grid(view, &view->pending, false);
+ 
+ 		/*
+ 		 * Set initial "current" position directly before
