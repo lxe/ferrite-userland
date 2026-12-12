@@ -1,31 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
-  <defs>
-    <linearGradient id="tile" x2="0" y2="1">
-      <stop offset="0" stop-color="#153d2e" stop-opacity="1" />
-      <stop offset="0.5" stop-color="#1d2029" stop-opacity="1" />
-      <stop offset="1" stop-color="#101218" stop-opacity="1" />
-    </linearGradient>
-    <linearGradient id="rim" x2="0" y2="1">
-      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
-      <stop offset="0.5" stop-color="#7ee8bd" stop-opacity=".21" />
-      <stop offset="1" stop-color="#3cd49b" stop-opacity=".23" />
-    </linearGradient>
-    <linearGradient id="face" x2="0.28" y2="1">
-      <stop offset="0" stop-color="#7ee8bd" stop-opacity="1" />
-      <stop offset="1" stop-color="#3cd49b" stop-opacity="1" />
-    </linearGradient>
-    <linearGradient id="metal" x2="0.24" y2="1">
-      <stop offset="0" stop-color="#8d919e" stop-opacity=".65" />
-      <stop offset="0.5" stop-color="#232630" stop-opacity="1" />
-      <stop offset="1" stop-color="#15171e" stop-opacity="1" />
-    </linearGradient>
-  </defs>
-  <path fill="#101218" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
-  <path fill="url(#metal)" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
-  <path fill="none" stroke="url(#rim)" stroke-width="1.5" d="M6 41L13 15Q14 10 20 10H44Q50 10 51 15L58 41Z" />
-  <rect x="5" y="37" width="54" height="17" rx="5" fill="#8d919e" />
-  <rect x="6" y="38" width="52" height="15" rx="4" fill="url(#tile)" />
-  <circle cx="48" cy="45.5" r="3" fill="url(#face)" />
-  <path fill="none" stroke="#eef0f6" stroke-width="3" d="M13 45.5h16" />
-  <path fill="none" stroke="#8d919e" stroke-width="2" d="M23 18H41" />
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
+  <path d="M5 40L12 14Q13 10 17 10H47Q51 10 52 14L59 40Z" fill="#0a0c10" transform="translate(0 1.4)"/>
+  <path d="M5 40L12 14Q13 10 17 10H47Q51 10 52 14L59 40Z" fill="#272b36"/>
+  <path d="M5 40L12 14Q13 10 17 10H47Q51 10 52 14L59 40Z" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.15"/>
+  <rect x="22" y="17" width="20" height="3" rx="1" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
+  <rect x="22" y="17" width="20" height="3" rx="1" fill="#090b0f" transform="translate(0 -1)"/>
+  <rect x="22" y="17" width="20" height="3" rx="1" fill="#14161d"/>
+  <rect x="5" y="36" width="54" height="17" rx="4" fill="#0a0c10" transform="translate(0 1.4)"/>
+  <rect x="5" y="36" width="54" height="17" rx="4" fill="#343947"/>
+  <rect x="5" y="36" width="54" height="17" rx="4" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.14"/>
+  <rect x="13" y="42" width="24" height="4" rx="1.5" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
+  <rect x="13" y="42" width="24" height="4" rx="1.5" fill="#090b0f" transform="translate(0 -1)"/>
+  <rect x="13" y="42" width="24" height="4" rx="1.5" fill="#0a0c10"/>
+  <circle cx="48" cy="44" r="3.8" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
+  <circle cx="48" cy="44" r="3.8" fill="#090b0f" transform="translate(0 -1)"/>
+  <circle cx="48" cy="44" r="3.8" fill="#101218"/>
+  <circle cx="48" cy="43.4" r="2.5" fill="#176b4c" transform="translate(0 1.2)"/>
+  <circle cx="48" cy="43.4" r="2.5" fill="#3cd49b"/>
 </svg>

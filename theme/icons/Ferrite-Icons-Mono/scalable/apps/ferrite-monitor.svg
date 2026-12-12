@@ -1,27 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
-  <defs>
-    <linearGradient id="tile" x2="0" y2="1">
-      <stop offset="0" stop-color="#252936" stop-opacity="1" />
-      <stop offset="0.5" stop-color="#191c24" stop-opacity="1" />
-      <stop offset="1" stop-color="#101218" stop-opacity="1" />
-    </linearGradient>
-    <linearGradient id="rim" x2="0" y2="1">
-      <stop offset="0" stop-color="#eef0f6" stop-opacity=".58" />
-      <stop offset="0.5" stop-color="#d4d8e3" stop-opacity=".21" />
-      <stop offset="1" stop-color="#adb2c0" stop-opacity=".23" />
-    </linearGradient>
-    <linearGradient id="face" x2="0.28" y2="1">
-      <stop offset="0" stop-color="#eef0f6" stop-opacity="1" />
-      <stop offset="0.333" stop-color="#d4d8e3" stop-opacity="1" />
-      <stop offset="0.667" stop-color="#adb2c0" stop-opacity="1" />
-      <stop offset="1" stop-color="#8d919e" stop-opacity="1" />
-    </linearGradient>
-  </defs>
-  <path fill="url(#tile)" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
-  <path fill="none" stroke="url(#rim)" stroke-width="1" d="M32 4.5C54 4.5 59.5 10 59.5 32S54 59.5 32 59.5 4.5 54 4.5 32 10 4.5 32 4.5Z" />
-  <g opacity="0.3">
-    <path fill="url(#face)" d="M15 39H22L28 19 36 45 41 31H50V43Q50 48 45 48H20Q15 48 15 43Z" />
-  </g>
-  <path fill="none" stroke="url(#face)" stroke-width="4.5" d="M14 37H22L28 18 36 46 42 31H50" />
-  <circle cx="45" cy="20" r="3" fill="#eef0f6" />
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0a0c10" opacity="0.7" transform="translate(0 1.5)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#191c24"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.11"/>
+  <path d="M4 10A13.5 13.5 0 0 1 16 2.5H48A13.5 13.5 0 0 1 60 10" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.16"/>
+  <path d="M3.5 48A12.5 12.5 0 0 0 16 60.5H48A12.5 12.5 0 0 0 60.5 48" fill="none" stroke="#0a0c10" stroke-width="1" opacity="0.55"/>
+  <rect x="9" y="13" width="46" height="37" rx="6" fill="#eef0f6" opacity="0.07" transform="translate(0 1)"/>
+  <rect x="9" y="13" width="46" height="37" rx="6" fill="#0a0c10" transform="translate(0 -1)"/>
+  <rect x="9" y="13" width="46" height="37" rx="6" fill="#15171e"/>
+  <path d="M16 22H48M16 31H48M16 40H48M21 17V46M32 17V46M43 17V46" fill="none" stroke="#343947" stroke-width="1" opacity="0.78"/>
+  <path d="M12 33H21L27 19L36 44L42 30H52" fill="none" stroke="#636773" stroke-width="4.6" transform="translate(0 1.4)"/>
+  <path d="M12 33H21L27 19L36 44L42 30H52" fill="none" stroke="#d4d8e3" stroke-width="4.6"/>
 </svg>
