@@ -606,6 +606,10 @@ scrolledwindow {
 }
 
 scrollbar {
+  -GtkScrollbar-has-backward-stepper: false;
+  -GtkScrollbar-has-forward-stepper: false;
+  -GtkScrollbar-has-secondary-backward-stepper: false;
+  -GtkScrollbar-has-secondary-forward-stepper: false;
   background-color: transparent;
   border: none;
 }
@@ -627,9 +631,20 @@ scrollbar slider:hover {
   background-color: rgba(255, 255, 255, 0.22);
 }
 
-scrollbar button {
+scrollbar button,
+scrollbar button:hover,
+scrollbar button:active,
+scrollbar button:disabled {
   min-width: 0;
   min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  -gtk-icon-source: none;
   opacity: 0;
 }
 
