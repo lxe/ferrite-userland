@@ -127,16 +127,13 @@ package() {
   install -Dm644 "${root}/theme/gtk-3.0/gtk.css" "${pkgdir}/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"
   install -Dm644 "${root}/theme/labwc/themerc" "${pkgdir}/usr/share/themes/Ferrite-Dark/openbox-3/themerc"
   install -Dm644 "${root}/theme/gtk-3.0/settings.ini" "${pkgdir}/etc/gtk-3.0/settings.ini"
+  install -Dm644 "${root}/theme/99-ferrite-desktop.gschema.override" \
+    "${pkgdir}/usr/share/glib-2.0/schemas/99-ferrite-desktop.gschema.override"
 
-  # Icons (Ferrite-Icons) & Wallpaper
-  install -Dm644 "${root}/theme/icons/Ferrite-Icons/index.theme" \
-    "${pkgdir}/usr/share/icons/Ferrite-Icons/index.theme"
-  install -d "${pkgdir}/usr/share/icons/Ferrite-Icons/symbolic/actions" \
-             "${pkgdir}/usr/share/icons/Ferrite-Icons/scalable/apps"
-  install -m644 "${root}/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg \
-    "${pkgdir}/usr/share/icons/Ferrite-Icons/symbolic/actions/"
-  install -m644 "${root}/theme/icons/Ferrite-Icons/scalable/apps/"*.svg \
-    "${pkgdir}/usr/share/icons/Ferrite-Icons/scalable/apps/"
+  # Icons (Ferrite-Icons colorful OKLCH + Ferrite-Icons-Mono grayscale) & Wallpaper
+  install -d "${pkgdir}/usr/share/icons"
+  cp -a "${root}/theme/icons/Ferrite-Icons" "${pkgdir}/usr/share/icons/Ferrite-Icons"
+  cp -a "${root}/theme/icons/Ferrite-Icons-Mono" "${pkgdir}/usr/share/icons/Ferrite-Icons-Mono"
   install -Dm644 "${root}/theme/wallpaper.png" "${pkgdir}/usr/share/ferrite/wallpaper.png"
 
   # Desktop entries

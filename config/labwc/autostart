@@ -5,6 +5,13 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-$XDG_DATA_HOME:/usr/local/share:/usr/share}"
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
 export GLYCIN_DISABLE_SANDBOX=1
+if command -v gsettings >/dev/null 2>&1; then
+  ICON_THEME=$(awk -F= '/^gtk-icon-theme-name=/{print $2; exit}' "$HOME/.config/gtk-3.0/settings.ini" 2>/dev/null || echo Ferrite-Icons)
+  gsettings set org.gnome.desktop.interface gtk-theme 'Ferrite-Dark' >/dev/null 2>&1 || true
+  gsettings set org.gnome.desktop.interface icon-theme "${ICON_THEME:-Ferrite-Icons}" >/dev/null 2>&1 || true
+  gsettings set org.gnome.desktop.interface font-name 'Inter 10' >/dev/null 2>&1 || true
+  gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' >/dev/null 2>&1 || true
+fi
 if [ -r "$HOME/.config/ferrite/font-smoothing.env" ]; then
   . "$HOME/.config/ferrite/font-smoothing.env"
 fi

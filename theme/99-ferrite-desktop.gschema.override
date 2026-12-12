@@ -1,0 +1,8 @@
+[org.gnome.desktop.interface]
+gtk-theme='Ferrite-Dark'
+icon-theme='Ferrite-Icons'
+cursor-theme='Adwaita'
+cursor-size=24
+font-name='Inter 10'
+monospace-font-name='IosevkaTerm Nerd Font 10'
+color-scheme='prefer-dark'

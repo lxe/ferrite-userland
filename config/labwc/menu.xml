@@ -1,39 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu>
-  <menu id="root-menu" label="Ferrite OS">
-    <item label="Terminal">
-      <action name="Execute" command="foot"/>
+  <menu id="root-menu" label="Desktop">
+    <separator label="Appearance"/>
+    <item label="Change Wallpaper…" icon="ferrite-display-symbolic">
+      <action name="Execute" command="ferrite-settings --wallpaper-picker"/>
     </item>
-    <item label="Files">
-      <action name="Execute" command="thunar"/>
+    <item label="Switch Color / Mono Icons" icon="ferrite-os">
+      <action name="Execute" command="ferrite-settings --toggle-icon-theme"/>
     </item>
-    <item label="Settings">
+    <separator label="System"/>
+    <item label="Settings" icon="preferences-system">
       <action name="Execute" command="ferrite-settings"/>
     </item>
-    <item label="Launcher (fuzzel)">
-      <action name="Execute" command="fuzzel"/>
+    <item label="Display &amp; Scaling" icon="ferrite-display">
+      <action name="Execute" command="ferrite-settings --page display"/>
     </item>
-    <separator/>
-    <item label="Antigravity (GUI)">
-      <action name="Execute" command="antigravity"/>
-    </item>
-    <item label="Antigravity (CLI resume)">
-      <action name="Execute" command="foot sh -lc 'cd &quot;$HOME/ferrite&quot; 2&gt;/dev/null; agy -c; exec zsh'"/>
-    </item>
-    <item label="Browser (Helium)">
-      <action name="Execute" command="helium-ferrite"/>
-    </item>
-    <item label="Screenshot">
+    <item label="Screenshot" icon="ferrite-shot">
       <action name="Execute" command="ferrite-shot"/>
     </item>
-    <separator/>
-    <item label="Toggle Shortcut Bar">
-      <action name="Execute" command="/etc/xdg/labwc/ferrite-bar toggle"/>
-    </item>
-    <item label="Reconfigure labwc">
+    <separator label="Session"/>
+    <item label="Reload Desktop" icon="view-refresh-symbolic">
       <action name="Reconfigure"/>
     </item>
-    <item label="Exit to Shell">
+    <item label="Exit to Shell" icon="window-close-symbolic">
       <action name="Exit"/>
     </item>
   </menu>

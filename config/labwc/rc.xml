@@ -6,6 +6,8 @@
   </core>
   <theme>
     <name>Ferrite-Dark</name>
+    <icon>Ferrite-Icons</icon>
+    <fallbackAppIcon>ferrite-os</fallbackAppIcon>
     <cornerRadius>12</cornerRadius>
     <dropShadows>yes</dropShadows>
     <dropShadowsOnTiled>no</dropShadowsOnTiled>
@@ -44,12 +46,15 @@
     <keybind key="C-A-t">
       <action name="Execute" command="foot"/>
     </keybind>
-    <!-- App Launcher -->
+    <!-- App Launcher (Ferrite-Obsidian native launcher) -->
+    <keybind key="W-space">
+      <action name="Execute" command="ferrite-settings --launcher"/>
+    </keybind>
     <keybind key="W-d">
-      <action name="Execute" command="fuzzel"/>
+      <action name="Execute" command="ferrite-settings --launcher"/>
     </keybind>
     <keybind key="A-space">
-      <action name="Execute" command="fuzzel"/>
+      <action name="Execute" command="ferrite-settings --launcher"/>
     </keybind>
     <!-- Browser (Helium) -->
     <keybind key="W-b">

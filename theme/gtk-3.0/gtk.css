@@ -1,29 +1,30 @@
-/* Ferrite-Dark — GTK3 Theme (OKLCH hue-268 Obsidian palette).
- * Surfaces: #0e1015 (code) -> #101218 (rail) -> #15171d (canvas) -> #181b22 (subtle)
- *           -> #1c1f26 (popover) -> #20232b (raised) -> #242830 (bubble) -> #292c35 (hover)
- * Ink:      #eef0f5 (primary) -> #c6c9d0 (secondary) -> #8e929c (muted) -> #646770 (faint)
- * Semantic: #818cf8 (accent) / #60a5fa (info) / #34d399 (success) / #fbbf24 (warn) / #fb7185 (danger)
+/* Ferrite-Dark — GTK3 Theme (Unified OKLCH Hue-268 Obsidian + Forge Ember palette).
+ * Surfaces: #0d0f14 (void) -> #101218 (rail) -> #15171e (canvas) -> #191c24 (subtle)
+ *           -> #1d2029 (popover) -> #232630 (raised) -> #2c2f3a (hover)
+ * Ink:      #eef0f6 (primary) -> #c5c8d2 (secondary) -> #8d919e (muted) -> #636773 (faint)
+ * Accents:  #f06a35 (ember) / #8b88f9 (iris) / #5aa0f8 (cobalt) / #3cd49b (jade) / #f2b949 (amber) / #f56982 (rose)
  */
 
-@define-color sh_surface_code #0e1015;
+@define-color sh_surface_code #0d0f14;
 @define-color sh_surface_rail #101218;
-@define-color sh_surface_canvas #15171d;
-@define-color sh_surface_subtle #181b22;
-@define-color sh_surface_popover #1c1f26;
-@define-color sh_surface_raised #20232b;
-@define-color sh_surface_bubble #242830;
-@define-color sh_surface_hover #292c35;
+@define-color sh_surface_canvas #15171e;
+@define-color sh_surface_subtle #191c24;
+@define-color sh_surface_popover #1d2029;
+@define-color sh_surface_raised #232630;
+@define-color sh_surface_bubble #262934;
+@define-color sh_surface_hover #2c2f3a;
 
-@define-color sh_ink_primary #eef0f5;
-@define-color sh_ink_secondary #c6c9d0;
-@define-color sh_ink_muted #8e929c;
-@define-color sh_ink_faint #646770;
+@define-color sh_ink_primary #eef0f6;
+@define-color sh_ink_secondary #c5c8d2;
+@define-color sh_ink_muted #8d919e;
+@define-color sh_ink_faint #636773;
 
-@define-color sh_accent #818cf8;
-@define-color sh_info #60a5fa;
-@define-color sh_success #34d399;
-@define-color sh_warning #fbbf24;
-@define-color sh_danger #fb7185;
+@define-color sh_ember #f06a35;
+@define-color sh_accent #8b88f9;
+@define-color sh_info #5aa0f8;
+@define-color sh_success #3cd49b;
+@define-color sh_warning #f2b949;
+@define-color sh_danger #f56982;
 
 /* Standard GTK3 named colors */
 @define-color theme_fg_color @sh_ink_primary;
@@ -75,7 +76,7 @@ decoration:backdrop {
 
 selection,
 *:selected {
-  background-color: rgba(129, 140, 248, 0.28);
+  background-color: rgba(139, 136, 249, 0.24);
   color: @sh_ink_primary;
 }
 
@@ -837,7 +838,56 @@ placessidebar list,
 .thunar toolbar,
 .thunar .location-bar {
   background-color: @sh_surface_rail;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 4px 8px;
+}
+
+.thunar .path-bar button {
+  padding: 4px 10px;
+  min-height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: @sh_ink_muted;
+  font-weight: 500;
+}
+
+.thunar .path-bar button:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: @sh_ink_primary;
+}
+
+.thunar .path-bar button:checked {
+  background-color: @sh_surface_raised;
+  border-color: rgba(255, 255, 255, 0.09);
+  color: @sh_ink_primary;
+}
+
+.thunar .shortcuts-pane treeview.view:selected,
+.thunar .tree-pane treeview.view:selected {
+  background-color: rgba(139, 136, 249, 0.16);
+  color: @sh_ink_primary;
+}
+
+.thunar .standard-view iconview:selected,
+.thunar .standard-view treeview.view:selected {
+  background-color: rgba(139, 136, 249, 0.20);
+  border-radius: 8px;
+  color: @sh_ink_primary;
+}
+
+.thunar statusbar {
+  background-color: @sh_surface_rail;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  color: @sh_ink_muted;
+  font-size: 12px;
+  padding: 2px 10px;
+}
+
+.thunar paned > separator {
+  background-color: rgba(255, 255, 255, 0.06);
+  min-width: 1px;
+  min-height: 1px;
 }
 
 placessidebar row {

@@ -115,8 +115,7 @@ install-user: build
 		"$$H/.local/share/applications" \
 		"$$H/.local/share/themes/Ferrite-Dark/gtk-3.0" \
 		"$$H/.local/share/themes/Ferrite-Dark/openbox-3" \
-		"$$H/.local/share/icons/Ferrite-Icons/symbolic/actions" \
-		"$$H/.local/share/icons/Ferrite-Icons/scalable/apps" \
+		"$$H/.local/share/icons" \
 		"$$H/.local/share/ferrite" \
 		"$$H/.config/gtk-3.0" \
 		"$$H/.config/fontconfig/conf.d" \
@@ -146,9 +145,9 @@ install-user: build
 	install -m 644 "$(ROOT)/theme/labwc/themerc" "$$H/.local/share/themes/Ferrite-Dark/openbox-3/themerc"; \
 	install -m 644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$H/.config/gtk-3.0/settings.ini"; \
 	install -m 644 "$(ROOT)/theme/fonts-fallback.conf" "$$H/.config/fontconfig/conf.d/59-ferrite-fallback.conf"; \
-	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/index.theme" "$$H/.local/share/icons/Ferrite-Icons/index.theme"; \
-	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg "$$H/.local/share/icons/Ferrite-Icons/symbolic/actions/"; \
-	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/scalable/apps/"*.svg "$$H/.local/share/icons/Ferrite-Icons/scalable/apps/"; \
+	rm -rf "$$H/.local/share/icons/Ferrite-Icons" "$$H/.local/share/icons/Ferrite-Icons-Mono"; \
+	cp -a "$(ROOT)/theme/icons/Ferrite-Icons" "$$H/.local/share/icons/Ferrite-Icons"; \
+	cp -a "$(ROOT)/theme/icons/Ferrite-Icons-Mono" "$$H/.local/share/icons/Ferrite-Icons-Mono"; \
 	install -m 644 "$(ROOT)/theme/wallpaper.png" "$$H/.local/share/ferrite/wallpaper.png"; \
 	install -m 644 "$(ROOT)/config/applications/"*.desktop "$$H/.local/share/applications/"; \
 	install -m 644 "$(ROOT)/config/labwc/rc.xml" "$$H/.config/labwc/rc.xml"; \
@@ -207,10 +206,11 @@ install-rootfs: build
 	install -Dm644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$D/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
 	install -Dm644 "$(ROOT)/theme/labwc/themerc" "$$D/usr/share/themes/Ferrite-Dark/openbox-3/themerc"; \
 	install -Dm644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$D/etc/gtk-3.0/settings.ini"; \
-	install -Dm644 "$(ROOT)/theme/icons/Ferrite-Icons/index.theme" "$$D/usr/share/icons/Ferrite-Icons/index.theme"; \
-	install -d "$$D/usr/share/icons/Ferrite-Icons/symbolic/actions" "$$D/usr/share/icons/Ferrite-Icons/scalable/apps"; \
-	install -m644 "$(ROOT)/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg "$$D/usr/share/icons/Ferrite-Icons/symbolic/actions/"; \
-	install -m644 "$(ROOT)/theme/icons/Ferrite-Icons/scalable/apps/"*.svg "$$D/usr/share/icons/Ferrite-Icons/scalable/apps/"; \
+	install -Dm644 "$(ROOT)/theme/99-ferrite-desktop.gschema.override" "$$D/usr/share/glib-2.0/schemas/99-ferrite-desktop.gschema.override"; \
+	install -d "$$D/usr/share/icons"; \
+	rm -rf "$$D/usr/share/icons/Ferrite-Icons" "$$D/usr/share/icons/Ferrite-Icons-Mono"; \
+	cp -a "$(ROOT)/theme/icons/Ferrite-Icons" "$$D/usr/share/icons/Ferrite-Icons"; \
+	cp -a "$(ROOT)/theme/icons/Ferrite-Icons-Mono" "$$D/usr/share/icons/Ferrite-Icons-Mono"; \
 	install -Dm644 "$(ROOT)/theme/wallpaper.png" "$$D/usr/share/ferrite/wallpaper.png"; \
 	install -d "$$D/usr/share/applications"; \
 	install -m644 "$(ROOT)/config/applications/"*.desktop "$$D/usr/share/applications/"; \
