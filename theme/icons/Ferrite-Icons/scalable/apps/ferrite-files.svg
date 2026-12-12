@@ -1,18 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#090b0f" opacity="0.7" transform="translate(0 1.5)"/>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#191c24"/>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.11"/>
-  <path d="M4 10A13.5 13.5 0 0 1 16 2.5H48A13.5 13.5 0 0 1 60 10" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.16"/>
-  <path d="M3.5 48A12.5 12.5 0 0 0 16 60.5H48A12.5 12.5 0 0 0 60.5 48" fill="none" stroke="#0b0d12" stroke-width="1" opacity="0.55"/>
-  <path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z" fill="#0a0c10" transform="translate(0 1.4)"/>
-  <path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z" fill="#272b36"/>
-  <path d="M12 16Q13 14.5 15 14.5H26L32 19.5H49" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.12"/>
-  <rect x="13" y="21" width="38" height="11" rx="2" fill="#254f85" transform="translate(0 1.4)"/>
+  <defs>
+    <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#212430"/><stop offset="100%" stop-color="#171922"/></linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#272b39"/><stop offset="100%" stop-color="#1e212d"/></linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3040"/><stop offset="100%" stop-color="#222634"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="rim-soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.072"/><stop offset="35%" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.022"/></linearGradient>
+    <linearGradient id="well-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity="0.30"/><stop offset="35%" stop-color="#000000" stop-opacity="0.08"/><stop offset="80%" stop-color="#ffffff" stop-opacity="0.015"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.045"/></linearGradient>
+    <clipPath id="c1"><path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z"/></clipPath>
+    <clipPath id="c2"><path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z"/></clipPath>
+    <clipPath id="c3"><rect x="25" y="36" width="14" height="3" rx="1"/></clipPath>
+  </defs>
+  <rect x="2" y="2.5" width="60" height="60" rx="14" fill="#000000" opacity="0.22"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#slab)"/>
+  <rect x="2.25" y="2.25" width="59.5" height="59.5" rx="13.75" fill="none" stroke="url(#rim)" stroke-width="0.5"/>
+  <path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z" fill="#000000" opacity="0.20" transform="translate(0 0.5)"/>
+  <path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z" fill="url(#back)"/>
+  <path d="M11 45V18Q11 14 15 14H26L32 19H49Q53 19 53 23V45Z" fill="none" stroke="url(#rim-soft)" stroke-width="1.0" clip-path="url(#c1)"/>
+  <rect x="13" y="21" width="38" height="11" rx="2" fill="#254f85" transform="translate(0 1.0)"/>
   <rect x="13" y="21" width="38" height="11" rx="2" fill="#5aa0f8"/>
-  <path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z" fill="#101218" transform="translate(0 1.4)"/>
-  <path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z" fill="#343947"/>
-  <path d="M11 27.5Q12 26.5 13 26.5H25L29 30.5H35L39 26.5H51Q53 26.5 53.5 29" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.24"/>
-  <rect x="25" y="36" width="14" height="3" rx="1" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <rect x="25" y="36" width="14" height="3" rx="1" fill="#090b0f" transform="translate(0 -1)"/>
+  <path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z" fill="#000000" opacity="0.22" transform="translate(0 0.5)"/>
+  <path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z" fill="url(#mid)"/>
+  <path d="M10 29Q10 26 13 26H25L29 30H35L39 26H51Q54 26 54 29V45Q54 49 50 49H14Q10 49 10 45Z" fill="none" stroke="url(#rim)" stroke-width="1.0" clip-path="url(#c2)"/>
   <rect x="25" y="36" width="14" height="3" rx="1" fill="#101218"/>
+  <rect x="25" y="36" width="14" height="3" rx="1" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c3)"/>
 </svg>

@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0a0c10" opacity="0.7" transform="translate(0 1.5)"/>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#191c24"/>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.11"/>
-  <path d="M4 10A13.5 13.5 0 0 1 16 2.5H48A13.5 13.5 0 0 1 60 10" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.16"/>
-  <path d="M3.5 48A12.5 12.5 0 0 0 16 60.5H48A12.5 12.5 0 0 0 60.5 48" fill="none" stroke="#0a0c10" stroke-width="1" opacity="0.55"/>
-  <path d="M11 46L28 15Q29 13 31 13H34Q36 13 37 15L53 46Q54 48 52 48H44Q42 48 41 46L32 27L23 46Q22 48 20 48H12Q10 48 11 46Z" fill="#8d919e" transform="translate(0 1.4)"/>
+  <defs>
+    <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#212430"/><stop offset="100%" stop-color="#171922"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+  </defs>
+  <rect x="2" y="2.5" width="60" height="60" rx="14" fill="#000000" opacity="0.22"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#slab)"/>
+  <rect x="2.25" y="2.25" width="59.5" height="59.5" rx="13.75" fill="none" stroke="url(#rim)" stroke-width="0.5"/>
+  <path d="M11 46L28 15Q29 13 31 13H34Q36 13 37 15L53 46Q54 48 52 48H44Q42 48 41 46L32 27L23 46Q22 48 20 48H12Q10 48 11 46Z" fill="#8d919e" transform="translate(0 1.0)"/>
   <path d="M11 46L28 15Q29 13 31 13H34Q36 13 37 15L53 46Q54 48 52 48H44Q42 48 41 46L32 27L23 46Q22 48 20 48H12Q10 48 11 46Z" fill="#eef0f6"/>
-  <path d="M26 47L31 38Q32 36 33 38L38 47Q38.5 48 37 48H27Q25.5 48 26 47Z" fill="#343947" transform="translate(0 1.4)"/>
+  <path d="M26 47L31 38Q32 36 33 38L38 47Q38.5 48 37 48H27Q25.5 48 26 47Z" fill="#343947" transform="translate(0 1.0)"/>
   <path d="M26 47L31 38Q32 36 33 38L38 47Q38.5 48 37 48H27Q25.5 48 26 47Z" fill="#8d919e"/>
 </svg>

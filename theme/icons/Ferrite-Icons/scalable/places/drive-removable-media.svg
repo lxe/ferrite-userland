@@ -1,15 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <rect x="20" y="6" width="24" height="21" rx="2" fill="#636773" transform="translate(0 1.4)"/>
+  <defs>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3040"/><stop offset="100%" stop-color="#222634"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="well-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity="0.30"/><stop offset="35%" stop-color="#000000" stop-opacity="0.08"/><stop offset="80%" stop-color="#ffffff" stop-opacity="0.015"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.045"/></linearGradient>
+    <clipPath id="c1"><rect x="14" y="22" width="36" height="35" rx="5"/></clipPath>
+    <clipPath id="c2"><rect x="22" y="46" width="20" height="4" rx="1"/></clipPath>
+  </defs>
+  <rect x="20" y="6" width="24" height="21" rx="2" fill="#636773" transform="translate(0 1.0)"/>
   <rect x="20" y="6" width="24" height="21" rx="2" fill="#adb2c0"/>
   <path d="M25 11H29V17H25ZM35 11H39V17H35Z" fill="#101218"/>
-  <rect x="14" y="22" width="36" height="35" rx="5" fill="#0a0c10" transform="translate(0 1.4)"/>
-  <rect x="14" y="22" width="36" height="35" rx="5" fill="#343947"/>
-  <rect x="14" y="22" width="36" height="35" rx="5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.14"/>
-  <path d="M22 40L32 29L42 40Z" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <rect x="14" y="22" width="36" height="35" rx="5" fill="#000000" opacity="0.22" transform="translate(0 0.5)"/>
+  <rect x="14" y="22" width="36" height="35" rx="5" fill="url(#mid)"/>
+  <rect x="14" y="22" width="36" height="35" rx="5" fill="none" stroke="url(#rim)" stroke-width="1.0" clip-path="url(#c1)"/>
+  <path d="M22 40L32 29L42 40Z" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <path d="M22 40L32 29L42 40Z" fill="#f0eee9"/>
-  <rect x="22" y="46" width="20" height="4" rx="1" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <rect x="22" y="46" width="20" height="4" rx="1" fill="#090b0f" transform="translate(0 -1)"/>
   <rect x="22" y="46" width="20" height="4" rx="1" fill="#101218"/>
-  <circle cx="39" cy="47.5" r="1.6" fill="#176b4c" transform="translate(0 1.2)"/>
+  <rect x="22" y="46" width="20" height="4" rx="1" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c2)"/>
+  <circle cx="39" cy="47.5" r="1.6" fill="#176b4c" transform="translate(0 0.85)"/>
   <circle cx="39" cy="47.5" r="1.6" fill="#3cd49b"/>
 </svg>

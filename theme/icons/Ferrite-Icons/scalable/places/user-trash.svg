@@ -1,18 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="#101218" transform="translate(0 1.4)"/>
-  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="#343947"/>
-  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.15"/>
-  <rect x="22" y="27" width="4" height="22" rx="1.5" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <rect x="22" y="27" width="4" height="22" rx="1.5" fill="#090b0f" transform="translate(0 -1)"/>
+  <defs>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3040"/><stop offset="100%" stop-color="#222634"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="well-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity="0.30"/><stop offset="35%" stop-color="#000000" stop-opacity="0.08"/><stop offset="80%" stop-color="#ffffff" stop-opacity="0.015"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.045"/></linearGradient>
+    <clipPath id="c1"><path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z"/></clipPath>
+    <clipPath id="c2"><rect x="22" y="27" width="4" height="22" rx="1.5"/></clipPath>
+    <clipPath id="c3"><rect x="30" y="27" width="4" height="22" rx="1.5"/></clipPath>
+    <clipPath id="c4"><rect x="38" y="27" width="4" height="22" rx="1.5"/></clipPath>
+  </defs>
+  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="#000000" opacity="0.22" transform="translate(0 0.5)"/>
+  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="url(#mid)"/>
+  <path d="M14 21H50L47 52Q46.5 56 42 56H22Q17.5 56 17 52Z" fill="none" stroke="url(#rim)" stroke-width="1.0" clip-path="url(#c1)"/>
   <rect x="22" y="27" width="4" height="22" rx="1.5" fill="#101218"/>
-  <rect x="30" y="27" width="4" height="22" rx="1.5" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <rect x="30" y="27" width="4" height="22" rx="1.5" fill="#090b0f" transform="translate(0 -1)"/>
+  <rect x="22" y="27" width="4" height="22" rx="1.5" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c2)"/>
   <rect x="30" y="27" width="4" height="22" rx="1.5" fill="#101218"/>
-  <rect x="38" y="27" width="4" height="22" rx="1.5" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <rect x="38" y="27" width="4" height="22" rx="1.5" fill="#090b0f" transform="translate(0 -1)"/>
+  <rect x="30" y="27" width="4" height="22" rx="1.5" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c3)"/>
   <rect x="38" y="27" width="4" height="22" rx="1.5" fill="#101218"/>
-  <path d="M24 17V10Q24 8 26 8H38Q40 8 40 10V17H36V12H28V17Z" fill="#636773" transform="translate(0 1.4)"/>
+  <rect x="38" y="27" width="4" height="22" rx="1.5" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c4)"/>
+  <path d="M24 17V10Q24 8 26 8H38Q40 8 40 10V17H36V12H28V17Z" fill="#636773" transform="translate(0 1.0)"/>
   <path d="M24 17V10Q24 8 26 8H38Q40 8 40 10V17H36V12H28V17Z" fill="#adb2c0"/>
-  <rect x="10" y="16" width="44" height="5" rx="2" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <rect x="10" y="16" width="44" height="5" rx="2" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <rect x="10" y="16" width="44" height="5" rx="2" fill="#f0eee9"/>
 </svg>

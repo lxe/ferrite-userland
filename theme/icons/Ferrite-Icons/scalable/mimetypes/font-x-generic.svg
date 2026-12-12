@@ -1,15 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="#0a0c10" transform="translate(0 1.5)"/>
-  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="#1b1e27"/>
-  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.14"/>
-  <path d="M11.5 10Q11.5 4.5 17 4.5H39" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.16"/>
-  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#0a0c10" transform="translate(0 1)"/>
-  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#282c38"/>
-  <path d="M39 4L53 18" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.16"/>
-  <rect x="17" y="11" width="15" height="3" rx="1" fill="#413d8f" transform="translate(0 1.4)"/>
+  <defs>
+    <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#212430"/><stop offset="100%" stop-color="#171922"/></linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3040"/><stop offset="100%" stop-color="#222634"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="rim-soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.072"/><stop offset="35%" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.022"/></linearGradient>
+    <clipPath id="c1"><path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z"/></clipPath>
+    <clipPath id="c2"><path d="M39 4L53 18H43Q39 18 39 14Z"/></clipPath>
+  </defs>
+  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="#000000" opacity="0.22" transform="translate(0 0.5)"/>
+  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="url(#slab)"/>
+  <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="none" stroke="url(#rim)" stroke-width="1.0" clip-path="url(#c1)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#000000" opacity="0.20" transform="translate(0 0.5)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="url(#mid)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="none" stroke="url(#rim-soft)" stroke-width="1.0" clip-path="url(#c2)"/>
+  <rect x="17" y="11" width="15" height="3" rx="1" fill="#413d8f" transform="translate(0 1.0)"/>
   <rect x="17" y="11" width="15" height="3" rx="1" fill="#8b88f9"/>
   <g transform="translate(0 3)">
-  <path d="M18 44L29 19H35L46 44H40L38 39H26L24 44ZM28 34H36L32 24Z" fill="#413d8f" transform="translate(0 1.4)"/>
+  <path d="M18 44L29 19H35L46 44H40L38 39H26L24 44ZM28 34H36L32 24Z" fill="#413d8f" transform="translate(0 1.0)"/>
   <path d="M18 44L29 19H35L46 44H40L38 39H26L24 44ZM28 34H36L32 24Z" fill="#8b88f9"/>
   </g>
 </svg>

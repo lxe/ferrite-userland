@@ -1,20 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#090b0f" opacity="0.7" transform="translate(0 1.5)"/>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#191c24"/>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.11"/>
-  <path d="M4 10A13.5 13.5 0 0 1 16 2.5H48A13.5 13.5 0 0 1 60 10" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.16"/>
-  <path d="M3.5 48A12.5 12.5 0 0 0 16 60.5H48A12.5 12.5 0 0 0 60.5 48" fill="none" stroke="#0b0d12" stroke-width="1" opacity="0.55"/>
-  <rect x="13" y="38" width="7" height="9" rx="1.5" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <defs>
+    <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#212430"/><stop offset="100%" stop-color="#171922"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="well-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity="0.30"/><stop offset="35%" stop-color="#000000" stop-opacity="0.08"/><stop offset="80%" stop-color="#ffffff" stop-opacity="0.015"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.045"/></linearGradient>
+    <clipPath id="c1"><circle cx="18" cy="19" r="6"/></clipPath>
+  </defs>
+  <rect x="2" y="2.5" width="60" height="60" rx="14" fill="#000000" opacity="0.22"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#slab)"/>
+  <rect x="2.25" y="2.25" width="59.5" height="59.5" rx="13.75" fill="none" stroke="url(#rim)" stroke-width="0.5"/>
+  <rect x="13" y="38" width="7" height="9" rx="1.5" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <rect x="13" y="38" width="7" height="9" rx="1.5" fill="#f0eee9"/>
-  <rect x="23" y="30" width="7" height="17" rx="1.5" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <rect x="23" y="30" width="7" height="17" rx="1.5" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <rect x="23" y="30" width="7" height="17" rx="1.5" fill="#f0eee9"/>
-  <rect x="33" y="22" width="7" height="25" rx="1.5" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <rect x="33" y="22" width="7" height="25" rx="1.5" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <rect x="33" y="22" width="7" height="25" rx="1.5" fill="#f0eee9"/>
-  <rect x="43" y="14" width="7" height="33" rx="1.5" fill="#7a7d8a" transform="translate(0 1.4)"/>
+  <rect x="43" y="14" width="7" height="33" rx="1.5" fill="#7a7d8a" transform="translate(0 1.0)"/>
   <rect x="43" y="14" width="7" height="33" rx="1.5" fill="#f0eee9"/>
-  <circle cx="18" cy="19" r="6" fill="#ffffff" opacity="0.07" transform="translate(0 1)"/>
-  <circle cx="18" cy="19" r="6" fill="#090b0f" transform="translate(0 -1)"/>
   <circle cx="18" cy="19" r="6" fill="#101218"/>
-  <circle cx="18" cy="18.5" r="4" fill="#176b4c" transform="translate(0 1.4)"/>
+  <circle cx="18" cy="19" r="6" fill="none" stroke="url(#well-rim)" stroke-width="1.0" clip-path="url(#c1)"/>
+  <circle cx="18" cy="18.5" r="4" fill="#176b4c" transform="translate(0 1.0)"/>
   <circle cx="18" cy="18.5" r="4" fill="#3cd49b"/>
 </svg>

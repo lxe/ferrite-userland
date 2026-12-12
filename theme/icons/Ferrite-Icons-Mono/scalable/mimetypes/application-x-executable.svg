@@ -1,17 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3040"/><stop offset="100%" stop-color="#222634"/></linearGradient>
+    <linearGradient id="rim-soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.072"/><stop offset="35%" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.022"/></linearGradient>
+    <clipPath id="c1"><path d="M39 4L53 18H43Q39 18 39 14Z"/></clipPath>
+  </defs>
   <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="#0a0c10" transform="translate(0 1.5)"/>
   <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="#191c24"/>
   <path d="M11 10Q11 4 17 4H39L53 18V53Q53 59 47 59H17Q11 59 11 53Z" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.14"/>
   <path d="M11.5 10Q11.5 4.5 17 4.5H39" fill="none" stroke="#eef0f6" stroke-width="1" opacity="0.16"/>
-  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#0a0c10" transform="translate(0 1)"/>
-  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#222632"/>
-  <path d="M39 4L53 18" fill="none" stroke="#eef0f6" stroke-width="0.6" opacity="0.16"/>
-  <rect x="17" y="11" width="15" height="3" rx="1" fill="#636773" transform="translate(0 1.4)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="#000000" opacity="0.20" transform="translate(0 0.5)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="url(#mid)"/>
+  <path d="M39 4L53 18H43Q39 18 39 14Z" fill="none" stroke="url(#rim-soft)" stroke-width="1.0" clip-path="url(#c1)"/>
+  <rect x="17" y="11" width="15" height="3" rx="1" fill="#636773" transform="translate(0 1.0)"/>
   <rect x="17" y="11" width="15" height="3" rx="1" fill="#d4d8e3"/>
   <g transform="translate(0 3)">
-  <path d="M25 18V46M32 18V46M39 18V46M18 25H46M18 32H46M18 39H46" fill="none" stroke="#636773" stroke-width="3" transform="translate(0 1.4)"/>
+  <path d="M25 18V46M32 18V46M39 18V46M18 25H46M18 32H46M18 39H46" fill="none" stroke="#636773" stroke-width="3" transform="translate(0 1.0)"/>
   <path d="M25 18V46M32 18V46M39 18V46M18 25H46M18 32H46M18 39H46" fill="none" stroke="#adb2c0" stroke-width="3"/>
-  <rect x="21" y="21" width="22" height="22" rx="3" fill="#636773" transform="translate(0 1.4)"/>
+  <rect x="21" y="21" width="22" height="22" rx="3" fill="#636773" transform="translate(0 1.0)"/>
   <rect x="21" y="21" width="22" height="22" rx="3" fill="#d4d8e3"/>
   <path d="M29 25L39 32L29 39Z" fill="#101218"/>
   </g>
