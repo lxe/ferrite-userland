@@ -16,19 +16,22 @@ TARGET_HOME ?= $(HOME)
 DESTDIR ?=
 WP_DIR := /usr/share/wayland-protocols
 
-.PHONY: all build build-settings build-yapyap build-bar build-shims \
+.PHONY: all build build-settings build-yapyap build-session build-bar build-shims \
         packages packages-local pkg-wlroots pkg-labwc pkg-settings pkg-yapyap pkg-desktop \
         install-user install-rootfs clean
 
 all: build
 
-build: build-settings build-yapyap build-bar build-shims
+build: build-settings build-yapyap build-session build-bar build-shims
 
 build-settings:
 	cd "$(ROOT)/apps/settings" && cargo build --release --locked
 
 build-yapyap:
 	cd "$(ROOT)/apps/yapyap" && cargo build --release --locked
+
+build-session:
+	cd "$(ROOT)/apps/session" && cargo build --release --locked
 
 build-bar:
 	@mkdir -p "$(BUILD)/bar"
@@ -118,13 +121,22 @@ install-user: build
 		"$$H/.config/gtk-3.0" \
 		"$$H/.config/labwc" \
 		"$$H/.config/foot" \
-		"$$H/.config/fuzzel"; \
+		"$$H/.config/fuzzel" \
+		"$$H/.config/ferrite/services.d" \
+		"$$H/.config/pipewire/pipewire.conf.d" \
+		"$$H/.config/pipewire/client.conf.d" \
+		"$$H/.config/wireplumber/wireplumber.conf.d" \
+		"$$H/.config/xdg-desktop-portal"; \
 	SETTINGS_BIN="$(ROOT)/apps/settings/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
 	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
 	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
 	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
+	SESSION_BIN="$(ROOT)/apps/session/target/x86_64-unknown-linux-gnu/release/ferrite-session"; \
+	[[ -x "$$SESSION_BIN" ]] || SESSION_BIN="$(ROOT)/apps/session/target/release/ferrite-session"; \
 	install -m 755 "$$SETTINGS_BIN" "$$H/.local/bin/ferrite-settings"; \
 	install -m 755 "$$YAPYAP_BIN" "$$H/.local/bin/ferrite-yapyap"; \
+	install -m 755 "$$SESSION_BIN" "$$H/.local/bin/ferrite-session"; \
+	ln -sf ferrite-session "$$H/.local/bin/ferrite-svc"; \
 	install -m 755 "$(BUILD)/ferrite-bar-bin" "$$H/.local/bin/ferrite-bar-bin"; \
 	install -m 755 "$(BUILD)/bwrap" "$$H/.local/bin/bwrap"; \
 	install -m 755 "$(ROOT)/apps/shims/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
@@ -143,6 +155,11 @@ install-user: build
 	install -m 755 "$(ROOT)/apps/bar/ferrite-bar" "$$H/.config/labwc/ferrite-bar"; \
 	install -m 644 "$(ROOT)/config/foot.ini" "$$H/.config/foot/foot.ini"; \
 	install -m 644 "$(ROOT)/config/fuzzel.ini" "$$H/.config/fuzzel/fuzzel.ini"; \
+	install -m 644 "$(ROOT)/config/services.d/"*.conf "$$H/.config/ferrite/services.d/"; \
+	install -m 644 "$(ROOT)/config/pipewire/pipewire.conf.d/10-ferrite.conf" "$$H/.config/pipewire/pipewire.conf.d/10-ferrite.conf"; \
+	install -m 644 "$(ROOT)/config/pipewire/client.conf.d/10-ferrite.conf" "$$H/.config/pipewire/client.conf.d/10-ferrite.conf"; \
+	install -m 644 "$(ROOT)/config/wireplumber/wireplumber.conf.d/10-ferrite.conf" "$$H/.config/wireplumber/wireplumber.conf.d/10-ferrite.conf"; \
+	install -m 644 "$(ROOT)/config/xdg-desktop-portal/portals.conf" "$$H/.config/xdg-desktop-portal/portals.conf"; \
 	echo "Installed Ferrite userland cleanly into $$H/.local and $$H/.config"
 
 # --- Full rootfs installer (installs into mounted Ferrite rootfs DESTDIR) ---
@@ -155,10 +172,14 @@ install-rootfs: build
 	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
 	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
 	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
+	SESSION_BIN="$(ROOT)/apps/session/target/x86_64-unknown-linux-gnu/release/ferrite-session"; \
+	[[ -x "$$SESSION_BIN" ]] || SESSION_BIN="$(ROOT)/apps/session/target/release/ferrite-session"; \
 	install -Dm755 "$(ROOT)/rootfs/init" "$$D/init"; \
 	install -Dm755 "$(ROOT)/rootfs/desktop" "$$D/usr/local/bin/desktop"; \
 	install -Dm755 "$$SETTINGS_BIN" "$$D/usr/local/bin/ferrite-settings"; \
 	install -Dm755 "$$YAPYAP_BIN" "$$D/usr/local/bin/ferrite-yapyap"; \
+	install -Dm755 "$$SESSION_BIN" "$$D/usr/local/bin/ferrite-session"; \
+	ln -sf ferrite-session "$$D/usr/local/bin/ferrite-svc"; \
 	install -Dm755 "$(BUILD)/ferrite-bar-bin" "$$D/usr/local/bin/ferrite-bar-bin"; \
 	install -Dm755 "$(BUILD)/bwrap" "$$D/usr/local/bin/bwrap"; \
 	install -Dm755 "$(BUILD)/libferrite-exact-scale.so" "$$D/usr/local/lib/libferrite-exact-scale.so"; \
@@ -171,6 +192,12 @@ install-rootfs: build
 	install -Dm755 "$(ROOT)/apps/bar/ferrite-bar" "$$D/etc/xdg/labwc/ferrite-bar"; \
 	install -Dm644 "$(ROOT)/config/foot.ini" "$$D/etc/xdg/foot/foot.ini"; \
 	install -Dm644 "$(ROOT)/config/fuzzel.ini" "$$D/etc/xdg/fuzzel/fuzzel.ini"; \
+	install -d "$$D/etc/ferrite/services.d"; \
+	install -m 644 "$(ROOT)/config/services.d/"*.conf "$$D/etc/ferrite/services.d/"; \
+	install -Dm644 "$(ROOT)/config/pipewire/pipewire.conf.d/10-ferrite.conf" "$$D/etc/pipewire/pipewire.conf.d/10-ferrite.conf"; \
+	install -Dm644 "$(ROOT)/config/pipewire/client.conf.d/10-ferrite.conf" "$$D/etc/pipewire/client.conf.d/10-ferrite.conf"; \
+	install -Dm644 "$(ROOT)/config/wireplumber/wireplumber.conf.d/10-ferrite.conf" "$$D/etc/wireplumber/wireplumber.conf.d/10-ferrite.conf"; \
+	install -Dm644 "$(ROOT)/config/xdg-desktop-portal/portals.conf" "$$D/etc/xdg/xdg-desktop-portal/portals.conf"; \
 	install -Dm644 "$(ROOT)/theme/fonts-local.conf" "$$D/etc/fonts/local.conf"; \
 	install -Dm644 "$(ROOT)/config/zshrc" "$$D/root/.zshrc"; \
 	install -Dm644 "$(ROOT)/theme/index.theme" "$$D/usr/share/themes/Ferrite-Dark/index.theme"; \
@@ -193,4 +220,4 @@ install-rootfs: build
 
 clean:
 	rm -rf "$(BUILD)" "$(DIST)"
-	rm -rf "$(ROOT)/apps/settings/target" "$(ROOT)/apps/yapyap/target"
+	rm -rf "$(ROOT)/apps/settings/target" "$(ROOT)/apps/yapyap/target" "$(ROOT)/apps/session/target"

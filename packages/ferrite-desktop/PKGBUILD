@@ -69,13 +69,17 @@ build() {
     $(pkg-config --cflags --libs wayland-client pangocairo cairo libsystemd librsvg-2.0) -lm \
     -o "${srcdir}/build/ferrite-bar-bin"
 
-  # 2. Shims and helpers
+  # 2. Shims, helpers, and session supervisor
   gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-bwrap.c" \
     -o "${srcdir}/build/bwrap"
   gcc -O2 -Wall -Wextra -shared -fPIC "${root}/apps/shims/ferrite-exact-scale.c" \
     -ldl -lm -o "${srcdir}/build/libferrite-exact-scale.so"
   gcc -O2 -Wall -Wextra "${root}/apps/shims/powerctl.c" \
     -o "${srcdir}/build/poweroff"
+  CARGO_TARGET_DIR="${srcdir}/build/session-target" \
+    cargo build --release --locked --manifest-path "${root}/apps/session/Cargo.toml"
+  install -m755 "${srcdir}/build/session-target/release/ferrite-session" \
+    "${srcdir}/build/ferrite-session"
 }
 
 package() {
@@ -83,6 +87,8 @@ package() {
 
   # Binaries & shims
   install -Dm755 "${srcdir}/build/ferrite-bar-bin" "${pkgdir}/usr/local/bin/ferrite-bar-bin"
+  install -Dm755 "${srcdir}/build/ferrite-session" "${pkgdir}/usr/local/bin/ferrite-session"
+  ln -sf ferrite-session "${pkgdir}/usr/local/bin/ferrite-svc"
   install -Dm755 "${srcdir}/build/bwrap" "${pkgdir}/usr/local/bin/bwrap"
   install -Dm755 "${srcdir}/build/libferrite-exact-scale.so" "${pkgdir}/usr/local/lib/libferrite-exact-scale.so"
   install -Dm755 "${srcdir}/build/poweroff" "${pkgdir}/usr/local/bin/poweroff"
@@ -95,6 +101,18 @@ package() {
   install -Dm644 "${root}/config/labwc/menu.xml" "${pkgdir}/etc/xdg/labwc/menu.xml"
   install -Dm755 "${root}/config/labwc/autostart" "${pkgdir}/etc/xdg/labwc/autostart"
   install -Dm755 "${root}/apps/bar/ferrite-bar" "${pkgdir}/etc/xdg/labwc/ferrite-bar"
+
+  # Session supervisor units, PipeWire/WirePlumber drop-ins, XDG portal routing
+  install -d "${pkgdir}/etc/ferrite/services.d"
+  install -m644 "${root}/config/services.d/"*.conf "${pkgdir}/etc/ferrite/services.d/"
+  install -Dm644 "${root}/config/pipewire/pipewire.conf.d/10-ferrite.conf" \
+    "${pkgdir}/etc/pipewire/pipewire.conf.d/10-ferrite.conf"
+  install -Dm644 "${root}/config/pipewire/client.conf.d/10-ferrite.conf" \
+    "${pkgdir}/etc/pipewire/client.conf.d/10-ferrite.conf"
+  install -Dm644 "${root}/config/wireplumber/wireplumber.conf.d/10-ferrite.conf" \
+    "${pkgdir}/etc/wireplumber/wireplumber.conf.d/10-ferrite.conf"
+  install -Dm644 "${root}/config/xdg-desktop-portal/portals.conf" \
+    "${pkgdir}/etc/xdg/xdg-desktop-portal/portals.conf"
 
   # Terminal, launcher, shell, fontconfig
   install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"

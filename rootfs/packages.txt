@@ -5,7 +5,8 @@ rust python git curl wget openssh rsync jq ripgrep fd tree unzip zip less man-db
 zsh tmux neovim btop htop fastfetch busybox
 # Hardware & audio utilities
 pciutils usbutils alsa-utils evtest
-# Wayland desktop (labwc + wlroots build/runtime deps + apps + fonts/icons)
-labwc wlroots0.20 libsfdo swaybg wlr-randr foot fuzzel thunar grim slurp wl-clipboard
+# Wayland desktop (labwc + wlroots build/runtime deps + apps + capture + fonts/icons)
+labwc wlroots0.20 libsfdo swaybg wlr-randr foot fuzzel thunar grim slurp wl-clipboard wf-recorder
+pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr
 gtk3 adwaita-icon-theme inter-font ttf-iosevkaterm-nerd ttf-jetbrains-mono ttf-dejavu
 meson ninja wayland-protocols glslang

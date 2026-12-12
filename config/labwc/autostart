@@ -35,5 +35,6 @@ else
   swaybg -c '#0e1015' >/dev/null 2>&1 &
 fi
 /etc/xdg/labwc/ferrite-bar >/dev/null 2>&1 &
+command -v ferrite-session >/dev/null 2>&1 && ferrite-session run >/dev/null 2>&1 &
 command -v ferrite-yapyap >/dev/null 2>&1 && ferrite-yapyap autostart >/dev/null 2>&1 &
 foot >/dev/null 2>&1 &

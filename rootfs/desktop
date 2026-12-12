@@ -39,19 +39,11 @@ export XCURSOR_SIZE=24
 export ELECTRON_OZONE_PLATFORM_HINT=wayland
 mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 
-# Start standard userland D-Bus session bus (used by notifications, portals, single-instance apps)
-DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
-if command -v dbus-daemon >/dev/null 2>&1; then
-  if [ ! -S "$DBUS_SOCK" ]; then
-    dbus-daemon --session --address="unix:path=$DBUS_SOCK" --fork >/dev/null 2>&1 || true
-  fi
-  if [ -S "$DBUS_SOCK" ]; then
-    export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK"
-  fi
-fi
-
-# Start a user session D-Bus daemon at $XDG_RUNTIME_DIR/bus for StatusNotifierItem tray & desktop apps
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ "${DBUS_SESSION_BUS_ADDRESS:-}" = "disabled:" ]; then
+# Ensure user session D-Bus daemon is connectable before labwc starts
+if command -v ferrite-session >/dev/null 2>&1; then
+  BUS_ADDR=$(ferrite-session ensure-dbus 2>/dev/null || true)
+  [ -n "$BUS_ADDR" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
+elif [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ "${DBUS_SESSION_BUS_ADDRESS:-}" = "disabled:" ]; then
   DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
   if [ ! -S "$DBUS_SOCK" ] && command -v dbus-daemon >/dev/null 2>&1; then
     dbus-daemon --session --address="unix:path=$DBUS_SOCK" --fork --nopidfile >/dev/null 2>&1 || true
@@ -156,6 +148,7 @@ if [ -e /dev/nvidia0 ] && [ -e /dev/dri/renderD128 ]; then
   if [ "$READY" -eq 1 ]; then
     wait "$LABWC_PID"
     RC=$?
+    command -v ferrite-session >/dev/null 2>&1 && ferrite-session shutdown >/dev/null 2>&1 || true
     [ "$RC" -eq 0 ] && exit 0
   else
     if kill -0 "$LABWC_PID" 2>/dev/null; then
