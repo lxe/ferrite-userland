@@ -1,0 +1,18 @@
+Ferrite OS (labwc Wayland desktop · Ferrite-Dark)
+
+Quick commands:
+  desktop              Launch labwc desktop (Super+Shift+E exits)
+  ferrite-settings     Unified Settings (Sound, Dictation, Input, Display, Sensors)
+  poweroff / reboot    Clean NVMe flush and ACPI poweroff/reboot
+
+Display & scaling (inside labwc):
+  wlr-randr                                   Show outputs, modes, Hz, and scale
+  wlr-randr --output DP-1 --scale 1.3333334   Adjust fractional scaling live
+
+Shortcuts:
+  Super+Enter  Terminal (foot)   | Super+D      App launcher (fuzzel)
+  Super+E      Files (Thunar)    | Super+,      Ferrite Settings
+  Super+B      Browser (Helium)  | Super+Sft+S  Screenshot (ferrite-shot)
+  Super+Q      Close window      | Super+Sft+E  Exit desktop
+
+Type 'desktop' to start the Wayland desktop.

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Launch or toggle the Ferrite OS Wayland taskbar and system tray.
+# Usage: ferrite-bar [toggle]
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/ferrite-bar.pid"
+
+kill_existing() {
+  if [ -f "$PIDFILE" ]; then
+    PID=$(cat "$PIDFILE" 2>/dev/null)
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      kill "$PID" 2>/dev/null
+      rm -f "$PIDFILE"
+      return 0
+    fi
+    rm -f "$PIDFILE"
+  fi
+  return 1
+}
+
+if [ "${1:-}" = "toggle" ]; then
+  if kill_existing; then
+    exit 0
+  fi
+else
+  kill_existing >/dev/null 2>&1 || true
+fi
+
+if [ -x "$HOME/.local/bin/ferrite-bar-bin" ]; then
+  "$HOME/.local/bin/ferrite-bar-bin" >/dev/null 2>&1 &
+  echo $! > "$PIDFILE"
+  exit 0
+fi
+
+if [ -x /usr/local/bin/ferrite-bar-bin ]; then
+  /usr/local/bin/ferrite-bar-bin >/dev/null 2>&1 &
+  echo $! > "$PIDFILE"
+  exit 0
+fi

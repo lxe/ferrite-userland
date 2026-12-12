@@ -1,0 +1,9 @@
+/build/
+/dist/
+/apps/*/target/
+/packages/*/src/
+/packages/*/pkg/
+/packages/*/*.tar.*
+/packages/*/*.pkg.tar.*
+*.swp
+*~

@@ -1,0 +1,43 @@
+# Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
+pkgname=ferrite-wlroots
+pkgver=0.20.2
+pkgrel=1
+pkgdesc='wlroots 0.20 patched with quartic squircle scene clipping for Ferrite OS'
+arch=('x86_64')
+url='https://github.com/lxe/ferrite-userland'
+license=('MIT')
+options=('!debug')
+depends=(
+  'glibc' 'libdisplay-info' 'libdrm' 'libglvnd' 'libinput' 'lcms2'
+  'libliftoff' 'pixman' 'seatd' 'systemd-libs' 'vulkan-icd-loader'
+  'wayland' 'libxcb' 'libxkbcommon' 'xcb-util-errors'
+  'xcb-util-renderutil' 'xcb-util-wm'
+)
+makedepends=('meson' 'ninja' 'wayland-protocols' 'glslang' 'vulkan-headers' 'xorg-xwayland')
+source=(
+  "wlroots-${pkgver}.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/${pkgver}/wlroots-${pkgver}.tar.gz"
+  '0001-ferrite-scene-squircle-clip.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "${srcdir}/wlroots-${pkgver}"
+  patch -Np1 -i "${srcdir}/0001-ferrite-scene-squircle-clip.patch"
+}
+
+build() {
+  meson setup "${srcdir}/build" "${srcdir}/wlroots-${pkgver}" \
+    --prefix=/usr/local \
+    --buildtype=release \
+    -Dexamples=false \
+    -Dxwayland=enabled
+  ninja -C "${srcdir}/build"
+}
+
+package() {
+  DESTDIR="${pkgdir}" ninja -C "${srcdir}/build" install
+  install -d "${pkgdir}/etc/ld.so.conf.d"
+  printf '/usr/local/lib\n' > "${pkgdir}/etc/ld.so.conf.d/ferrite-local.conf"
+  install -Dm644 "${srcdir}/wlroots-${pkgver}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

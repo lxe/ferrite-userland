@@ -1,0 +1,11 @@
+# Base Arch Linux packages installed into a Ferrite OS rootfs by mkrootfs.sh
+base base-devel
+# Languages and developer tools
+rust python git curl wget openssh rsync jq ripgrep fd tree unzip zip less man-db man-pages
+zsh tmux neovim btop htop fastfetch busybox
+# Hardware & audio utilities
+pciutils usbutils alsa-utils evtest
+# Wayland desktop (labwc + wlroots build/runtime deps + apps + fonts/icons)
+labwc wlroots0.20 libsfdo swaybg wlr-randr foot fuzzel thunar grim slurp wl-clipboard
+gtk3 adwaita-icon-theme inter-font ttf-iosevkaterm-nerd ttf-jetbrains-mono ttf-dejavu
+meson ninja wayland-protocols glslang

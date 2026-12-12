@@ -1,0 +1,33 @@
+# Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
+pkgname=ferrite-settings
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unified GTK3 System Settings for Ferrite OS (Sound, Dictation, Input, Shortcuts, Display, Sensors)'
+arch=('x86_64')
+url='https://github.com/lxe/ferrite-userland'
+license=('MIT')
+options=('!debug')
+depends=('gtk3' 'cairo' 'pango' 'glib2' 'alsa-utils')
+makedepends=('rust' 'cargo')
+
+_root() {
+  printf '%s' "${FERRITE_USERLAND_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+}
+
+build() {
+  local root="$(_root)"
+  cd "${root}/apps/settings"
+  CARGO_TARGET_DIR="${srcdir}/target" cargo build --release --locked
+}
+
+package() {
+  local root="$(_root)"
+  local bin="${srcdir}/target/x86_64-unknown-linux-gnu/release/ferrite-settings"
+  if [[ ! -x "$bin" ]]; then
+    bin="${srcdir}/target/release/ferrite-settings"
+  fi
+  install -Dm755 "$bin" "${pkgdir}/usr/local/bin/ferrite-settings"
+  install -Dm644 "${root}/config/applications/ferrite-settings.desktop" \
+    "${pkgdir}/usr/share/applications/ferrite-settings.desktop"
+  install -Dm644 "${root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

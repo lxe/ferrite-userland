@@ -1,0 +1,195 @@
+# Ferrite OS Userland — unified build, Arch/AUR packaging, and installer
+#
+# Common targets:
+#   make build                              Build all native Ferrite apps & C helpers
+#   make packages                           Build all 5 Arch .pkg.tar.zst packages into dist/
+#   make packages-local                     Build local packages only (settings, yapyap, desktop)
+#   make install-user [TARGET_HOME=...]     Install user-local desktop into ~/.local & ~/.config
+#   make install-rootfs DESTDIR=/mnt/p5     Install full cohesive desktop + rootfs into DESTDIR
+#   make clean                              Remove build/ and dist/ artifacts
+
+SHELL := /usr/bin/env bash
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+BUILD := $(ROOT)/build
+DIST := $(ROOT)/dist
+TARGET_HOME ?= $(HOME)
+DESTDIR ?=
+WP_DIR := /usr/share/wayland-protocols
+
+.PHONY: all build build-settings build-yapyap build-bar build-shims \
+        packages packages-local pkg-wlroots pkg-labwc pkg-settings pkg-yapyap pkg-desktop \
+        install-user install-rootfs clean
+
+all: build
+
+build: build-settings build-yapyap build-bar build-shims
+
+build-settings:
+	cd "$(ROOT)/apps/settings" && cargo build --release --locked
+
+build-yapyap:
+	cd "$(ROOT)/apps/yapyap" && cargo build --release --locked
+
+build-bar:
+	@mkdir -p "$(BUILD)/bar"
+	wayland-scanner client-header "$(WP_DIR)/staging/fractional-scale/fractional-scale-v1.xml" "$(BUILD)/bar/fractional-scale-v1-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/staging/fractional-scale/fractional-scale-v1.xml" "$(BUILD)/bar/fractional-scale-v1-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/stable/viewporter/viewporter.xml" "$(BUILD)/bar/viewporter-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/stable/viewporter/viewporter.xml" "$(BUILD)/bar/viewporter-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/stable/xdg-shell/xdg-shell.xml" "$(BUILD)/bar/xdg-shell-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/stable/xdg-shell/xdg-shell.xml" "$(BUILD)/bar/xdg-shell-protocol.c"
+	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/bar/wlr-layer-shell-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/bar/wlr-layer-shell-unstable-v1-protocol.c"
+	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-protocol.c"
+	gcc -O2 -Wall -Wextra -I"$(BUILD)/bar" \
+		"$(ROOT)/apps/bar/ferrite-bar.c" \
+		"$(BUILD)/bar/fractional-scale-v1-protocol.c" \
+		"$(BUILD)/bar/viewporter-protocol.c" \
+		"$(BUILD)/bar/xdg-shell-protocol.c" \
+		"$(BUILD)/bar/wlr-layer-shell-unstable-v1-protocol.c" \
+		"$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
+		$$(pkg-config --cflags --libs wayland-client pangocairo cairo) -lm \
+		-o "$(BUILD)/ferrite-bar-bin"
+
+build-shims:
+	@mkdir -p "$(BUILD)"
+	gcc -O2 -Wall -Wextra "$(ROOT)/apps/shims/ferrite-bwrap.c" -o "$(BUILD)/bwrap"
+	gcc -O2 -Wall -Wextra -shared -fPIC "$(ROOT)/apps/shims/ferrite-exact-scale.c" -ldl -lm -o "$(BUILD)/libferrite-exact-scale.so"
+	gcc -O2 -Wall -Wextra "$(ROOT)/apps/shims/powerctl.c" -o "$(BUILD)/poweroff"
+
+# --- Arch / AUR-style PKGBUILD targets (outputs .pkg.tar.zst into dist/) ---
+
+packages: pkg-wlroots pkg-labwc packages-local
+
+packages-local: pkg-settings pkg-yapyap pkg-desktop
+
+pkg-wlroots:
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-wlroots"
+	cd "$(ROOT)/packages/ferrite-wlroots" && \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-wlroots" \
+		makepkg -fc --nodeps --skipinteg
+
+pkg-labwc: pkg-wlroots
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-labwc" "$(BUILD)/wlr-stage"
+	@rm -rf "$(BUILD)/wlr-stage" && mkdir -p "$(BUILD)/wlr-stage"
+	@tar -xf $$(ls -t "$(DIST)"/ferrite-wlroots-[0-9]*.pkg.tar.* | head -n 1) -C "$(BUILD)/wlr-stage"
+	@sed -i "s|^prefix=/usr/local|prefix=$(BUILD)/wlr-stage/usr/local|" \
+		"$(BUILD)/wlr-stage/usr/local/lib/pkgconfig/wlroots-0.20.pc"
+	cd "$(ROOT)/packages/ferrite-labwc" && \
+		FERRITE_WLR_STAGE="$(BUILD)/wlr-stage" \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-labwc" \
+		makepkg -fc --nodeps --skipinteg
+
+pkg-settings:
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-settings"
+	cd "$(ROOT)/packages/ferrite-settings" && \
+		FERRITE_USERLAND_ROOT="$(ROOT)" \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-settings" \
+		makepkg -fc --nodeps
+
+pkg-yapyap:
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-yapyap"
+	cd "$(ROOT)/packages/ferrite-yapyap" && \
+		FERRITE_USERLAND_ROOT="$(ROOT)" \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-yapyap" \
+		makepkg -fc --nodeps
+
+pkg-desktop:
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-desktop"
+	cd "$(ROOT)/packages/ferrite-desktop" && \
+		FERRITE_USERLAND_ROOT="$(ROOT)" \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-desktop" \
+		makepkg -fc --nodeps
+
+# --- Cohesive user-local installer (~/.local & ~/.config, no root needed) ---
+
+install-user: build
+	@set -euo pipefail; \
+	H="$(TARGET_HOME)"; \
+	install -d "$$H/.local/bin" \
+		"$$H/.local/share/applications" \
+		"$$H/.local/share/themes/Ferrite-Dark/gtk-3.0" \
+		"$$H/.local/share/themes/Ferrite-Dark/openbox-3" \
+		"$$H/.local/share/icons/Ferrite-Icons/symbolic/actions" \
+		"$$H/.local/share/icons/Ferrite-Icons/scalable/apps" \
+		"$$H/.local/share/ferrite" \
+		"$$H/.config/gtk-3.0" \
+		"$$H/.config/labwc" \
+		"$$H/.config/foot" \
+		"$$H/.config/fuzzel"; \
+	SETTINGS_BIN="$(ROOT)/apps/settings/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
+	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
+	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
+	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
+	install -m 755 "$$SETTINGS_BIN" "$$H/.local/bin/ferrite-settings"; \
+	install -m 755 "$$YAPYAP_BIN" "$$H/.local/bin/ferrite-yapyap"; \
+	install -m 755 "$(BUILD)/ferrite-bar-bin" "$$H/.local/bin/ferrite-bar-bin"; \
+	install -m 755 "$(BUILD)/bwrap" "$$H/.local/bin/bwrap"; \
+	install -m 755 "$(ROOT)/apps/shims/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
+	install -m 644 "$(ROOT)/theme/index.theme" "$$H/.local/share/themes/Ferrite-Dark/index.theme"; \
+	install -m 644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$H/.local/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
+	install -m 644 "$(ROOT)/theme/labwc/themerc" "$$H/.local/share/themes/Ferrite-Dark/openbox-3/themerc"; \
+	install -m 644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$H/.config/gtk-3.0/settings.ini"; \
+	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/index.theme" "$$H/.local/share/icons/Ferrite-Icons/index.theme"; \
+	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg "$$H/.local/share/icons/Ferrite-Icons/symbolic/actions/"; \
+	install -m 644 "$(ROOT)/theme/icons/Ferrite-Icons/scalable/apps/"*.svg "$$H/.local/share/icons/Ferrite-Icons/scalable/apps/"; \
+	install -m 644 "$(ROOT)/theme/wallpaper.png" "$$H/.local/share/ferrite/wallpaper.png"; \
+	install -m 644 "$(ROOT)/config/applications/"*.desktop "$$H/.local/share/applications/"; \
+	install -m 644 "$(ROOT)/config/labwc/rc.xml" "$$H/.config/labwc/rc.xml"; \
+	install -m 644 "$(ROOT)/config/labwc/menu.xml" "$$H/.config/labwc/menu.xml"; \
+	install -m 755 "$(ROOT)/config/labwc/autostart" "$$H/.config/labwc/autostart"; \
+	install -m 755 "$(ROOT)/apps/bar/ferrite-bar" "$$H/.config/labwc/ferrite-bar"; \
+	install -m 644 "$(ROOT)/config/foot.ini" "$$H/.config/foot/foot.ini"; \
+	install -m 644 "$(ROOT)/config/fuzzel.ini" "$$H/.config/fuzzel/fuzzel.ini"; \
+	echo "Installed Ferrite userland cleanly into $$H/.local and $$H/.config"
+
+# --- Full rootfs installer (installs into mounted Ferrite rootfs DESTDIR) ---
+
+install-rootfs: build
+	@test -n "$(DESTDIR)" || { echo "Usage: make install-rootfs DESTDIR=/mnt/ferrite-p5" >&2; exit 2; }
+	@set -euo pipefail; \
+	D="$(DESTDIR)"; \
+	SETTINGS_BIN="$(ROOT)/apps/settings/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
+	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
+	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
+	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
+	install -Dm755 "$(ROOT)/rootfs/init" "$$D/init"; \
+	install -Dm755 "$(ROOT)/rootfs/desktop" "$$D/usr/local/bin/desktop"; \
+	install -Dm755 "$$SETTINGS_BIN" "$$D/usr/local/bin/ferrite-settings"; \
+	install -Dm755 "$$YAPYAP_BIN" "$$D/usr/local/bin/ferrite-yapyap"; \
+	install -Dm755 "$(BUILD)/ferrite-bar-bin" "$$D/usr/local/bin/ferrite-bar-bin"; \
+	install -Dm755 "$(BUILD)/bwrap" "$$D/usr/local/bin/bwrap"; \
+	install -Dm755 "$(BUILD)/libferrite-exact-scale.so" "$$D/usr/local/lib/libferrite-exact-scale.so"; \
+	install -Dm755 "$(BUILD)/poweroff" "$$D/usr/local/bin/poweroff"; \
+	ln -sf poweroff "$$D/usr/local/bin/reboot"; \
+	install -Dm755 "$(ROOT)/apps/shims/ferrite-shot" "$$D/usr/local/bin/ferrite-shot"; \
+	install -Dm644 "$(ROOT)/config/labwc/rc.xml" "$$D/etc/xdg/labwc/rc.xml"; \
+	install -Dm644 "$(ROOT)/config/labwc/menu.xml" "$$D/etc/xdg/labwc/menu.xml"; \
+	install -Dm755 "$(ROOT)/config/labwc/autostart" "$$D/etc/xdg/labwc/autostart"; \
+	install -Dm755 "$(ROOT)/apps/bar/ferrite-bar" "$$D/etc/xdg/labwc/ferrite-bar"; \
+	install -Dm644 "$(ROOT)/config/foot.ini" "$$D/etc/xdg/foot/foot.ini"; \
+	install -Dm644 "$(ROOT)/config/fuzzel.ini" "$$D/etc/xdg/fuzzel/fuzzel.ini"; \
+	install -Dm644 "$(ROOT)/theme/fonts-local.conf" "$$D/etc/fonts/local.conf"; \
+	install -Dm644 "$(ROOT)/config/zshrc" "$$D/root/.zshrc"; \
+	install -Dm644 "$(ROOT)/theme/index.theme" "$$D/usr/share/themes/Ferrite-Dark/index.theme"; \
+	install -Dm644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$D/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
+	install -Dm644 "$(ROOT)/theme/labwc/themerc" "$$D/usr/share/themes/Ferrite-Dark/openbox-3/themerc"; \
+	install -Dm644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$D/etc/gtk-3.0/settings.ini"; \
+	install -Dm644 "$(ROOT)/theme/icons/Ferrite-Icons/index.theme" "$$D/usr/share/icons/Ferrite-Icons/index.theme"; \
+	install -d "$$D/usr/share/icons/Ferrite-Icons/symbolic/actions" "$$D/usr/share/icons/Ferrite-Icons/scalable/apps"; \
+	install -m644 "$(ROOT)/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg "$$D/usr/share/icons/Ferrite-Icons/symbolic/actions/"; \
+	install -m644 "$(ROOT)/theme/icons/Ferrite-Icons/scalable/apps/"*.svg "$$D/usr/share/icons/Ferrite-Icons/scalable/apps/"; \
+	install -Dm644 "$(ROOT)/theme/wallpaper.png" "$$D/usr/share/ferrite/wallpaper.png"; \
+	install -d "$$D/usr/share/applications"; \
+	install -m644 "$(ROOT)/config/applications/"*.desktop "$$D/usr/share/applications/"; \
+	install -Dm644 "$(ROOT)/config/branding/os-release" "$$D/usr/lib/os-release"; \
+	install -Dm644 "$(ROOT)/config/branding/logo.txt" "$$D/usr/share/ferrite/logo.txt"; \
+	install -Dm644 "$(ROOT)/config/branding/fastfetch.jsonc" "$$D/etc/xdg/fastfetch/config.jsonc"; \
+	install -Dm644 "$(ROOT)/config/branding/motd" "$$D/etc/motd"; \
+	rm -f "$$D/etc/sway/config"; \
+	echo "Installed Ferrite userland rootfs cleanly into $$D"
+
+clean:
+	rm -rf "$(BUILD)" "$(DIST)"
+	rm -rf "$(ROOT)/apps/settings/target" "$(ROOT)/apps/yapyap/target"

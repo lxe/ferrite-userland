@@ -1,0 +1,131 @@
+# Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
+pkgname=ferrite-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Cohesive Ferrite OS labwc desktop: Ferrite-Dark theme, Ferrite-Icons, wallpaper, taskbar, shims, and session config'
+arch=('x86_64')
+url='https://github.com/lxe/ferrite-userland'
+license=('MIT')
+options=('!debug')
+depends=(
+  'ferrite-labwc' 'ferrite-settings' 'ferrite-yapyap'
+  'swaybg' 'wlr-randr' 'foot' 'fuzzel' 'thunar' 'grim' 'slurp' 'wl-clipboard'
+  'gtk3' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme'
+  'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono'
+)
+makedepends=('gcc' 'pkgconf' 'wayland' 'wayland-protocols' 'cairo' 'pango')
+
+_root() {
+  printf '%s' "${FERRITE_USERLAND_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+}
+
+build() {
+  local root="$(_root)"
+  mkdir -p "${srcdir}/build"
+
+  # 1. Wayland protocol glue + ferrite-bar-bin
+  local proto_dir="${srcdir}/build/bar"
+  mkdir -p "${proto_dir}"
+  local wp_dir="/usr/share/wayland-protocols"
+  wayland-scanner client-header \
+    "${wp_dir}/staging/fractional-scale/fractional-scale-v1.xml" \
+    "${proto_dir}/fractional-scale-v1-client-protocol.h"
+  wayland-scanner private-code \
+    "${wp_dir}/staging/fractional-scale/fractional-scale-v1.xml" \
+    "${proto_dir}/fractional-scale-v1-protocol.c"
+  wayland-scanner client-header \
+    "${wp_dir}/stable/viewporter/viewporter.xml" \
+    "${proto_dir}/viewporter-client-protocol.h"
+  wayland-scanner private-code \
+    "${wp_dir}/stable/viewporter/viewporter.xml" \
+    "${proto_dir}/viewporter-protocol.c"
+  wayland-scanner client-header \
+    "${wp_dir}/stable/xdg-shell/xdg-shell.xml" \
+    "${proto_dir}/xdg-shell-client-protocol.h"
+  wayland-scanner private-code \
+    "${wp_dir}/stable/xdg-shell/xdg-shell.xml" \
+    "${proto_dir}/xdg-shell-protocol.c"
+  wayland-scanner client-header \
+    "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
+    "${proto_dir}/wlr-layer-shell-unstable-v1-client-protocol.h"
+  wayland-scanner private-code \
+    "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
+    "${proto_dir}/wlr-layer-shell-unstable-v1-protocol.c"
+  wayland-scanner client-header \
+    "${root}/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" \
+    "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+  wayland-scanner private-code \
+    "${root}/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" \
+    "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c"
+
+  gcc -O2 -Wall -Wextra -I"${proto_dir}" \
+    "${root}/apps/bar/ferrite-bar.c" \
+    "${proto_dir}/fractional-scale-v1-protocol.c" \
+    "${proto_dir}/viewporter-protocol.c" \
+    "${proto_dir}/xdg-shell-protocol.c" \
+    "${proto_dir}/wlr-layer-shell-unstable-v1-protocol.c" \
+    "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
+    $(pkg-config --cflags --libs wayland-client pangocairo cairo) -lm \
+    -o "${srcdir}/build/ferrite-bar-bin"
+
+  # 2. Shims and helpers
+  gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-bwrap.c" \
+    -o "${srcdir}/build/bwrap"
+  gcc -O2 -Wall -Wextra -shared -fPIC "${root}/apps/shims/ferrite-exact-scale.c" \
+    -ldl -lm -o "${srcdir}/build/libferrite-exact-scale.so"
+  gcc -O2 -Wall -Wextra "${root}/apps/shims/powerctl.c" \
+    -o "${srcdir}/build/poweroff"
+}
+
+package() {
+  local root="$(_root)"
+
+  # Binaries & shims
+  install -Dm755 "${srcdir}/build/ferrite-bar-bin" "${pkgdir}/usr/local/bin/ferrite-bar-bin"
+  install -Dm755 "${srcdir}/build/bwrap" "${pkgdir}/usr/local/bin/bwrap"
+  install -Dm755 "${srcdir}/build/libferrite-exact-scale.so" "${pkgdir}/usr/local/lib/libferrite-exact-scale.so"
+  install -Dm755 "${srcdir}/build/poweroff" "${pkgdir}/usr/local/bin/poweroff"
+  ln -sf poweroff "${pkgdir}/usr/local/bin/reboot"
+  install -Dm755 "${root}/apps/shims/ferrite-shot" "${pkgdir}/usr/local/bin/ferrite-shot"
+  install -Dm755 "${root}/rootfs/desktop" "${pkgdir}/usr/local/bin/desktop"
+
+  # labwc config
+  install -Dm644 "${root}/config/labwc/rc.xml" "${pkgdir}/etc/xdg/labwc/rc.xml"
+  install -Dm644 "${root}/config/labwc/menu.xml" "${pkgdir}/etc/xdg/labwc/menu.xml"
+  install -Dm755 "${root}/config/labwc/autostart" "${pkgdir}/etc/xdg/labwc/autostart"
+  install -Dm755 "${root}/apps/bar/ferrite-bar" "${pkgdir}/etc/xdg/labwc/ferrite-bar"
+
+  # Terminal, launcher, shell, fontconfig
+  install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"
+  install -Dm644 "${root}/config/fuzzel.ini" "${pkgdir}/etc/xdg/fuzzel/fuzzel.ini"
+  install -Dm644 "${root}/theme/fonts-local.conf" "${pkgdir}/etc/fonts/local.conf"
+  install -Dm644 "${root}/config/zshrc" "${pkgdir}/etc/skel/.zshrc"
+
+  # Theme (Ferrite-Dark GTK3 + labwc/Openbox)
+  install -Dm644 "${root}/theme/index.theme" "${pkgdir}/usr/share/themes/Ferrite-Dark/index.theme"
+  install -Dm644 "${root}/theme/gtk-3.0/gtk.css" "${pkgdir}/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"
+  install -Dm644 "${root}/theme/labwc/themerc" "${pkgdir}/usr/share/themes/Ferrite-Dark/openbox-3/themerc"
+  install -Dm644 "${root}/theme/gtk-3.0/settings.ini" "${pkgdir}/etc/gtk-3.0/settings.ini"
+
+  # Icons (Ferrite-Icons) & Wallpaper
+  install -Dm644 "${root}/theme/icons/Ferrite-Icons/index.theme" \
+    "${pkgdir}/usr/share/icons/Ferrite-Icons/index.theme"
+  install -d "${pkgdir}/usr/share/icons/Ferrite-Icons/symbolic/actions" \
+             "${pkgdir}/usr/share/icons/Ferrite-Icons/scalable/apps"
+  install -m644 "${root}/theme/icons/Ferrite-Icons/symbolic/actions/"*.svg \
+    "${pkgdir}/usr/share/icons/Ferrite-Icons/symbolic/actions/"
+  install -m644 "${root}/theme/icons/Ferrite-Icons/scalable/apps/"*.svg \
+    "${pkgdir}/usr/share/icons/Ferrite-Icons/scalable/apps/"
+  install -Dm644 "${root}/theme/wallpaper.png" "${pkgdir}/usr/share/ferrite/wallpaper.png"
+
+  # Desktop entries
+  install -d "${pkgdir}/usr/share/applications"
+  install -m644 "${root}/config/applications/"*.desktop "${pkgdir}/usr/share/applications/"
+
+  # Branding
+  install -Dm644 "${root}/config/branding/logo.txt" "${pkgdir}/usr/share/ferrite/logo.txt"
+  install -Dm644 "${root}/config/branding/fastfetch.jsonc" "${pkgdir}/etc/xdg/fastfetch/config.jsonc"
+  install -Dm644 "${root}/config/branding/motd" "${pkgdir}/etc/motd"
+
+  install -Dm644 "${root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

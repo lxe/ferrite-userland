@@ -1,0 +1,47 @@
+# Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
+pkgname=ferrite-labwc
+pkgver=0.20.3
+pkgrel=1
+pkgdesc='labwc stacking Wayland compositor patched with quartic squircle corners and shadows for Ferrite OS'
+arch=('x86_64')
+url='https://github.com/lxe/ferrite-userland'
+license=('GPL-2.0-only')
+options=('!debug')
+depends=(
+  'ferrite-wlroots' 'cairo' 'glib2' 'glibc' 'libinput' 'libpng' 'librsvg'
+  'libsfdo' 'libxcb' 'libxkbcommon' 'libxml2' 'pango' 'pixman' 'seatd' 'wayland'
+)
+makedepends=('meson' 'ninja' 'wayland-protocols' 'xorg-xwayland')
+source=(
+  "labwc-${pkgver}.tar.gz::https://github.com/labwc/labwc/archive/refs/tags/${pkgver}.tar.gz"
+  '0001-ferrite-squircle-corners-and-shadows.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "${srcdir}/labwc-${pkgver}"
+  patch -Np1 -i "${srcdir}/0001-ferrite-squircle-corners-and-shadows.patch"
+}
+
+build() {
+  local pc_path="/usr/local/lib/pkgconfig"
+  if [[ -n "${FERRITE_WLR_STAGE:-}" && -d "${FERRITE_WLR_STAGE}/usr/local/lib/pkgconfig" ]]; then
+    pc_path="${FERRITE_WLR_STAGE}/usr/local/lib/pkgconfig"
+  fi
+  PKG_CONFIG_PATH="${pc_path}" \
+  meson setup "${srcdir}/build" "${srcdir}/labwc-${pkgver}" \
+    --prefix=/usr/local \
+    --buildtype=release \
+    -Dman-pages=disabled \
+    -Dxwayland=enabled \
+    -Dsvg=enabled \
+    -Dicon=enabled \
+    -Dc_link_args="-Wl,-rpath,/usr/local/lib"
+  ninja -C "${srcdir}/build"
+}
+
+package() {
+  DESTDIR="${pkgdir}" ninja -C "${srcdir}/build" install
+  install -Dm644 "${srcdir}/labwc-${pkgver}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
