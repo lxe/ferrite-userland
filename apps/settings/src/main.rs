@@ -3223,8 +3223,8 @@ fn main() {
             combo_append(disp_mode_combo, "Auto", "Auto");
             set_combo_id(disp_mode_combo, "Auto");
         } else {
-            for m in &disp.modes {
-                combo_append(disp_mode_combo, m, m);
+            for (exact_id, label) in &disp.modes {
+                combo_append(disp_mode_combo, exact_id, label);
             }
             if !disp.current_mode.is_empty() {
                 set_combo_id(disp_mode_combo, &disp.current_mode);

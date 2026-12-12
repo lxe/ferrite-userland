@@ -14,7 +14,8 @@ pub struct DisplayInfo {
     pub model: String,
     pub current_mode: String,
     pub current_scale: String,
-    pub modes: Vec<String>,
+    /// `(exact_wlr_randr_mode, human_label)`
+    pub modes: Vec<(String, String)>,
     pub backend: String, // "wlr-randr" | "hyprctl" | "drm"
 }
 
@@ -42,16 +43,22 @@ pub fn query_display() -> DisplayInfo {
                 if let Some(sc) = t.strip_prefix("Scale:") {
                     info.current_scale = sc.trim().to_string();
                 } else if in_modes && t.contains(" px, ") {
-                    // e.g. "7680x2160 px, 119.999001 Hz (preferred, current)"
+                    // e.g. "7680x2160 px, 119.997002 Hz (preferred, current)"
                     let res = t.split(" px").next().unwrap_or("").trim();
                     let hz_part = t.split(" px, ").nth(1).unwrap_or("");
-                    let hz_f: f64 = hz_part.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(60.0);
-                    let mode_str = format!("{res}@{:.0}Hz", hz_f.round());
+                    let hz_raw = hz_part.split_whitespace().next().unwrap_or("60");
+                    let hz_f: f64 = hz_raw.parse().unwrap_or(60.0);
+                    let exact_mode = format!("{res}@{hz_raw}Hz");
+                    let pretty = if t.contains("preferred") {
+                        format!("{res} @ {:.0} Hz (Preferred)", hz_f.round())
+                    } else {
+                        format!("{res} @ {:.0} Hz", hz_f.round())
+                    };
                     if t.contains("current") {
-                        info.current_mode = mode_str.clone();
+                        info.current_mode = exact_mode.clone();
                     }
-                    if !info.modes.contains(&mode_str) && info.modes.len() < 12 {
-                        info.modes.push(mode_str);
+                    if !info.modes.iter().any(|(id, _)| id == &exact_mode) && info.modes.len() < 16 {
+                        info.modes.push((exact_mode, pretty));
                     }
                 }
             }
@@ -77,7 +84,7 @@ pub fn query_display() -> DisplayInfo {
                     if let Some((res, hz)) = m.split_once('@') {
                         let hz_r = hz.parse::<f64>().map(|v| format!("{:.0}Hz", v.round())).unwrap_or_else(|_| hz.into());
                         info.current_mode = format!("{res}@{hz_r}");
-                        info.modes.push(info.current_mode.clone());
+                        info.modes.push((info.current_mode.clone(), format!("{res} @ {hz_r}")));
                     }
                 } else if let Some(sc) = t.strip_prefix("scale:") {
                     info.current_scale = sc.trim().to_string();
@@ -94,7 +101,11 @@ pub fn query_display() -> DisplayInfo {
         model: "Primary Display".into(),
         current_mode: "Auto".into(),
         current_scale: "1.3333334".into(),
-        modes: vec!["7680x2160@120Hz".into(), "5120x1440@120Hz".into(), "3840x2160@120Hz".into()],
+        modes: vec![
+            ("7680x2160@120Hz".into(), "7680x2160 @ 120 Hz".into()),
+            ("5120x1440@120Hz".into(), "5120x1440 @ 120 Hz".into()),
+            ("3840x2160@120Hz".into(), "3840x2160 @ 120 Hz".into()),
+        ],
         backend: "drm".into(),
     }
 }
@@ -113,6 +124,17 @@ pub fn apply_display_scale(output: &str, mode: Option<&str>, scale: &str) -> Res
     match Command::new("wlr-randr").args(&args).output() {
         Ok(o) if o.status.success() => Ok(format!("Applied scale {scale}× on {output}")),
         Ok(o) => {
+            // If --mode was rejected (e.g. slight refresh mismatch), retry scale-only cleanly
+            if mode.is_some() {
+                if let Ok(o2) = Command::new("wlr-randr")
+                    .args(["--output", output, "--scale", scale])
+                    .output()
+                {
+                    if o2.status.success() {
+                        return Ok(format!("Applied scale {scale}× on {output}"));
+                    }
+                }
+            }
             let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
             Err(if err.is_empty() { "wlr-randr failed".into() } else { err })
         }
