@@ -74,6 +74,25 @@ unsafe extern "C" {
         val: *mut c_int,
     ) -> c_int;
     fn snd_mixer_selem_set_playback_switch_all(elem: *mut c_void, val: c_int) -> c_int;
+    fn snd_mixer_selem_has_capture_volume(elem: *mut c_void) -> c_int;
+    fn snd_mixer_selem_get_capture_volume_range(
+        elem: *mut c_void,
+        min: *mut c_long,
+        max: *mut c_long,
+    ) -> c_int;
+    fn snd_mixer_selem_get_capture_volume(
+        elem: *mut c_void,
+        ch: c_int,
+        val: *mut c_long,
+    ) -> c_int;
+    fn snd_mixer_selem_set_capture_volume_all(elem: *mut c_void, val: c_long) -> c_int;
+    fn snd_mixer_selem_has_capture_switch(elem: *mut c_void) -> c_int;
+    fn snd_mixer_selem_get_capture_switch(
+        elem: *mut c_void,
+        ch: c_int,
+        val: *mut c_int,
+    ) -> c_int;
+    fn snd_mixer_selem_set_capture_switch_all(elem: *mut c_void, val: c_int) -> c_int;
 }
 
 extern "C" fn quiet_alsa_err(
@@ -271,15 +290,28 @@ pub fn write_asound_capture_target(card: u32, dev: u32, cards: &[CardInfo]) {
     let _ = write_system_file("/etc/asound.conf", &conf);
 }
 
+fn parse_volume_text(raw: &str) -> Option<(u32, bool)> {
+    let s = raw.trim();
+    let mut parts = s.split_whitespace();
+    let first = parts.next()?;
+    let v = first.trim_end_matches('%').parse::<u32>().ok()?;
+    let muted = s.contains("mute") || s.contains("off");
+    Some((v.min(100), muted))
+}
+
+fn mic_volume_config_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    format!("{home}/.config/ferrite/mic_volume")
+}
+
+pub fn pack_mic_gain(pct: u32, muted: bool, hw_scaled: bool) -> u32 {
+    (pct.min(100)) | (if muted { 1 << 16 } else { 0 }) | (if hw_scaled { 1 << 17 } else { 0 })
+}
+
 pub fn read_volume_state(mix_card: Option<u32>) -> VolumeState {
     if let Ok(raw) = fs::read_to_string("/proc/asound/mix_volume") {
-        let s = raw.trim();
-        let mut parts = s.split_whitespace();
-        if let Some(first) = parts.next() {
-            if let Ok(v) = first.trim_end_matches('%').parse::<u32>() {
-                let muted = s.contains("mute") || s.contains("off");
-                return VolumeState { available: true, via_proc: true, pct: v.min(100), muted };
-            }
+        if let Some((pct, muted)) = parse_volume_text(&raw) {
+            return VolumeState { available: true, via_proc: true, pct, muted };
         }
     }
     let cname = match mix_card {
@@ -363,6 +395,137 @@ pub fn apply_volume(vol: VolumeState, mix_card: Option<u32>, pct: u32, muted: bo
     }
 }
 
+pub fn read_mic_volume_state(mix_card: Option<u32>, capture_card: Option<u32>) -> VolumeState {
+    if let Ok(raw) = fs::read_to_string("/proc/asound/mic_volume") {
+        if let Some((pct, muted)) = parse_volume_text(&raw) {
+            return VolumeState { available: true, via_proc: true, pct, muted };
+        }
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(c) = capture_card {
+        candidates.push(format!("hw:{c}"));
+    }
+    if let Some(m) = mix_card {
+        let s = format!("hw:{m}");
+        if !candidates.contains(&s) {
+            candidates.push(s);
+        }
+    }
+    candidates.push("default".into());
+    for cname in &candidates {
+        unsafe {
+            let mut mx: *mut c_void = ptr::null_mut();
+            let cn = cstr(cname);
+            if snd_mixer_open(&mut mx, 0) == 0 {
+                if snd_mixer_attach(mx, cn.as_ptr()) == 0
+                    && snd_mixer_selem_register(mx, ptr::null_mut(), ptr::null_mut()) == 0
+                    && snd_mixer_load(mx) == 0
+                {
+                    let mut elem = snd_mixer_first_elem(mx);
+                    while !elem.is_null() {
+                        if snd_mixer_selem_has_capture_volume(elem) != 0 {
+                            let (mut vmin, mut vmax, mut vcur) = (0 as c_long, 100 as c_long, 100 as c_long);
+                            snd_mixer_selem_get_capture_volume_range(elem, &mut vmin, &mut vmax);
+                            snd_mixer_selem_get_capture_volume(elem, SND_MIXER_SCHN_FRONT_LEFT, &mut vcur);
+                            let mut sw: c_int = 1;
+                            if snd_mixer_selem_has_capture_switch(elem) != 0 {
+                                snd_mixer_selem_get_capture_switch(elem, SND_MIXER_SCHN_FRONT_LEFT, &mut sw);
+                            }
+                            let pct = if vmax > vmin {
+                                (((vcur - vmin) * 100) / (vmax - vmin)).clamp(0, 100) as u32
+                            } else {
+                                100
+                            };
+                            snd_mixer_close(mx);
+                            return VolumeState { available: true, via_proc: false, pct, muted: sw == 0 };
+                        }
+                        elem = snd_mixer_elem_next(elem);
+                    }
+                }
+                snd_mixer_close(mx);
+            }
+        }
+    }
+    // Fallback when running on a kernel without /proc/asound/mic_volume or HW capture mixer:
+    // keep control available, backed by ~/.config/ferrite/mic_volume and live monitor gain.
+    if let Ok(raw) = fs::read_to_string(mic_volume_config_path()) {
+        if let Some((pct, muted)) = parse_volume_text(&raw) {
+            return VolumeState { available: true, via_proc: false, pct, muted };
+        }
+    }
+    VolumeState { available: true, via_proc: false, pct: 100, muted: false }
+}
+
+pub fn apply_mic_volume(
+    vol: VolumeState,
+    mix_card: Option<u32>,
+    capture_card: Option<u32>,
+    pct: u32,
+    muted: bool,
+) {
+    if !vol.available {
+        return;
+    }
+    let pct = pct.min(100);
+    let payload = if muted { format!("{pct} muted\n") } else { format!("{pct}\n") };
+
+    let cfg_path = mic_volume_config_path();
+    if let Some(parent) = std::path::Path::new(&cfg_path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&cfg_path, &payload);
+
+    if vol.via_proc || std::path::Path::new("/proc/asound/mic_volume").exists() {
+        let _ = write_system_file("/proc/asound/mic_volume", &payload);
+        return;
+    }
+
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(c) = capture_card {
+        candidates.push(format!("hw:{c}"));
+    }
+    if let Some(m) = mix_card {
+        let s = format!("hw:{m}");
+        if !candidates.contains(&s) {
+            candidates.push(s);
+        }
+    }
+    candidates.push("default".into());
+    for cname in &candidates {
+        let mut applied = false;
+        unsafe {
+            let mut mx: *mut c_void = ptr::null_mut();
+            let cn = cstr(cname);
+            if snd_mixer_open(&mut mx, 0) == 0 {
+                if snd_mixer_attach(mx, cn.as_ptr()) == 0
+                    && snd_mixer_selem_register(mx, ptr::null_mut(), ptr::null_mut()) == 0
+                    && snd_mixer_load(mx) == 0
+                {
+                    let mut elem = snd_mixer_first_elem(mx);
+                    while !elem.is_null() {
+                        if snd_mixer_selem_has_capture_volume(elem) != 0 {
+                            let (mut vmin, mut vmax) = (0 as c_long, 100 as c_long);
+                            snd_mixer_selem_get_capture_volume_range(elem, &mut vmin, &mut vmax);
+                            let v = vmin + (vmax - vmin) * (pct as c_long) / 100;
+                            snd_mixer_selem_set_capture_volume_all(elem, v);
+                            if snd_mixer_selem_has_capture_switch(elem) != 0 {
+                                snd_mixer_selem_set_capture_switch_all(elem, if muted { 0 } else { 1 });
+                            }
+                            applied = true;
+                            break;
+                        }
+                        elem = snd_mixer_elem_next(elem);
+                    }
+                }
+                snd_mixer_close(mx);
+            }
+        }
+        if applied {
+            break;
+        }
+    }
+}
+
 pub fn play_test_chime<F: FnOnce() + Send + 'static>(on_done: F) {
     thread::spawn(move || {
         unsafe {
@@ -376,12 +539,14 @@ pub fn play_test_chime<F: FnOnce() + Send + 'static>(on_done: F) {
                     2,
                     48_000,
                     1,
-                    100_000,
+                    200_000,
                 ) == 0
                 {
                     let rate = 48_000usize;
-                    let seg = rate * 32 / 100;
-                    let total = seg * 2;
+                    let seg = rate * 32 / 100; // 320ms per channel
+                    let gap = rate * 6 / 100;  // 60ms pause between L and R
+                    let tail = rate * 10 / 100; // 100ms silent tail so right decay completes cleanly
+                    let total = seg + gap + seg + tail;
                     let mut buf = vec![0i16; total * 2];
                     for i in 0..seg {
                         let t = (i as f64) / (rate as f64);
@@ -395,7 +560,7 @@ pub fn play_test_chime<F: FnOnce() + Send + 'static>(on_done: F) {
                         let s_l = (2.0 * std::f64::consts::PI * 440.0 * t).sin() * env * 8500.0;
                         buf[i * 2] = s_l as i16;
                         let s_r = (2.0 * std::f64::consts::PI * 554.365 * t).sin() * env * 8500.0;
-                        buf[(seg + i) * 2 + 1] = s_r as i16;
+                        buf[(seg + gap + i) * 2 + 1] = s_r as i16;
                     }
                     let mut written = 0usize;
                     while written < total {
@@ -404,8 +569,10 @@ pub fn play_test_chime<F: FnOnce() + Send + 'static>(on_done: F) {
                             buf[written * 2..].as_ptr() as *const c_void,
                             (total - written) as c_ulong,
                         );
-                        if n == -EPIPE {
-                            snd_pcm_prepare(pcm);
+                        if n == -EPIPE || n == -4 {
+                            if n == -EPIPE {
+                                snd_pcm_prepare(pcm);
+                            }
                             continue;
                         }
                         if n < 0 {
@@ -427,6 +594,7 @@ pub fn spawn_mic_monitor(
     dev: u32,
     stop: Arc<AtomicBool>,
     hear: Arc<AtomicBool>,
+    gain_packed: Arc<AtomicU32>,
     level_milli: Arc<AtomicU32>,
     status: Arc<Mutex<String>>,
 ) {
@@ -557,6 +725,22 @@ pub fn spawn_mic_monitor(
             }
             idle_ticks = 0;
             let samples = (n as usize) * (channels as usize);
+            let packed = gain_packed.load(Ordering::Acquire);
+            let hw_scaled = (packed & (1 << 17)) != 0;
+            if !hw_scaled {
+                let muted = (packed & (1 << 16)) != 0;
+                let pct = (packed & 0xffff).min(100) as i64;
+                if muted || pct == 0 {
+                    for s in &mut buf[..samples] {
+                        *s = 0;
+                    }
+                } else if pct < 100 {
+                    let gain_q16 = (pct * pct * 65_536 + 5_000) / 10_000;
+                    for s in &mut buf[..samples] {
+                        *s = (((*s as i64) * gain_q16) >> 16).clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+                    }
+                }
+            }
             let mut peak = 0i32;
             for &s in &buf[..samples] {
                 peak = peak.max((s as i32).abs());

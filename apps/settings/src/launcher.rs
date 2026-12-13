@@ -743,20 +743,28 @@ pub fn run_wallpaper_picker() {
     }
 }
 
-/// Toggle GTK3 icon theme between colorful OKLCH `Ferrite-Icons` and grayscale `Ferrite-Icons-Mono`.
-pub fn toggle_icon_theme() {
+/// Check whether the monochrome icon theme (`Ferrite-Icons-Mono`) is currently active.
+pub fn is_mono_icon_theme() -> bool {
+    let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let path = PathBuf::from(format!("{home}/.config/gtk-3.0/settings.ini"));
+    let text = fs::read_to_string(&path)
+        .or_else(|_| fs::read_to_string("/etc/gtk-3.0/settings.ini"))
+        .unwrap_or_default();
+    text.lines()
+        .any(|l| l.trim() == "gtk-icon-theme-name=Ferrite-Icons-Mono")
+}
+
+/// Apply either monochrome (`Ferrite-Icons-Mono`) or full-color (`Ferrite-Icons`) across GTK3, gsettings, and labwc.
+pub fn set_icon_theme(mono: bool) -> &'static str {
     let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
     let path = PathBuf::from(format!("{home}/.config/gtk-3.0/settings.ini"));
     let text = fs::read_to_string(&path)
         .or_else(|_| fs::read_to_string("/etc/gtk-3.0/settings.ini"))
         .unwrap_or_else(|_| "[Settings]\n".into());
-    let is_mono = text
-        .lines()
-        .any(|l| l.trim() == "gtk-icon-theme-name=Ferrite-Icons-Mono");
-    let next = if is_mono {
-        "Ferrite-Icons"
-    } else {
+    let next = if mono {
         "Ferrite-Icons-Mono"
+    } else {
+        "Ferrite-Icons"
     };
     let mut lines: Vec<String> = text
         .lines()
@@ -790,4 +798,10 @@ pub fn toggle_icon_theme() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+    next
+}
+
+/// Toggle GTK3 icon theme between colorful OKLCH `Ferrite-Icons` and grayscale `Ferrite-Icons-Mono`.
+pub fn toggle_icon_theme() {
+    set_icon_theme(!is_mono_icon_theme());
 }

@@ -181,6 +181,8 @@ unsafe extern "C" {
     pub fn g_free(ptr: *mut c_void);
     pub fn g_list_free(list: *mut GList);
     pub fn g_object_unref(obj: *mut c_void);
+    pub fn g_object_set(obj: *mut c_void, first_property_name: *const c_char, ...);
+    pub fn gtk_settings_get_default() -> *mut c_void;
     pub fn g_object_set_data_full(
         obj: *mut c_void,
         key: *const c_char,
@@ -376,6 +378,7 @@ unsafe extern "C" {
     pub fn gtk_label_new(text: *const c_char) -> *mut c_void;
     pub fn gtk_label_set_text(lbl: *mut c_void, text: *const c_char);
     pub fn gtk_label_set_line_wrap(lbl: *mut c_void, wrap: c_int);
+    pub fn gtk_label_set_max_width_chars(lbl: *mut c_void, n_chars: c_int);
     pub fn gtk_label_set_xalign(lbl: *mut c_void, xalign: f32);
     pub fn gtk_label_set_selectable(lbl: *mut c_void, selectable: c_int);
     pub fn gtk_label_set_ellipsize(lbl: *mut c_void, mode: c_int);
