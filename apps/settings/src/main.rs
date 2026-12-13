@@ -3416,7 +3416,9 @@ fn main() {
                 ("Snap left / right", "Super + ← / →"),
                 ("Maximize / restore", "Super + ↑ / ↓"),
                 ("Fullscreen", "Super + F"),
-                ("Close window", "Super + Q"),
+                ("Close tab / window", "Super + W"),
+                ("Close window", "Super + Shift + W"),
+                ("Quit application", "Super + Q"),
                 ("Drag borderless window", "Alt + Left Drag"),
             ],
         );

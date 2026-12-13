@@ -97,12 +97,15 @@ build() {
     "${shot_proto}/wlr-layer-shell-unstable-v1-client-protocol.h"
   wayland-scanner private-code  "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
     "${shot_proto}/wlr-layer-shell-unstable-v1-protocol.c"
+  wayland-scanner client-header "${wp_dir}/staging/ext-data-control/ext-data-control-v1.xml" "${shot_proto}/ext-data-control-v1-client-protocol.h"
+  wayland-scanner private-code "${wp_dir}/staging/ext-data-control/ext-data-control-v1.xml" "${shot_proto}/ext-data-control-v1-protocol.c"
   wayland-scanner client-header "${root}/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" \
     "${shot_proto}/wlr-screencopy-unstable-v1-client-protocol.h"
   wayland-scanner private-code  "${root}/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" \
     "${shot_proto}/wlr-screencopy-unstable-v1-protocol.c"
 
   gcc -O2 -Wall -Wextra -I"${shot_proto}" \
+    "${root}/apps/shot/clipboard.c" \
     "${root}/apps/shot/ferrite-shot.c" \
     "${shot_proto}/viewporter-protocol.c" \
     "${shot_proto}/xdg-shell-protocol.c" \
@@ -110,17 +113,30 @@ build() {
     "${shot_proto}/xdg-output-unstable-v1-protocol.c" \
     "${shot_proto}/cursor-shape-v1-protocol.c" \
     "${shot_proto}/wlr-layer-shell-unstable-v1-protocol.c" \
+    "${shot_proto}/ext-data-control-v1-protocol.c" \
     "${shot_proto}/wlr-screencopy-unstable-v1-protocol.c" \
-    $(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng) -lm \
+    $(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng glib-2.0) -lm \
     -o "${srcdir}/build/ferrite-shot"
 
   # 2. Shims, helpers, and session supervisor
+  wayland-scanner client-header \
+    "${root}/apps/yapyap/protocols/virtual-keyboard-unstable-v1.xml" \
+    "${proto_dir}/virtual-keyboard-unstable-v1-client-protocol.h"
+  wayland-scanner private-code \
+    "${root}/apps/yapyap/protocols/virtual-keyboard-unstable-v1.xml" \
+    "${proto_dir}/virtual-keyboard-unstable-v1-protocol.c"
   gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-bwrap.c" \
     -o "${srcdir}/build/bwrap"
   gcc -O2 -Wall -Wextra -shared -fPIC "${root}/apps/shims/ferrite-exact-scale.c" \
     -ldl -lm -o "${srcdir}/build/libferrite-exact-scale.so"
   gcc -O2 -Wall -Wextra "${root}/apps/shims/powerctl.c" \
     -o "${srcdir}/build/poweroff"
+  gcc -O2 -Wall -Wextra -I"${proto_dir}" \
+    "${root}/apps/shims/ferrite-winctl.c" \
+    "${proto_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
+    "${proto_dir}/virtual-keyboard-unstable-v1-protocol.c" \
+    $(pkg-config --cflags --libs wayland-client xkbcommon) \
+    -o "${srcdir}/build/ferrite-winctl"
   CARGO_TARGET_DIR="${srcdir}/build/session-target" \
     cargo build --release --locked --manifest-path "${root}/apps/session/Cargo.toml"
   install -m755 "${srcdir}/build/session-target/release/ferrite-session" \
@@ -132,6 +148,7 @@ package() {
 
   # Binaries & shims
   install -Dm755 "${srcdir}/build/ferrite-bar-bin" "${pkgdir}/usr/local/bin/ferrite-bar-bin"
+  install -Dm755 "${srcdir}/build/ferrite-winctl" "${pkgdir}/usr/local/bin/ferrite-winctl"
   install -Dm755 "${srcdir}/build/ferrite-session" "${pkgdir}/usr/local/bin/ferrite-session"
   ln -sf ferrite-session "${pkgdir}/usr/local/bin/ferrite-svc"
   install -Dm755 "${srcdir}/build/bwrap" "${pkgdir}/usr/local/bin/bwrap"

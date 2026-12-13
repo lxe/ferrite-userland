@@ -70,9 +70,12 @@ build-shot:
 	wayland-scanner private-code  "$(WP_DIR)/staging/cursor-shape/cursor-shape-v1.xml" "$(BUILD)/shot/cursor-shape-v1-protocol.c"
 	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/shot/wlr-layer-shell-unstable-v1-client-protocol.h"
 	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/shot/wlr-layer-shell-unstable-v1-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/staging/ext-data-control/ext-data-control-v1.xml" "$(BUILD)/shot/ext-data-control-v1-client-protocol.h"
+	wayland-scanner private-code "$(WP_DIR)/staging/ext-data-control/ext-data-control-v1.xml" "$(BUILD)/shot/ext-data-control-v1-protocol.c"
 	wayland-scanner client-header "$(ROOT)/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" "$(BUILD)/shot/wlr-screencopy-unstable-v1-client-protocol.h"
 	wayland-scanner private-code  "$(ROOT)/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" "$(BUILD)/shot/wlr-screencopy-unstable-v1-protocol.c"
 	gcc -O2 -Wall -Wextra -I"$(BUILD)/shot" \
+		"$(ROOT)/apps/shot/clipboard.c" \
 		"$(ROOT)/apps/shot/ferrite-shot.c" \
 		"$(BUILD)/shot/viewporter-protocol.c" \
 		"$(BUILD)/shot/xdg-shell-protocol.c" \
@@ -80,15 +83,26 @@ build-shot:
 		"$(BUILD)/shot/xdg-output-unstable-v1-protocol.c" \
 		"$(BUILD)/shot/cursor-shape-v1-protocol.c" \
 		"$(BUILD)/shot/wlr-layer-shell-unstable-v1-protocol.c" \
+		"$(BUILD)/shot/ext-data-control-v1-protocol.c" \
 		"$(BUILD)/shot/wlr-screencopy-unstable-v1-protocol.c" \
-		$$(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng) -lm \
+		$$(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng glib-2.0) -lm \
 		-o "$(BUILD)/ferrite-shot"
 
 build-shims:
-	@mkdir -p "$(BUILD)"
+	@mkdir -p "$(BUILD)/shims"
+	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/shims/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-foreign-toplevel-management-unstable-v1.xml" "$(BUILD)/shims/wlr-foreign-toplevel-management-unstable-v1-protocol.c"
+	wayland-scanner client-header "$(ROOT)/apps/yapyap/protocols/virtual-keyboard-unstable-v1.xml" "$(BUILD)/shims/virtual-keyboard-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/yapyap/protocols/virtual-keyboard-unstable-v1.xml" "$(BUILD)/shims/virtual-keyboard-unstable-v1-protocol.c"
 	gcc -O2 -Wall -Wextra "$(ROOT)/apps/shims/ferrite-bwrap.c" -o "$(BUILD)/bwrap"
 	gcc -O2 -Wall -Wextra -shared -fPIC "$(ROOT)/apps/shims/ferrite-exact-scale.c" -ldl -lm -o "$(BUILD)/libferrite-exact-scale.so"
 	gcc -O2 -Wall -Wextra "$(ROOT)/apps/shims/powerctl.c" -o "$(BUILD)/poweroff"
+	gcc -O2 -Wall -Wextra -I"$(BUILD)/shims" \
+		"$(ROOT)/apps/shims/ferrite-winctl.c" \
+		"$(BUILD)/shims/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
+		"$(BUILD)/shims/virtual-keyboard-unstable-v1-protocol.c" \
+		$$(pkg-config --cflags --libs wayland-client xkbcommon) \
+		-o "$(BUILD)/ferrite-winctl"
 
 # --- Arch / AUR-style PKGBUILD targets (outputs .pkg.tar.zst into dist/) ---
 
@@ -165,6 +179,7 @@ install-user: build
 	install -m 755 "$$SESSION_BIN" "$$H/.local/bin/ferrite-session"; \
 	ln -sf ferrite-session "$$H/.local/bin/ferrite-svc"; \
 	install -m 755 "$(BUILD)/ferrite-bar-bin" "$$H/.local/bin/ferrite-bar-bin"; \
+	install -m 755 "$(BUILD)/ferrite-winctl" "$$H/.local/bin/ferrite-winctl"; \
 	install -m 755 "$(BUILD)/bwrap" "$$H/.local/bin/bwrap"; \
 	install -m 755 "$(BUILD)/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
 	install -m 644 "$(ROOT)/theme/index.theme" "$$H/.local/share/themes/Ferrite-Dark/index.theme"; \
@@ -211,6 +226,7 @@ install-rootfs: build
 	install -Dm755 "$$SESSION_BIN" "$$D/usr/local/bin/ferrite-session"; \
 	ln -sf ferrite-session "$$D/usr/local/bin/ferrite-svc"; \
 	install -Dm755 "$(BUILD)/ferrite-bar-bin" "$$D/usr/local/bin/ferrite-bar-bin"; \
+	install -Dm755 "$(BUILD)/ferrite-winctl" "$$D/usr/local/bin/ferrite-winctl"; \
 	install -Dm755 "$(BUILD)/bwrap" "$$D/usr/local/bin/bwrap"; \
 	install -Dm755 "$(BUILD)/libferrite-exact-scale.so" "$$D/usr/local/lib/libferrite-exact-scale.so"; \
 	install -Dm755 "$(BUILD)/poweroff" "$$D/usr/local/bin/poweroff"; \

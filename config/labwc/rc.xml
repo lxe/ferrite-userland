@@ -136,9 +136,15 @@
     <keybind key="W-S-Right">
       <action name="MoveToEdge" direction="right"/>
     </keybind>
-    <!-- Window lifecycle -->
-    <keybind key="W-q">
+    <!-- Window lifecycle (macOS-style Command/Super shortcuts) -->
+    <keybind key="W-w">
+      <action name="Execute" command="ferrite-winctl close-tab"/>
+    </keybind>
+    <keybind key="W-S-w">
       <action name="Close"/>
+    </keybind>
+    <keybind key="W-q">
+      <action name="Execute" command="ferrite-winctl quit-app"/>
     </keybind>
     <keybind key="W-S-q">
       <action name="Close"/>

@@ -782,30 +782,33 @@ static bool save_cropped_png(const Output *o, int px, int py, int pw, int ph, co
 
     png_write_end(png, NULL);
     png_destroy_write_struct(&png, &info);
-    fclose(fp);
-    return true;
+    return fclose(fp) == 0;
 }
 
-static void copy_png_to_clipboard(const char *path) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        int fd = open(path, O_RDONLY);
-        if (fd >= 0) {
-            dup2(fd, STDIN_FILENO);
-            if (fd > 2) close(fd);
+int serve_clipboard(const char *path);
+
+static bool copy_png_to_clipboard(const char *path) {
+    for (int fallback = 0; fallback <= 1; ++fallback) {
+        pid_t pid = fork();
+        if (pid < 0) return false;
+        if (pid == 0) {
+            if (!fallback) {
+                execl("/proc/self/exe", "ferrite-shot", "--serve-clipboard", path, (char *)NULL);
+            } else {
+                // Older compositors may only support wl-copy's PNG path.
+                int fd = open(path, O_RDONLY);
+                if (fd < 0 || dup2(fd, STDIN_FILENO) < 0) _exit(1);
+                if (fd != STDIN_FILENO) close(fd);
+                execlp("wl-copy", "wl-copy", "--type", "image/png", (char *)NULL);
+            }
+            _exit(127);
         }
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            if (devnull > 2) close(devnull);
-        }
-        execlp("wl-copy", "wl-copy", "--type", "image/png", (char *)NULL);
-        _exit(127);
-    } else if (pid > 0) {
-        int st = 0;
-        waitpid(pid, &st, 0);
+        int st;
+        while (waitpid(pid, &st, 0) < 0)
+            if (errno != EINTR) return false;
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return true;
     }
+    return false;
 }
 
 // ---------------- Pointer & Keyboard ----------------
@@ -1142,6 +1145,9 @@ static void make_default_out_path(char *buf, size_t sz) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--serve-clipboard"))
+        return serve_clipboard(argv[2]);
+
     bool full_flag = false;
     int overlay_cursor = 1;
     const char *explicit_out = NULL;
@@ -1327,7 +1333,10 @@ int main(int argc, char **argv) {
         }
 
         if (save_cropped_png(o, px, py, pw, ph, out_path)) {
-            copy_png_to_clipboard(out_path);
+            if (!copy_png_to_clipboard(out_path)) {
+                fprintf(stderr, "ferrite-shot: clipboard transfer failed for %s\n", out_path);
+                rc = 1;
+            }
             FILE *lf = fopen("/tmp/ferrite-shot.last", "w");
             if (lf) {
                 fprintf(lf, "%s\n", out_path);

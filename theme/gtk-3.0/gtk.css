@@ -876,12 +876,39 @@ placessidebar list,
   color: @sh_ink_primary;
 }
 
+/* Ferrite labwc already clips and shadows client-decorated windows. */
+window.thunar.csd,
+window.thunar.csd > decoration,
+window.thunar.csd > decoration:backdrop {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  margin: 0;
+}
+
+/* Keep Thunar's integrated title bar and footer flat. */
+.thunar headerbar toolbar {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.thunar statusbar *,
+.thunar statusbar frame > border {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
 .thunar statusbar {
-  background-color: @sh_surface_rail;
-  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  margin: 0;
+  min-height: 22px;
+  background-color: @sh_surface_canvas;
+  border: none;
   color: @sh_ink_muted;
   font-size: 12px;
-  padding: 2px 10px;
+  padding: 3px 4px;
 }
 
 .thunar paned > separator {
