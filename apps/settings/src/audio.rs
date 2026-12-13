@@ -363,34 +363,6 @@ pub fn apply_volume(vol: VolumeState, mix_card: Option<u32>, pct: u32, muted: bo
     }
 }
 
-#[allow(dead_code)]
-pub fn read_mixer_stream_summary(mix_card: Option<u32>) -> (bool, String) {
-    let Some(mc) = mix_card else {
-        return (false, "ALSA default mixer active".into());
-    };
-    let mut active = 0usize;
-    let mut open = 0usize;
-    for sub in 0..8 {
-        let p = format!("/proc/asound/card{mc}/pcm0p/sub{sub}/status");
-        if let Ok(st) = fs::read_to_string(&p) {
-            if st.starts_with("closed") {
-                continue;
-            }
-            open += 1;
-            if st.contains("RUNNING") {
-                active += 1;
-            }
-        }
-    }
-    if active > 0 {
-        (true, format!("FerriteMix active · {active} client(s) streaming"))
-    } else if open > 0 {
-        (false, format!("FerriteMix ready · {open} client(s) paused"))
-    } else {
-        (false, "FerriteMix idle · ready for playback".into())
-    }
-}
-
 pub fn play_test_chime<F: FnOnce() + Send + 'static>(on_done: F) {
     thread::spawn(move || {
         unsafe {

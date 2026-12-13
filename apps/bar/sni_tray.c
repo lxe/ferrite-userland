@@ -367,7 +367,9 @@ static cairo_surface_t *scale_surface_to(cairo_surface_t *src, int target_px) {
 
 cairo_surface_t *sni_tray_resolve_icon(SniItem *item, int target_px) {
     if (!item || target_px <= 0) return NULL;
-    if (item->cached_icon && item->cached_icon_px == target_px) {
+    // Negative-cache misses as well (cached_icon == NULL with cached_icon_px == target_px)
+    // so missing icon names don't trigger hundreds of filesystem access() calls every frame.
+    if (item->cached_icon_px == target_px) {
         return item->cached_icon;
     }
     invalidate_cached_icon(item);
@@ -1261,7 +1263,8 @@ void sni_tray_dispatch(void) {
         }
         break;
     }
-    if (g_bus) sd_bus_flush(g_bus);
+    // Non-blocking flush via poll loop (sni_tray_get_poll_fd reports POLLOUT when needed);
+    // never block the Wayland bar loop inside sd_bus_flush().
 }
 
 int sni_tray_count(void) {

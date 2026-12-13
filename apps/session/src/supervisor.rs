@@ -172,6 +172,7 @@ impl Supervisor {
     }
 
     pub fn run_forever(&mut self) {
+        let mut last_ext_check = Instant::now();
         while !self.quitting && !sys::shutdown_requested() {
             if sys::take_reload_requested() {
                 let _ = self.reload_configs();
@@ -180,14 +181,45 @@ impl Supervisor {
             self.reap_children();
             self.advance_stopping();
             self.advance_readiness();
-            self.advance_starts();
+            let now = Instant::now();
+            let check_external = now.duration_since(last_ext_check) >= Duration::from_secs(5);
+            if check_external {
+                last_ext_check = now;
+            }
+            self.advance_starts(check_external);
             self.poll_control_clients();
 
-            std::thread::sleep(Duration::from_millis(25));
+            let active_transition = self.services.values().any(|s| {
+                s.stopping_since.is_some()
+                    || matches!(s.state, State::Pending | State::Starting | State::Backoff)
+            });
+            let wait_ms = if active_transition { 25 } else { 500 };
+            self.wait_control_or_timeout(wait_ms);
         }
 
         self.shutdown_all();
         let _ = fs::remove_file(&self.sock_path);
+    }
+
+    fn wait_control_or_timeout(&self, timeout_ms: i32) {
+        use std::os::fd::AsRawFd;
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        unsafe extern "C" {
+            fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        }
+        let mut pfd = PollFd {
+            fd: self.listener.as_raw_fd(),
+            events: 0x0001, // POLLIN
+            revents: 0,
+        };
+        unsafe {
+            poll(&mut pfd, 1, timeout_ms);
+        }
     }
 
     fn deps_satisfied(&self, name: &str) -> bool {
@@ -204,7 +236,7 @@ impl Supervisor {
         true
     }
 
-    fn advance_starts(&mut self) {
+    fn advance_starts(&mut self, check_external: bool) {
         let now = Instant::now();
         let names = self.order.clone();
         for name in names {
@@ -216,9 +248,10 @@ impl Supervisor {
                     State::Pending => true,
                     State::Backoff => svc.next_retry_at.map(|t| now >= t).unwrap_or(true),
                     State::External => {
-                        // If an adopted socket died, take over if restart != No
-                        if let Some(sock) = &svc.spec.ready_socket {
-                            !socket_is_alive(sock) && svc.spec.restart != RestartPolicy::No
+                        // Rate-limited (every 5s) liveness check for adopted sockets so we don't
+                        // spam dbus-daemon with 40 connections/sec.
+                        if check_external && svc.spec.restart != RestartPolicy::No {
+                            svc.spec.ready_socket.as_ref().is_some_and(|sock| !socket_is_alive(sock))
                         } else {
                             false
                         }

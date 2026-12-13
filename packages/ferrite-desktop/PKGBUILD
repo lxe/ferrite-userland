@@ -9,7 +9,7 @@ license=('MIT')
 options=('!debug')
 depends=(
   'ferrite-labwc' 'ferrite-settings' 'ferrite-yapyap'
-  'swaybg' 'wlr-randr' 'foot' 'fuzzel' 'thunar' 'grim' 'slurp' 'wl-clipboard'
+  'swaybg' 'wlr-randr' 'foot' 'thunar' 'grim' 'slurp' 'wl-clipboard'
   'gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
   'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono' 'noto-fonts' 'noto-fonts-cjk'
   'noto-fonts-emoji' 'noto-fonts-extra' 'ttf-liberation' 'ttf-nerd-fonts-symbols-common'
@@ -115,9 +115,8 @@ package() {
   install -Dm644 "${root}/config/xdg-desktop-portal/portals.conf" \
     "${pkgdir}/etc/xdg/xdg-desktop-portal/portals.conf"
 
-  # Terminal, launcher, shell, fontconfig
+  # Terminal, shell, fontconfig
   install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"
-  install -Dm644 "${root}/config/fuzzel.ini" "${pkgdir}/etc/xdg/fuzzel/fuzzel.ini"
   install -Dm644 "${root}/theme/fonts-local.conf" "${pkgdir}/etc/fonts/local.conf"
   install -Dm644 "${root}/theme/fonts-fallback.conf" "${pkgdir}/etc/fonts/conf.d/59-ferrite-fallback.conf"
   install -Dm644 "${root}/config/zshrc" "${pkgdir}/etc/skel/.zshrc"
@@ -136,9 +135,12 @@ package() {
   cp -a "${root}/theme/icons/Ferrite-Icons-Mono" "${pkgdir}/usr/share/icons/Ferrite-Icons-Mono"
   install -Dm644 "${root}/theme/wallpaper.png" "${pkgdir}/usr/share/ferrite/wallpaper.png"
 
-  # Desktop entries
+  # Desktop entries (ferrite-settings.desktop is owned by the ferrite-settings package)
   install -d "${pkgdir}/usr/share/applications"
-  install -m644 "${root}/config/applications/"*.desktop "${pkgdir}/usr/share/applications/"
+  for df in "${root}/config/applications/"*.desktop; do
+    [[ "$(basename "$df")" == "ferrite-settings.desktop" ]] && continue
+    install -m644 "$df" "${pkgdir}/usr/share/applications/"
+  done
 
   # Branding
   install -Dm644 "${root}/config/branding/logo.txt" "${pkgdir}/usr/share/ferrite/logo.txt"

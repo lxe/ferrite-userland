@@ -10,7 +10,7 @@ Display & scaling (inside labwc):
   wlr-randr --output DP-1 --scale 1.3333334   Adjust fractional scaling live
 
 Shortcuts:
-  Super+Enter  Terminal (foot)   | Super+D      App launcher (fuzzel)
+  Super+Enter  Terminal (foot)   | Super+Space  App launcher (Ferrite)
   Super+E      Files (Thunar)    | Super+,      Ferrite Settings
   Super+B      Browser (Helium)  | Super+Sft+S  Screenshot (ferrite-shot)
   Super+Q      Close window      | Super+Sft+E  Exit desktop

@@ -1015,21 +1015,25 @@ extern "C" fn on_popover_tick(data: *mut c_void) -> c_int {
         }
     }
 
-    // 3. Completed async DDC probe
+    // 3. Completed async DDC probe (never clobber an active user drag/write!)
     if let Some(mon_opt) = st.ddc_probe_result.lock().ok().and_then(|mut g| g.take()) {
         if let Some(mon) = mon_opt {
             st.ddc_bus = mon.bus_path.clone();
             st.ddc_name = mon.bus_name.clone();
             if let Some(b) = mon.brightness {
                 st.ddc_bright_max = b.max.max(1);
-                let pct = ((b.current as u32 * 100 + st.ddc_bright_max as u32 / 2)
-                    / st.ddc_bright_max as u32)
-                    .min(100);
-                st.gauge_available = true;
-                st.gauge_val = (pct as f64) / 100.0;
-                set_label(st.val_lbl, &format!("{pct}%"));
-                if !st.gauge_area.is_null() {
-                    unsafe { gtk_widget_queue_draw(st.gauge_area) };
+                let user_touched = st.gauge_dragging
+                    || st.ddc_pending_bright.lock().ok().is_some_and(|g| g.is_some());
+                if !user_touched {
+                    let pct = ((b.current as u32 * 100 + st.ddc_bright_max as u32 / 2)
+                        / st.ddc_bright_max as u32)
+                        .min(100);
+                    st.gauge_available = true;
+                    st.gauge_val = (pct as f64) / 100.0;
+                    set_label(st.val_lbl, &format!("{pct}%"));
+                    if !st.gauge_area.is_null() {
+                        unsafe { gtk_widget_queue_draw(st.gauge_area) };
+                    }
                 }
             }
         }
@@ -1102,6 +1106,10 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
         let _ = l.set_nonblocking(true);
         l
     });
+    let my_sock_ino = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&sock_path).ok().map(|m| m.ino())
+    };
 
     audio::silence_alsa_stderr();
 
@@ -1348,7 +1356,11 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
                     gtk_box_pack_end(row, val_lbl, 0, 0, 0);
                     gtk_box_pack_start(content, row, 0, 0, 0);
 
-                    start_ddc_probe(&mut st);
+                    // Only run a full DDC/CI bus scan when no cached monitor state exists yet;
+                    // warm popovers read cached brightness instantly without blocking the I2C bus.
+                    if st.ddc_bus.is_empty() {
+                        start_ddc_probe(&mut st);
+                    }
 
                     let st_ptr = Box::into_raw(st);
                     let sv = st_ptr as *mut c_void;
@@ -1445,7 +1457,14 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
         }
     }
 
-    let _ = std::fs::remove_file(&sock_path);
+    // Only unlink the socket if it still belongs to this instance (prevents racing with a replacement popover).
+    {
+        use std::os::unix::fs::MetadataExt;
+        let cur_ino = std::fs::metadata(&sock_path).ok().map(|m| m.ino());
+        if cur_ino.is_some() && cur_ino == my_sock_ino {
+            let _ = std::fs::remove_file(&sock_path);
+        }
+    }
 }
 
 unsafe fn build_context_menu(content: *mut c_void, st: &mut PopoverState) {

@@ -14,7 +14,7 @@ Every component ships as a standard Arch `PKGBUILD` so it can be built natively 
 | [`ferrite-labwc`](packages/ferrite-labwc/PKGBUILD) | `labwc 0.20.3` + patch | `/usr/local/bin/labwc` with 4-corner squircle rims (SSD & border-only) and squircle-cutout drop shadows |
 | [`ferrite-settings`](packages/ferrite-settings/PKGBUILD) | `apps/settings/` (Rust GTK3) | Unified Settings UI: Sound (`FerriteMix` + mic test), Dictation (Remote/Local Whisper), Keyboard, Mouse, Shortcuts, Display, Sensors, About |
 | [`ferrite-yapyap`](packages/ferrite-yapyap/PKGBUILD) | `apps/yapyap/` (Rust) | Push-to-talk dictation daemon + Wayland virtual keyboard typer + local `whisperd` runtime manager |
-| [`ferrite-desktop`](packages/ferrite-desktop/PKGBUILD) | `theme/`, `config/`, `apps/bar/`, `apps/shims/` | `Ferrite-Dark` GTK3 + `labwc` theme, `Ferrite-Icons` SVGs, `04-Counter` obsidian wallpaper, `ferrite-bar` taskbar/tray, `ferrite-bwrap` shim, `ferrite-shot`, `poweroff`/`reboot`, `desktop` session, `foot`/`fuzzel`/`zsh`/fontconfig defaults |
+| [`ferrite-desktop`](packages/ferrite-desktop/PKGBUILD) | `theme/`, `config/`, `apps/bar/`, `apps/shims/` | `Ferrite-Dark` GTK3 + `labwc` theme, `Ferrite-Icons` SVGs, `04-Counter` obsidian wallpaper, `ferrite-bar` taskbar/tray, `ferrite-bwrap` shim, `ferrite-shot`, `poweroff`/`reboot`, `desktop` session, `foot`/`zsh`/fontconfig defaults |
 
 ## Structure
 
@@ -26,7 +26,7 @@ apps/
   shims/            ferrite-bwrap, ferrite-exact-scale, powerctl, ferrite-shot
 packages/           Arch/AUR-style PKGBUILDs + compositor patch series
 theme/              Ferrite-Dark GTK3/labwc theme, Ferrite-Icons, wallpaper, fontconfig
-config/             labwc, foot, fuzzel, zsh, curated .desktop entries, branding
+config/             labwc, foot, zsh, curated .desktop entries, branding
 rootfs/             PID 1 init, labwc desktop launcher, base package list, mkrootfs.sh
 ```
 

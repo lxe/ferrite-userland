@@ -950,6 +950,18 @@ fn page_has_save_cta(page_id: &str) -> bool {
 
 fn update_footer_cta(app: &mut App, page_id: &'static str) {
     app.active_page = page_id;
+    match page_id {
+        "sound" => refresh_sound(app),
+        "dictation" => refresh_yapyap_state(app),
+        "sensors" => refresh_sensors(app),
+        "time" => refresh_time_clock(app),
+        "display" => {
+            if app.ddc_mon.is_none() {
+                start_ddc_probe(app);
+            }
+        }
+        _ => {}
+    }
     unsafe {
         gtk_widget_set_visible(app.footer_bar, if page_has_save_cta(page_id) { 1 } else { 0 });
         gtk_widget_queue_draw(app.window);
@@ -1300,15 +1312,15 @@ extern "C" fn on_mic_meter_tick(data: *mut c_void) -> c_int {
             app.mic_stop = None;
             set_icon_btn_label(app.mic_test_btn, "Test Microphone");
             remove_class(app.mic_test_btn, "destructive-action");
-        }
-        let st = app.mic_status.lock().map(|g| g.clone()).unwrap_or_default();
-        unsafe {
-            gtk_progress_bar_set_fraction(app.mic_bar, 0.0);
-            gtk_widget_set_visible(app.mic_err_lbl, if st.is_empty() { 0 } else { 1 });
-        }
-        set_label(app.mic_pct_lbl, "—");
-        if !st.is_empty() {
-            set_label(app.mic_err_lbl, &st);
+            let st = app.mic_status.lock().map(|g| g.clone()).unwrap_or_default();
+            unsafe {
+                gtk_progress_bar_set_fraction(app.mic_bar, 0.0);
+                gtk_widget_set_visible(app.mic_err_lbl, if st.is_empty() { 0 } else { 1 });
+            }
+            set_label(app.mic_pct_lbl, "—");
+            if !st.is_empty() {
+                set_label(app.mic_err_lbl, &st);
+            }
         }
         return 1;
     }
@@ -1614,10 +1626,14 @@ fn refresh_sensors(app: &mut App) {
 
 extern "C" fn on_slow_poll(data: *mut c_void) -> c_int {
     let app = unsafe { &mut *(data as *mut App) };
-    refresh_sound(app);
-    refresh_yapyap_state(app);
-    refresh_sensors(app);
-    refresh_time_clock(app);
+    // Only poll telemetry for the active page so hidden tabs don't churn /sys/class/hwmon or GTK widgets.
+    match app.active_page {
+        "sound" => refresh_sound(app),
+        "dictation" => refresh_yapyap_state(app),
+        "sensors" => refresh_sensors(app),
+        "time" => refresh_time_clock(app),
+        _ => {}
+    }
     1
 }
 
@@ -1927,17 +1943,11 @@ extern "C" fn on_yy_test_clicked(_btn: *mut c_void, data: *mut c_void) {
 
 fn save_current_yapyap(app: &mut App) {
     collect_yapyap_from_ui(app);
-    match yapyap::save_config(&app.yy_cfg) {
-        Ok(()) => {
-            if yapyap::daemon_pid().is_some() {
-                let (_, msg) = yapyap::run_ctl(&["restart"]);
-                set_status(app, &format!("Saved YapYap config & restarted daemon ({msg})"));
-            } else {
-                set_status(app, "Saved ~/.config/yapyap/config.toml");
-            }
-            refresh_yapyap_state(app);
-        }
-        Err(e) => set_status(app, &format!("Save failed: {e}")),
+    if yapyap::save_config(&app.yy_cfg).is_ok() && yapyap::daemon_pid().is_some() {
+        // Run restart off the GTK main thread so stopping whisperd/yapyap never freezes Settings.
+        thread::spawn(|| {
+            let _ = yapyap::run_ctl(&["restart"]);
+        });
     }
 }
 
@@ -1953,14 +1963,14 @@ extern "C" fn on_yy_daemon_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *
     if want_on {
         collect_yapyap_from_ui(app);
         let _ = yapyap::save_config(&app.yy_cfg);
-        let (ok, msg) = yapyap::run_ctl(&["start"]);
-        let st_s = if ok { format!("YapYap: {msg}") } else { msg };
-        set_status(app, &st_s);
+        thread::spawn(|| {
+            let _ = yapyap::run_ctl(&["start"]);
+        });
     } else {
-        let (_, msg) = yapyap::run_ctl(&["stop"]);
-        set_status(app, &msg);
+        thread::spawn(|| {
+            let _ = yapyap::run_ctl(&["stop"]);
+        });
     }
-    refresh_yapyap_state(app);
 }
 
 // ---------------- Keyboard & Mouse Callbacks ----------------
@@ -3248,7 +3258,7 @@ fn main() {
         add_sc_group(
             "Applications",
             &[
-                ("App launcher", "Super + D  /  Alt + Space"),
+                ("App launcher", "Super + Space  /  Super + D"),
                 ("Terminal", "Super + Enter"),
                 ("Files", "Super + E"),
                 ("Settings", "Super + ,"),
@@ -3950,15 +3960,10 @@ fn main() {
         let app_ref = &mut *app_ptr;
         rebuild_local_model_combo(app_ref);
         refresh_local_whisper_ui(app_ref);
-        refresh_sound(app_ref);
-        refresh_yapyap_state(app_ref);
-        refresh_sensors(app_ref);
         sync_font_widgets(app_ref);
-        refresh_time_clock(app_ref);
         update_manual_time_sensitivity(app_ref);
-        start_ddc_probe(app_ref);
 
-        g_timeout_add(1100, on_slow_poll, app_void);
+        g_timeout_add(1000, on_slow_poll, app_void);
         g_timeout_add(60, on_mic_meter_tick, app_void);
 
         gtk_widget_show_all(window);

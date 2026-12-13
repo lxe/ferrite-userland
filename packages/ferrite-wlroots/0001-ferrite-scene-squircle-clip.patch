@@ -739,7 +739,7 @@ index 7bc8b76..2fa22db 100644
  			// Render the buffer as a rect, this is likely to be more efficient
  			wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
  				.box = dst_box,
-@@ -1538,6 +1618,68 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1538,6 +1618,95 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
  		float luminance_multiplier = get_luminance_multiplier(&src_lum, &srgb_lum);
  
@@ -803,12 +803,39 @@ index 7bc8b76..2fa22db 100644
 +			} else {
 +				corner_box = dst_box;
 +			}
++			/* Fast path: if this frame's damage does not intersect any rounded
++			 * corner box (typing, scrolling, video playback inside window),
++			 * skip squircle clipping & forced GL_BLEND to halve GPU bandwidth. */
++			int ri = (int)ceilf(corner_radius) + 2;
++			bool touches_corner = false;
++			pixman_box32_t cbs[4] = {
++				{ corner_box.x, corner_box.y, corner_box.x + ri, corner_box.y + ri },
++				{ corner_box.x + corner_box.width - ri, corner_box.y, corner_box.x + corner_box.width, corner_box.y + ri },
++				{ corner_box.x, corner_box.y + corner_box.height - ri, corner_box.x + ri, corner_box.y + corner_box.height },
++				{ corner_box.x + corner_box.width - ri, corner_box.y + corner_box.height - ri, corner_box.x + corner_box.width, corner_box.y + corner_box.height },
++			};
++			uint8_t cmasks[4] = {
++				WLR_CORNER_TOP_LEFT, WLR_CORNER_TOP_RIGHT,
++				WLR_CORNER_BOTTOM_LEFT, WLR_CORNER_BOTTOM_RIGHT,
++			};
++			for (int ci = 0; ci < 4; ci++) {
++				if ((corner_mask & cmasks[ci]) &&
++						pixman_region32_contains_rectangle(&render_region, &cbs[ci]) != PIXMAN_REGION_OUT) {
++					touches_corner = true;
++					break;
++				}
++			}
++			if (!touches_corner) {
++				has_corners = false;
++				corner_radius = 0.0f;
++				corner_mask = WLR_CORNER_NONE;
++			}
 +		}
 +
  		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
  			.texture = texture,
  			.src_box = scene_buffer->src_box,
-@@ -1545,8 +1687,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1545,8 +1714,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.transform = transform,
  			.clip = &render_region,
  			.alpha = &scene_buffer->opacity,
@@ -819,7 +846,7 @@ index 7bc8b76..2fa22db 100644
  					!pixman_region32_empty(&opaque) ?
  				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
  			.transfer_function = scene_buffer->transfer_function,
-@@ -1556,6 +1698,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1556,6 +1725,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.luminance_multiplier = &luminance_multiplier,
  			.wait_timeline = scene_buffer->wait_timeline,
  			.wait_point = scene_buffer->wait_point,
@@ -829,7 +856,7 @@ index 7bc8b76..2fa22db 100644
  		});
  
  		struct wlr_scene_output_sample_event sample_event = {
-@@ -2087,6 +2232,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+@@ -2087,6 +2259,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
  	if (buffer->buffer == NULL) {
  		return SCANOUT_INELIGIBLE;
  	}

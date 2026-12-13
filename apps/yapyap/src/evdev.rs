@@ -148,6 +148,9 @@ pub struct ChordListener {
     active: bool,
     devices: HashMap<RawFd, OpenDev>,
     paths: HashSet<String>,
+    // Negative cache of probed non-keyboard evdev nodes keyed by path -> inode
+    // so steady-state 2s hotplug scans don't re-open/ioctl every mouse/jack.
+    ignored: HashMap<String, u64>,
 }
 
 impl ChordListener {
@@ -167,20 +170,28 @@ impl ChordListener {
             active: false,
             devices: HashMap::new(),
             paths: HashSet::new(),
+            ignored: HashMap::new(),
         })
     }
 
     fn scan(&mut self) {
+        use std::os::unix::fs::MetadataExt;
         let Ok(rd) = fs::read_dir("/dev/input") else {
             return;
         };
+        let mut present = HashSet::new();
         for entry in rd.flatten() {
             let fname = entry.file_name().to_string_lossy().to_string();
             if !fname.starts_with("event") {
                 continue;
             }
             let path = format!("/dev/input/{fname}");
+            present.insert(path.clone());
             if self.paths.contains(&path) {
+                continue;
+            }
+            let ino = entry.metadata().map(|m| m.ino()).unwrap_or(0);
+            if ino != 0 && self.ignored.get(&path).copied() == Some(ino) {
                 continue;
             }
             let Ok(mut file) = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(&path) else {
@@ -189,15 +200,20 @@ impl ChordListener {
             let fd = file.as_raw_fd();
             let name = device_name(fd);
             if name.contains("yapyap") || name.contains("virtual") || !device_has_keys(fd, &self.chord) {
+                if ino != 0 {
+                    self.ignored.insert(path, ino);
+                }
                 continue;
             }
             // Drain any stale queued events before watching.
             let mut drain = [0u8; 512];
             while file.read(&mut drain).is_ok_and(|n| n > 0) {}
             eprintln!("[ferrite-yapyap] watching {name} ({path})");
+            self.ignored.remove(&path);
             self.paths.insert(path.clone());
             self.devices.insert(fd, OpenDev { path, name, file });
         }
+        self.ignored.retain(|p, _| present.contains(p));
     }
 
     pub fn run<FP, FR, FS>(

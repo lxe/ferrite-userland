@@ -569,6 +569,10 @@ pub fn run_launcher() {
         let _ = l.set_nonblocking(true);
         l
     });
+    let my_sock_ino = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&sock_path).ok().map(|m| m.ino())
+    };
 
     unsafe {
         let prg = cstr("ferrite-launcher");
@@ -680,7 +684,13 @@ pub fn run_launcher() {
         drop(Box::from_raw(st_ptr));
     }
 
-    let _ = fs::remove_file(&sock_path);
+    {
+        use std::os::unix::fs::MetadataExt;
+        let cur_ino = fs::metadata(&sock_path).ok().map(|m| m.ino());
+        if cur_ino.is_some() && cur_ino == my_sock_ino {
+            let _ = fs::remove_file(&sock_path);
+        }
+    }
 }
 
 /// Interactive GTK3 wallpaper picker (invoked from Desktop right-click menu or Settings).

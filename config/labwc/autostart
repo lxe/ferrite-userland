@@ -5,12 +5,10 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-$XDG_DATA_HOME:/usr/local/share:/usr/share}"
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
 export GLYCIN_DISABLE_SANDBOX=1
-if command -v gsettings >/dev/null 2>&1; then
-  ICON_THEME=$(awk -F= '/^gtk-icon-theme-name=/{print $2; exit}' "$HOME/.config/gtk-3.0/settings.ini" 2>/dev/null || echo Ferrite-Icons)
-  gsettings set org.gnome.desktop.interface gtk-theme 'Ferrite-Dark' >/dev/null 2>&1 || true
-  gsettings set org.gnome.desktop.interface icon-theme "${ICON_THEME:-Ferrite-Icons}" >/dev/null 2>&1 || true
-  gsettings set org.gnome.desktop.interface font-name 'Inter 10' >/dev/null 2>&1 || true
-  gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' >/dev/null 2>&1 || true
+# Ensure D-Bus session bus is active before gsettings, bar, and apps start
+if command -v ferrite-session >/dev/null 2>&1; then
+  BUS_ADDR=$(ferrite-session ensure-dbus 2>/dev/null || true)
+  [ -n "$BUS_ADDR" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
 fi
 if [ -r "$HOME/.config/ferrite/font-smoothing.env" ]; then
   . "$HOME/.config/ferrite/font-smoothing.env"
@@ -30,6 +28,17 @@ if command -v wlr-randr >/dev/null 2>&1; then
   fi
 fi
 
+# Sync GSettings theme/icons in the background so startup never blocks on gsettings
+if command -v gsettings >/dev/null 2>&1; then
+  (
+    ICON_THEME=$(awk -F= '/^gtk-icon-theme-name=/{print $2; exit}' "$HOME/.config/gtk-3.0/settings.ini" 2>/dev/null || echo Ferrite-Icons)
+    gsettings set org.gnome.desktop.interface gtk-theme 'Ferrite-Dark' >/dev/null 2>&1 || true
+    gsettings set org.gnome.desktop.interface icon-theme "${ICON_THEME:-Ferrite-Icons}" >/dev/null 2>&1 || true
+    gsettings set org.gnome.desktop.interface font-name 'Inter 10' >/dev/null 2>&1 || true
+    gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' >/dev/null 2>&1 || true
+  ) &
+fi
+
 WALL=""
 for cand in "$HOME/.local/share/ferrite/wallpaper.png" "/usr/share/ferrite/wallpaper.png"; do
   if [ -r "$cand" ]; then
@@ -41,11 +50,6 @@ if [ -n "$WALL" ]; then
   swaybg -i "$WALL" -m fill >/dev/null 2>&1 &
 else
   swaybg -c '#0e1015' >/dev/null 2>&1 &
-fi
-# Ensure D-Bus session bus is active before bar & apps start (for SNI tray & portals)
-if command -v ferrite-session >/dev/null 2>&1; then
-  BUS_ADDR=$(ferrite-session ensure-dbus 2>/dev/null || true)
-  [ -n "$BUS_ADDR" ] && export DBUS_SESSION_BUS_ADDRESS="$BUS_ADDR"
 fi
 /etc/xdg/labwc/ferrite-bar >/dev/null 2>&1 &
 command -v ferrite-session >/dev/null 2>&1 && ferrite-session run >/dev/null 2>&1 &

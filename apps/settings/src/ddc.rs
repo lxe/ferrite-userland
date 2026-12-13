@@ -71,7 +71,37 @@ fn build_ddc_packet(payload: &[u8]) -> Vec<u8> {
     pkt
 }
 
-pub fn get_vcp(bus_path: &str, vcp: u8) -> Result<VcpValue, String> {
+fn ddc_lock_path() -> String {
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        if !rt.is_empty() {
+            return format!("{rt}/ferrite-ddc.lock");
+        }
+    }
+    "/tmp/ferrite-ddc.lock".into()
+}
+
+struct DdcBusLock {
+    _file: File,
+}
+
+/// Cross-process exclusive `flock` serializing all `/dev/i2c-*` DDC/CI transactions
+/// across `ferrite-bar`, `--ddc-bump`, brightness popover, and Settings.
+fn acquire_ddc_lock() -> Option<DdcBusLock> {
+    const LOCK_EX: i32 = 2;
+    unsafe extern "C" {
+        fn flock(fd: i32, operation: i32) -> i32;
+    }
+    let f = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(ddc_lock_path())
+        .ok()?;
+    let _ = unsafe { flock(f.as_raw_fd(), LOCK_EX) };
+    Some(DdcBusLock { _file: f })
+}
+
+fn get_vcp_unlocked(bus_path: &str, vcp: u8) -> Result<VcpValue, String> {
     let mut f = open_ddc_bus(bus_path)?;
     let pkt = build_ddc_packet(&[0x01, vcp]);
     let mut last_err = String::from("no response");
@@ -117,7 +147,14 @@ pub fn get_vcp(bus_path: &str, vcp: u8) -> Result<VcpValue, String> {
     Err(last_err)
 }
 
+#[allow(dead_code)]
+pub fn get_vcp(bus_path: &str, vcp: u8) -> Result<VcpValue, String> {
+    let _lk = acquire_ddc_lock();
+    get_vcp_unlocked(bus_path, vcp)
+}
+
 pub fn set_vcp(bus_path: &str, vcp: u8, value: u16) -> Result<(), String> {
+    let _lk = acquire_ddc_lock();
     let mut f = open_ddc_bus(bus_path)?;
     let [hi, lo] = value.to_be_bytes();
     let pkt = build_ddc_packet(&[0x03, vcp, hi, lo]);
@@ -138,7 +175,9 @@ pub fn set_vcp(bus_path: &str, vcp: u8, value: u16) -> Result<(), String> {
 }
 
 /// Scan `/dev/i2c-*` buses and return the first monitor responding to DDC/CI.
+/// Probes the cached bus first so warm lookups take ~90 ms instead of scanning every bus.
 pub fn probe_primary_monitor() -> Option<DdcMonitor> {
+    let _lk = acquire_ddc_lock();
     let rd = fs::read_dir("/dev").ok()?;
     let mut buses: Vec<(u32, String)> = Vec::new();
     for ent in rd.flatten() {
@@ -150,19 +189,29 @@ pub fn probe_primary_monitor() -> Option<DdcMonitor> {
         }
     }
     buses.sort_by_key(|(n, _)| *n);
+    if let Some((cached_bus, _, _, _)) = read_state_cache() {
+        if let Some(pos) = buses.iter().position(|(_, p)| p == &cached_bus) {
+            let item = buses.remove(pos);
+            buses.insert(0, item);
+        }
+    }
 
     for (idx, bus_path) in buses {
         let bus_name = fs::read_to_string(format!("/sys/bus/i2c/devices/i2c-{idx}/name"))
             .unwrap_or_else(|_| format!("i2c-{idx}"))
             .trim()
             .to_string();
-        let brightness = get_vcp(&bus_path, VCP_BRIGHTNESS).ok();
-        let contrast = get_vcp(&bus_path, VCP_CONTRAST).ok();
+        let brightness = get_vcp_unlocked(&bus_path, VCP_BRIGHTNESS).ok();
+        let contrast = if brightness.is_some() {
+            get_vcp_unlocked(&bus_path, VCP_CONTRAST).ok()
+        } else {
+            None
+        };
         if brightness.is_some() || contrast.is_some() {
-            let sharpness = get_vcp(&bus_path, VCP_SHARPNESS).ok();
-            let volume = get_vcp(&bus_path, VCP_AUDIO_VOLUME).ok();
-            let color_preset = get_vcp(&bus_path, VCP_COLOR_PRESET).ok();
-            let input_source = get_vcp(&bus_path, VCP_INPUT_SOURCE).ok();
+            let sharpness = get_vcp_unlocked(&bus_path, VCP_SHARPNESS).ok();
+            let volume = get_vcp_unlocked(&bus_path, VCP_AUDIO_VOLUME).ok();
+            let color_preset = get_vcp_unlocked(&bus_path, VCP_COLOR_PRESET).ok();
+            let input_source = get_vcp_unlocked(&bus_path, VCP_INPUT_SOURCE).ok();
             if let Some(b) = brightness {
                 write_state_cache(&bus_path, &bus_name, b.current, b.max);
             }

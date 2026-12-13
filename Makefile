@@ -121,7 +121,6 @@ install-user: build
 		"$$H/.config/fontconfig/conf.d" \
 		"$$H/.config/labwc" \
 		"$$H/.config/foot" \
-		"$$H/.config/fuzzel" \
 		"$$H/.config/ferrite/services.d" \
 		"$$H/.config/pipewire/pipewire.conf.d" \
 		"$$H/.config/pipewire/client.conf.d" \
@@ -155,7 +154,6 @@ install-user: build
 	install -m 755 "$(ROOT)/config/labwc/autostart" "$$H/.config/labwc/autostart"; \
 	install -m 755 "$(ROOT)/apps/bar/ferrite-bar" "$$H/.config/labwc/ferrite-bar"; \
 	install -m 644 "$(ROOT)/config/foot.ini" "$$H/.config/foot/foot.ini"; \
-	install -m 644 "$(ROOT)/config/fuzzel.ini" "$$H/.config/fuzzel/fuzzel.ini"; \
 	install -m 644 "$(ROOT)/config/services.d/"*.conf "$$H/.config/ferrite/services.d/"; \
 	install -m 644 "$(ROOT)/config/pipewire/pipewire.conf.d/10-ferrite.conf" "$$H/.config/pipewire/pipewire.conf.d/10-ferrite.conf"; \
 	install -m 644 "$(ROOT)/config/pipewire/client.conf.d/10-ferrite.conf" "$$H/.config/pipewire/client.conf.d/10-ferrite.conf"; \
@@ -192,7 +190,6 @@ install-rootfs: build
 	install -Dm755 "$(ROOT)/config/labwc/autostart" "$$D/etc/xdg/labwc/autostart"; \
 	install -Dm755 "$(ROOT)/apps/bar/ferrite-bar" "$$D/etc/xdg/labwc/ferrite-bar"; \
 	install -Dm644 "$(ROOT)/config/foot.ini" "$$D/etc/xdg/foot/foot.ini"; \
-	install -Dm644 "$(ROOT)/config/fuzzel.ini" "$$D/etc/xdg/fuzzel/fuzzel.ini"; \
 	install -d "$$D/etc/ferrite/services.d"; \
 	install -m 644 "$(ROOT)/config/services.d/"*.conf "$$D/etc/ferrite/services.d/"; \
 	install -Dm644 "$(ROOT)/config/pipewire/pipewire.conf.d/10-ferrite.conf" "$$D/etc/pipewire/pipewire.conf.d/10-ferrite.conf"; \
@@ -218,7 +215,6 @@ install-rootfs: build
 	install -Dm644 "$(ROOT)/config/branding/logo.txt" "$$D/usr/share/ferrite/logo.txt"; \
 	install -Dm644 "$(ROOT)/config/branding/fastfetch.jsonc" "$$D/etc/xdg/fastfetch/config.jsonc"; \
 	install -Dm644 "$(ROOT)/config/branding/motd" "$$D/etc/motd"; \
-	rm -f "$$D/etc/sway/config"; \
 	echo "Installed Ferrite userland rootfs cleanly into $$D"
 
 clean:

@@ -123,9 +123,11 @@ static int saved_unmute_vol = 80;
 static bool cached_vol_muted = false;
 static int cached_bright_pct = -1;
 static bool cached_net_up = false;
-static int cached_net_speed = -1;
 static int cached_temp_c = -1;
 static int cached_yy_state = 0; // 0=stopped, 1=running, 2=recording, 3=transcribing
+static int last_hover_target = -1;
+static uint64_t last_hud_spawn_ms = 0;
+static uint64_t last_ddc_bump_ms = 0;
 
 // Hover-dwell state for sleek non-focus-stealing Sound / Brightness gauges
 static int hover_tray_kind = -1;
@@ -353,7 +355,6 @@ static void read_brightness(void) {
 
 static void read_network(void) {
     bool up = false;
-    int speed = -1;
 
     // 1. Check /sys/class/net/* (standard Linux sysfs)
     DIR *d = opendir("/sys/class/net");
@@ -386,13 +387,6 @@ static void read_network(void) {
             }
             if (this_up) {
                 up = true;
-                snprintf(p, sizeof(p), "/sys/class/net/%s/speed", name);
-                FILE *sf = fopen(p, "r");
-                if (sf) {
-                    int sp = -1;
-                    if (fscanf(sf, "%d", &sp) == 1 && sp > 0) speed = sp;
-                    fclose(sf);
-                }
                 break;
             }
         }
@@ -417,7 +411,6 @@ static void read_network(void) {
     }
 
     cached_net_up = up;
-    cached_net_speed = speed;
 }
 
 static void refresh_telemetry(void) {
@@ -655,6 +648,64 @@ static const struct wl_buffer_listener buffer_listener = {
     .release = buffer_release,
 };
 
+typedef struct {
+    struct wl_buffer *buf;
+    void *data;
+    size_t size;
+    uint32_t phys_w;
+    uint32_t phys_h;
+    bool busy;
+} BarShmSlot;
+
+static BarShmSlot bar_slots[2];
+
+static void bar_slot_release(void *data, struct wl_buffer *buf) {
+    (void)buf;
+    BarShmSlot *slot = (BarShmSlot *)data;
+    if (slot) slot->busy = false;
+}
+
+static const struct wl_buffer_listener bar_slot_listener = {
+    .release = bar_slot_release,
+};
+
+static BarShmSlot *acquire_bar_slot(uint32_t phys_w, uint32_t phys_h, int stride, size_t size) {
+    BarShmSlot *slot = NULL;
+    for (int i = 0; i < 2; i++) {
+        if (!bar_slots[i].busy) {
+            slot = &bar_slots[i];
+            break;
+        }
+    }
+    if (!slot) slot = &bar_slots[0];
+    if (slot->buf && slot->phys_w == phys_w && slot->phys_h == phys_h && slot->size == size) {
+        return slot;
+    }
+    if (slot->buf) { wl_buffer_destroy(slot->buf); slot->buf = NULL; }
+    if (slot->data && slot->size > 0) { munmap(slot->data, slot->size); slot->data = NULL; }
+    slot->size = 0;
+    int fd = create_shm_file(size);
+    if (fd < 0) return NULL;
+    void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) {
+        close(fd);
+        return NULL;
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
+    struct wl_buffer *buf = wl_shm_pool_create_buffer(
+        pool, 0, (int32_t)phys_w, (int32_t)phys_h, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    wl_buffer_add_listener(buf, &bar_slot_listener, slot);
+    slot->buf = buf;
+    slot->data = data;
+    slot->size = size;
+    slot->phys_w = phys_w;
+    slot->phys_h = phys_h;
+    slot->busy = false;
+    return slot;
+}
+
 static void render(void) {
     if (!configured || logical_w == 0 || logical_h == 0 || !shm) return;
     needs_redraw = false;
@@ -666,21 +717,11 @@ static void render(void) {
 
     int stride = (int)phys_w * 4;
     size_t size = (size_t)stride * (size_t)phys_h;
-    int fd = create_shm_file(size);
-    if (fd < 0) return;
-
-    void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (data == MAP_FAILED) {
-        close(fd);
-        return;
-    }
-
-    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-    struct wl_buffer *buf = wl_shm_pool_create_buffer(
-        pool, 0, (int32_t)phys_w, (int32_t)phys_h, stride, WL_SHM_FORMAT_ARGB8888);
-    wl_shm_pool_destroy(pool);
-    close(fd);
-    wl_buffer_add_listener(buf, &buffer_listener, NULL);
+    BarShmSlot *slot = acquire_bar_slot(phys_w, phys_h, stride, size);
+    if (!slot) return;
+    slot->busy = true;
+    struct wl_buffer *buf = slot->buf;
+    void *data = slot->data;
 
     cairo_surface_t *cs = cairo_image_surface_create_for_data(
         (unsigned char *)data, CAIRO_FORMAT_ARGB32, (int)phys_w, (int)phys_h, stride);
@@ -692,17 +733,23 @@ static void render(void) {
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     cairo_scale(cr, scale, scale);
 
-    cairo_font_options_t *fopt = cairo_font_options_create();
-    cairo_font_options_set_antialias(fopt, CAIRO_ANTIALIAS_GRAY);
-    cairo_font_options_set_hint_style(fopt, CAIRO_HINT_STYLE_SLIGHT);
-    cairo_font_options_set_hint_metrics(fopt, CAIRO_HINT_METRICS_ON);
+    static cairo_font_options_t *fopt = NULL;
+    static PangoFontDescription *f_win = NULL;
+    static PangoFontDescription *f_tray = NULL;
+    static PangoFontDescription *f_clock = NULL;
+    if (!fopt) {
+        fopt = cairo_font_options_create();
+        cairo_font_options_set_antialias(fopt, CAIRO_ANTIALIAS_GRAY);
+        cairo_font_options_set_hint_style(fopt, CAIRO_HINT_STYLE_SLIGHT);
+        cairo_font_options_set_hint_metrics(fopt, CAIRO_HINT_METRICS_ON);
+        f_win = pango_font_description_from_string("Inter Medium 9.5");
+        f_tray = pango_font_description_from_string("Inter Medium 9.5");
+        f_clock = pango_font_description_from_string("Inter SemiBold 9.5");
+    }
     cairo_set_font_options(cr, fopt);
 
     PangoLayout *layout = pango_cairo_create_layout(cr);
     pango_cairo_context_set_font_options(pango_layout_get_context(layout), fopt);
-    PangoFontDescription *f_win = pango_font_description_from_string("Inter Medium 9.5");
-    PangoFontDescription *f_tray = pango_font_description_from_string("Inter Medium 9.5");
-    PangoFontDescription *f_clock = pango_font_description_from_string("Inter SemiBold 9.5");
 
     double W = (double)logical_w;
     double H = (double)logical_h;
@@ -752,22 +799,28 @@ static void render(void) {
             tzset();
         }
     }
-    bool use_24h = true;
+    static bool cached_use_24h = true;
+    static time_t last_tc_mtime = 0;
     const char *home = getenv("HOME");
     if (home && home[0]) {
         char tfp[256];
         snprintf(tfp, sizeof(tfp), "%s/.config/ferrite/time.conf", home);
-        FILE *tf = fopen(tfp, "r");
-        if (tf) {
-            char line[128];
-            while (fgets(line, sizeof(line), tf)) {
-                if (strncmp(line, "use_24h=", 8) == 0) {
-                    use_24h = (line[8] != '0');
+        struct stat tc_st;
+        if (stat(tfp, &tc_st) == 0 && tc_st.st_mtime != last_tc_mtime) {
+            last_tc_mtime = tc_st.st_mtime;
+            FILE *tf = fopen(tfp, "r");
+            if (tf) {
+                char line[128];
+                while (fgets(line, sizeof(line), tf)) {
+                    if (strncmp(line, "use_24h=", 8) == 0) {
+                        cached_use_24h = (line[8] != '0');
+                    }
                 }
+                fclose(tf);
             }
-            fclose(tf);
         }
     }
+    bool use_24h = cached_use_24h;
     time_t now = time(NULL);
     struct tm lt;
     localtime_r(&now, &lt);
@@ -1050,14 +1103,9 @@ static void render(void) {
         }
     }
 
-    pango_font_description_free(f_win);
-    pango_font_description_free(f_tray);
-    pango_font_description_free(f_clock);
     g_object_unref(layout);
-    cairo_font_options_destroy(fopt);
     cairo_destroy(cr);
     cairo_surface_destroy(cs);
-    munmap(data, size);
 
     if (viewport) {
         wp_viewport_set_source(viewport, wl_fixed_from_int(0), wl_fixed_from_int(0),
@@ -1541,6 +1589,23 @@ static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct 
     }
 }
 
+static int compute_bar_hover_target(void) {
+    if (ptr_surface != surface) return -1;
+    if (hit_rect(ptr_x, ptr_y, launcher_x, launcher_y, launcher_w, launcher_h)) return 1;
+    for (int i = 0; i < n_windows; i++) {
+        if (hit_rect(ptr_x, ptr_y, windows[i].x, windows[i].y, windows[i].w, windows[i].h)) return 100 + i;
+    }
+    int n_sni = sni_tray_count();
+    for (int i = 0; i < n_sni; i++) {
+        SniItem *it = sni_tray_item(i);
+        if (it && hit_rect(ptr_x, ptr_y, it->x, it->y, it->w, it->h)) return 500 + i;
+    }
+    for (int i = 0; i < n_tray; i++) {
+        if (hit_rect(ptr_x, ptr_y, tray[i].x, tray[i].y, tray[i].w, tray[i].h)) return 1000 + i;
+    }
+    return 0;
+}
+
 static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)p; (void)time;
     ptr_x = wl_fixed_to_double(sx);
@@ -1553,7 +1618,11 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed
         }
     } else {
         update_bar_hover_tracking();
-        needs_redraw = true;
+        int ht = compute_bar_hover_target();
+        if (ht != last_hover_target) {
+            last_hover_target = ht;
+            needs_redraw = true;
+        }
     }
 }
 
@@ -1721,14 +1790,25 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t a
         char cmd[160];
         if (tray[i].kind == TRAY_VOLUME) {
             bump_volume(dv < 0 ? 5 : -5);
-            snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d --hud", anchor_r);
-            spawn_cmd(cmd);
+            uint64_t now_ms = now_monotonic_ms();
+            if (now_ms - last_hud_spawn_ms >= 350) {
+                last_hud_spawn_ms = now_ms;
+                snprintf(cmd, sizeof(cmd), "ferrite-settings --popover sound --anchor-right %d --hud", anchor_r);
+                spawn_cmd(cmd);
+            }
             return;
         }
         if (tray[i].kind == TRAY_BRIGHTNESS) {
-            spawn_cmd(dv < 0 ? "ferrite-settings --ddc-bump 5" : "ferrite-settings --ddc-bump -5");
-            snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d --hud", anchor_r);
-            spawn_cmd(cmd);
+            uint64_t now_ms = now_monotonic_ms();
+            if (now_ms - last_ddc_bump_ms >= 90) {
+                last_ddc_bump_ms = now_ms;
+                spawn_cmd(dv < 0 ? "ferrite-settings --ddc-bump 5" : "ferrite-settings --ddc-bump -5");
+            }
+            if (now_ms - last_hud_spawn_ms >= 350) {
+                last_hud_spawn_ms = now_ms;
+                snprintf(cmd, sizeof(cmd), "ferrite-settings --popover brightness --anchor-right %d --hud", anchor_r);
+                spawn_cmd(cmd);
+            }
             return;
         }
     }
@@ -1941,10 +2021,18 @@ int main(void) {
 
         time_t now = time(NULL);
         if (now != last_poll) {
+            static time_t last_drawn_min = -1;
+            int pv = cached_vol_pct, pb = cached_bright_pct, pt = cached_temp_c, pyy = cached_yy_state;
+            bool pm = cached_vol_muted, pn = cached_net_up;
             last_poll = now;
             refresh_telemetry();
             sni_tray_maybe_reconnect();
-            needs_redraw = true;
+            time_t cur_min = now / 60;
+            if (cur_min != last_drawn_min || pv != cached_vol_pct || pm != cached_vol_muted ||
+                pb != cached_bright_pct || pn != cached_net_up || pt != cached_temp_c || pyy != cached_yy_state) {
+                last_drawn_min = cur_min;
+                needs_redraw = true;
+            }
         }
         if (configured && needs_redraw) {
             render();

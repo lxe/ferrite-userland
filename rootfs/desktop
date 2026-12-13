@@ -165,7 +165,7 @@ if [ -e /dev/nvidia0 ] && [ -e /dev/dri/renderD128 ]; then
   sync
   unset WLR_RENDER_DRM_DEVICE GBM_BACKEND __GLX_VENDOR_LIBRARY_NAME __EGL_VENDOR_LIBRARY_FILENAMES
   export WLR_RENDERER=pixman
-  exec env $LABWC_PRELOAD labwc -d -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG"
+  exec env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG"
 else
   # Firmware framebuffer / simpledrm software fallback (QEMU or nvidia.noprobe)
   SIZE=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1280,800)
