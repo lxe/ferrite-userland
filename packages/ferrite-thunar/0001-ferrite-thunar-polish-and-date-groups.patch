@@ -701,7 +701,7 @@ index 9103845..bfb207c 100644
  }
  
 diff --git a/thunar/thunar-icon-renderer.c b/thunar/thunar-icon-renderer.c
-index 2221682..d3a5353 100644
+index 2221682..12d3467 100644
 --- a/thunar/thunar-icon-renderer.c
 +++ b/thunar/thunar-icon-renderer.c
 @@ -44,6 +44,7 @@ enum
@@ -812,6 +812,45 @@ index 2221682..d3a5353 100644
    if (G_UNLIKELY (icon_renderer->file == NULL))
      return;
  
+@@ -643,8 +670,11 @@ thunar_icon_renderer_render (GtkCellRenderer     *renderer,
+           /* render up to MAX_EMBLEMS_PER_FILE emblems */
+           for (lp = emblems, position = 0; lp != NULL && position < MAX_EMBLEMS_PER_FILE; lp = lp->next)
+             {
+-              /* calculate the emblem size */
+-              emblem_size = MIN ((2 * icon_renderer->size) / 4, 32);
++              /* calculate the emblem size: keep small list-view emblems crisp & legible */
++              if (icon_renderer->size <= 24)
++                emblem_size = MAX (10, (icon_renderer->size * 5) / 8);
++              else
++                emblem_size = MIN ((2 * icon_renderer->size) / 4, 32);
+ 
+               /* check if we have the emblem in the icon theme */
+               emblem = thunar_icon_factory_load_icon (icon_factory, lp->data, emblem_size, scale_factor, FALSE,
+@@ -673,10 +703,20 @@ thunar_icon_renderer_render (GtkCellRenderer     *renderer,
+               switch (position)
+                 {
+                 case 0: /* right/bottom */
+-                  emblem_area.x = MIN (icon_area.x + icon_area.width - emblem_area.width / 2,
+-                                       cell_area->x + cell_area->width - emblem_area.width);
+-                  emblem_area.y = MIN (icon_area.y + icon_area.height - emblem_area.height / 2,
+-                                       cell_area->y + cell_area->height - emblem_area.height);
++                  if (icon_renderer->size <= 24)
++                    {
++                      emblem_area.x = MIN (icon_area.x + icon_area.width - emblem_area.width + 2,
++                                           cell_area->x + cell_area->width - emblem_area.width);
++                      emblem_area.y = MIN (icon_area.y + icon_area.height - emblem_area.height + 2,
++                                           cell_area->y + cell_area->height - emblem_area.height);
++                    }
++                  else
++                    {
++                      emblem_area.x = MIN (icon_area.x + icon_area.width - emblem_area.width / 2,
++                                           cell_area->x + cell_area->width - emblem_area.width);
++                      emblem_area.y = MIN (icon_area.y + icon_area.height - emblem_area.height / 2,
++                                           cell_area->y + cell_area->height - emblem_area.height);
++                    }
+                   break;
+ 
+                 case 1: /* left/bottom */
 diff --git a/thunar/thunar-icon-renderer.h b/thunar/thunar-icon-renderer.h
 index 15820a7..19afde2 100644
 --- a/thunar/thunar-icon-renderer.h
@@ -883,7 +922,7 @@ index f64491f..211f9cf 100644
  
    /**
 diff --git a/thunar/thunar-shortcuts-model.c b/thunar/thunar-shortcuts-model.c
-index 6f1b57e..d5008d4 100644
+index 6f1b57e..6d51dfc 100644
 --- a/thunar/thunar-shortcuts-model.c
 +++ b/thunar/thunar-shortcuts-model.c
 @@ -32,6 +32,12 @@
@@ -1152,6 +1191,84 @@ index 6f1b57e..d5008d4 100644
  }
  
  
+@@ -1116,17 +1319,65 @@ thunar_shortcuts_model_shortcut_places (ThunarShortcutsModel *model)
+     {
+       shortcut = g_slice_new0 (ThunarShortcut);
+       shortcut->group = THUNAR_SHORTCUT_GROUP_PLACES_DEFAULT;
++      shortcut->name = g_strdup (_("Home"));
+       shortcut->tooltip = g_strdup (_("Open the home folder"));
+       shortcut->file = file;
+-      shortcut->gicon = g_themed_icon_new ("go-home");
++      shortcut->gicon = g_themed_icon_new ("user-home");
+       shortcut->sort_id = 0;
+       shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
+       thunar_shortcuts_model_add_shortcut (model, shortcut);
+     }
+ 
+-  /* add desktop entry */
++  /* Ferrite OS: default Downloads place (~/Downloads) */
++  {
++    const gchar *dl_dir = g_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
++    gchar       *dl_fallback = NULL;
++    if (dl_dir == NULL || g_strcmp0 (dl_dir, g_get_home_dir ()) == 0)
++      {
++        dl_fallback = g_build_filename (g_get_home_dir (), "Downloads", NULL);
++        dl_dir = dl_fallback;
++      }
++    g_mkdir_with_parents (dl_dir, 0755);
++    GFile *dl_gfile = g_file_new_for_path (dl_dir);
++    file = thunar_file_get (dl_gfile, NULL);
++    g_object_unref (dl_gfile);
++    g_free (dl_fallback);
++    if (file != NULL)
++      {
++        shortcut = g_slice_new0 (ThunarShortcut);
++        shortcut->group = THUNAR_SHORTCUT_GROUP_PLACES_DEFAULT;
++        shortcut->name = g_strdup (_("Downloads"));
++        shortcut->tooltip = g_strdup (_("Open the downloads folder"));
++        shortcut->file = file;
++        shortcut->gicon = g_themed_icon_new ("folder-download");
++        shortcut->sort_id = 1;
++        shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
++        thunar_shortcuts_model_add_shortcut (model, shortcut);
++      }
++  }
++
++  /* Ferrite OS: default Applications place (/usr/share/applications) */
++  {
++    GFile *apps_gfile = g_file_new_for_path ("/usr/share/applications");
++    file = thunar_file_get (apps_gfile, NULL);
++    g_object_unref (apps_gfile);
++    if (file != NULL)
++      {
++        shortcut = g_slice_new0 (ThunarShortcut);
++        shortcut->group = THUNAR_SHORTCUT_GROUP_PLACES_DEFAULT;
++        shortcut->name = g_strdup (_("Applications"));
++        shortcut->tooltip = g_strdup (_("Browse installed desktop applications"));
++        shortcut->file = file;
++        shortcut->gicon = g_themed_icon_new ("folder-applications");
++        shortcut->sort_id = 2;
++        shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
++        thunar_shortcuts_model_add_shortcut (model, shortcut);
++      }
++  }
++
++  /* add desktop entry only if a distinct Desktop folder exists */
+   desktop = thunar_g_file_new_for_desktop ();
+-  if (!g_file_equal (desktop, home))
++  if (!g_file_equal (desktop, home) && g_file_query_exists (desktop, NULL))
+     {
+       file = thunar_file_get (desktop, NULL);
+       if (file != NULL)
+@@ -1135,7 +1386,7 @@ thunar_shortcuts_model_shortcut_places (ThunarShortcutsModel *model)
+           shortcut->group = THUNAR_SHORTCUT_GROUP_PLACES_DEFAULT;
+           shortcut->tooltip = g_strdup (_("Open the desktop folder"));
+           shortcut->file = file;
+-          shortcut->sort_id = 1;
++          shortcut->sort_id = 3;
+           shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
+           thunar_shortcuts_model_add_shortcut (model, shortcut);
+         }
 diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
 index d4b9100..827d43b 100644
 --- a/thunar/thunar-shortcuts-view.c

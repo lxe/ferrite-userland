@@ -1040,13 +1040,14 @@ window.thunar.csd > decoration:backdrop {
 }
 .thunar statusbar {
   margin: 0;
-  min-height: 22px;
+  min-height: 26px;
   background-color: @sh_surface_canvas;
   background-image: none;
   border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
   color: @sh_ink_muted;
   font-size: 12px;
-  padding: 3px 4px;
+  padding: 5px 14px;
   -gtk-icon-source: none;
 }
 
