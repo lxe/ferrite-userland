@@ -287,9 +287,11 @@ fn launch_desktop_app(app: &DesktopApp) {
         return;
     }
     let cmd_str = cleaned.join(" ");
+    let home = env::var("HOME").unwrap_or_else(|_| "/".into());
     if app.terminal {
         let _ = Command::new("foot")
             .args(["sh", "-lc", &cmd_str])
+            .current_dir(&home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -297,6 +299,7 @@ fn launch_desktop_app(app: &DesktopApp) {
     } else {
         let _ = Command::new("sh")
             .args(["-c", &cmd_str])
+            .current_dir(&home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -136,12 +136,22 @@ list.sh-nav-list > row.sh-nav-sec-row:hover {
   color: #646770;
   font-size: 11.5px;
   font-weight: 500;
-  margin: 14px 10px 6px 10px;
+  margin: 12px 10px 4px 10px;
+}
+
+.sh-nav-section-first {
+  margin-top: 4px;
+}
+
+.sh-nav-scroll,
+.sh-nav-scroll viewport {
+  background-color: transparent;
+  border: none;
 }
 
 .sh-nav-list,
 list.sh-nav-list {
-  padding: 0 12px;
+  padding: 0 12px 6px 12px;
   background-color: transparent;
 }
 
@@ -161,7 +171,7 @@ list.sh-nav-list > row.sh-nav-row:selected:focus {
 }
 
 .sh-nav-item {
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 10px;
 }
 
@@ -562,53 +572,53 @@ struct NavPage {
 
 const PAGES: &[NavPage] = &[
     NavPage {
+        id: "display",
+        title: "Display",
+        icon: "ferrite-display-symbolic",
+        section: "Display & Appearance",
+        keywords: "display monitor resolution scale hidpi fractional refresh wlr-randr ddc brightness contrast sharpness input",
+    },
+    NavPage {
+        id: "fonts",
+        title: "Fonts",
+        icon: "ferrite-font-symbolic",
+        section: "Display & Appearance",
+        keywords: "font fonts smoothing antialias hinting subpixel rgba lcdfilter freetype crisp text rendering appearance",
+    },
+    NavPage {
         id: "sound",
         title: "Sound",
         icon: "ferrite-sound-symbolic",
-        section: "Desktop",
+        section: "Audio & Voice",
         keywords: "sound audio volume mute speaker output microphone mic input alsa mixer",
     },
     NavPage {
         id: "dictation",
         title: "Dictation",
         icon: "ferrite-mic-symbolic",
-        section: "Desktop",
+        section: "Audio & Voice",
         keywords: "dictation yapyap voice speech whisper server token hotkey ducking",
     },
     NavPage {
         id: "keyboard",
         title: "Keyboard",
         icon: "ferrite-keyboard-symbolic",
-        section: "Desktop",
+        section: "Input",
         keywords: "keyboard layout caps lock repeat rate delay numlock swap alt super xkb",
     },
     NavPage {
         id: "mouse",
         title: "Mouse",
         icon: "ferrite-mouse-symbolic",
-        section: "Desktop",
+        section: "Input",
         keywords: "mouse pointer acceleration flat adaptive speed scroll natural libinput",
     },
     NavPage {
         id: "shortcuts",
         title: "Shortcuts",
         icon: "ferrite-shortcuts-symbolic",
-        section: "Desktop",
+        section: "Input",
         keywords: "shortcuts keybindings hotkeys keys super alt tab snap close terminal launcher",
-    },
-    NavPage {
-        id: "fonts",
-        title: "Fonts",
-        icon: "ferrite-font-symbolic",
-        section: "Desktop",
-        keywords: "font fonts smoothing antialias hinting subpixel rgba lcdfilter freetype crisp text rendering",
-    },
-    NavPage {
-        id: "display",
-        title: "Display",
-        icon: "ferrite-display-symbolic",
-        section: "System",
-        keywords: "display monitor resolution scale hidpi fractional refresh wlr-randr ddc brightness contrast sharpness input",
     },
     NavPage {
         id: "time",
@@ -622,7 +632,7 @@ const PAGES: &[NavPage] = &[
         title: "Sensors",
         icon: "ferrite-sensors-symbolic",
         section: "System",
-        keywords: "sensors temperature cpu fan wattage rapl nvme memory thermal telemetry",
+        keywords: "sensors temperature cpu gpu fan wattage rapl nvme memory thermal telemetry",
     },
     NavPage {
         id: "about",
@@ -752,13 +762,20 @@ struct NavEntry {
     row: *mut c_void,
 }
 
+struct NavSection {
+    name: &'static str,
+    row: *mut c_void,
+}
+
 struct App {
     window: *mut c_void,
+    hover_resize_edge: Option<c_int>,
     search_entry: *mut c_void,
     search_keycap: *mut c_void,
     search_clear_btn: *mut c_void,
     nav_list: *mut c_void,
     nav_entries: Vec<NavEntry>,
+    nav_sections: Vec<NavSection>,
     stack: *mut c_void,
     pane_title: *mut c_void,
     footer_bar: *mut c_void,
@@ -971,7 +988,8 @@ fn update_footer_cta(app: &mut App, page_id: &'static str) {
 fn select_page(app: &mut App, page_id: &str) {
     let target = match page_id {
         "input" => "keyboard",
-        "yapyap" => "dictation",
+        "audio" => "sound",
+        "yapyap" | "voice" => "dictation",
         "system" => "sensors",
         "clock" | "date" | "location" | "ntp" => "time",
         "font" | "appearance" | "smoothing" => "fonts",
@@ -1661,14 +1679,25 @@ extern "C" fn on_search_changed(entry: *mut c_void, data: *mut c_void) {
         gtk_widget_set_visible(app.search_clear_btn, if has_text { 1 } else { 0 });
     }
     let mut first_match: Option<*mut c_void> = None;
+    let mut visible_sections: Vec<&'static str> = Vec::new();
     for ne in &app.nav_entries {
         let visible = !has_text
             || ne.page.title.to_ascii_lowercase().contains(&q)
+            || ne.page.section.to_ascii_lowercase().contains(&q)
             || ne.page.keywords.contains(&q);
         unsafe { gtk_widget_set_visible(ne.row, if visible { 1 } else { 0 }) };
-        if visible && first_match.is_none() {
-            first_match = Some(ne.row);
+        if visible {
+            if !visible_sections.contains(&ne.page.section) {
+                visible_sections.push(ne.page.section);
+            }
+            if first_match.is_none() {
+                first_match = Some(ne.row);
+            }
         }
+    }
+    for sec in &app.nav_sections {
+        let vis = !has_text || visible_sections.contains(&sec.name);
+        unsafe { gtk_widget_set_visible(sec.row, if vis { 1 } else { 0 }) };
     }
     if has_text {
         if let Some(r) = first_match {
@@ -2274,10 +2303,100 @@ extern "C" fn on_footer_save_clicked(_btn: *mut c_void, data: *mut c_void) {
 
 // ---------------- Lifecycle & Shortcuts ----------------
 
+fn event_to_window_coords(
+    w: *mut c_void,
+    ev_win: *mut c_void,
+    mut x: f64,
+    mut y: f64,
+) -> Option<(f64, f64)> {
+    let top_win = unsafe { gtk_widget_get_window(w) };
+    if top_win.is_null() {
+        return None;
+    }
+    let mut cur = if ev_win.is_null() { top_win } else { ev_win };
+    for _ in 0..32 {
+        if cur == top_win {
+            return Some((x, y));
+        }
+        let mut px = 0.0;
+        let mut py = 0.0;
+        unsafe {
+            gdk_window_coords_to_parent(cur, x, y, &mut px, &mut py);
+            cur = gdk_window_get_parent(cur);
+        }
+        if cur.is_null() {
+            return None;
+        }
+        x = px;
+        y = py;
+    }
+    None
+}
+
+fn window_resize_edge(w: *mut c_void, ev_win: *mut c_void, x: f64, y: f64) -> Option<c_int> {
+    let (wx, wy) = event_to_window_coords(w, ev_win, x, y)?;
+    let aw = unsafe { gtk_widget_get_allocated_width(w) } as f64;
+    let ah = unsafe { gtk_widget_get_allocated_height(w) } as f64;
+    let pad = WINDOW_SHADOW_PAD as f64;
+    let outer = (pad - 12.0).max(0.0);
+    let inner = pad + 5.0;
+    let corner = pad + 16.0;
+
+    if wx < outer || wx > aw - outer || wy < outer || wy > ah - outer {
+        return None;
+    }
+    let on_left = wx < inner;
+    let on_right = wx > aw - inner;
+    let on_top = wy < inner;
+    let on_bottom = wy > ah - inner;
+    if !on_left && !on_right && !on_top && !on_bottom {
+        return None;
+    }
+    let left = on_left || wx < corner;
+    let right = on_right || wx > aw - corner;
+    let top = on_top || wy < corner;
+    let bottom = on_bottom || wy > ah - corner;
+    match (top, bottom, left, right) {
+        (true, _, true, _) => Some(0),  // NORTH_WEST
+        (true, _, _, true) => Some(2),  // NORTH_EAST
+        (true, _, _, _) => Some(1),     // NORTH
+        (_, true, true, _) => Some(5),  // SOUTH_WEST
+        (_, true, _, true) => Some(7),  // SOUTH_EAST
+        (_, true, _, _) => Some(6),     // SOUTH
+        (_, _, true, _) => Some(3),     // WEST
+        (_, _, _, true) => Some(4),     // EAST
+        _ => None,
+    }
+}
+
+fn resize_cursor_name(edge: Option<c_int>) -> Option<&'static str> {
+    match edge {
+        Some(0) => Some("nw-resize"),
+        Some(1) => Some("n-resize"),
+        Some(2) => Some("ne-resize"),
+        Some(3) => Some("w-resize"),
+        Some(4) => Some("e-resize"),
+        Some(5) => Some("sw-resize"),
+        Some(6) => Some("s-resize"),
+        Some(7) => Some("se-resize"),
+        _ => None,
+    }
+}
+
+fn update_resize_cursor(app: &mut App, edge: Option<c_int>) {
+    if app.hover_resize_edge != edge {
+        app.hover_resize_edge = edge;
+        set_window_cursor_name(app.window, resize_cursor_name(edge));
+    }
+}
+
 extern "C" fn on_window_drag_press(_w: *mut c_void, ev: *mut GdkEventButton, data: *mut c_void) -> c_int {
     let app = unsafe { &*(data as *const App) };
     let e = unsafe { &*ev };
     if e.typ == GDK_BUTTON_PRESS && e.button == 1 {
+        if window_resize_edge(app.window, e.window, e.x, e.y).is_some() {
+            return 0;
+        }
         unsafe {
             gtk_window_begin_move_drag(
                 app.window,
@@ -2297,26 +2416,7 @@ extern "C" fn on_window_edge_press(w: *mut c_void, ev: *mut GdkEventButton, _dat
     if e.typ != GDK_BUTTON_PRESS || e.button != 1 {
         return 0;
     }
-    let aw = unsafe { gtk_widget_get_allocated_width(w) } as f64;
-    let ah = unsafe { gtk_widget_get_allocated_height(w) } as f64;
-    let pad = WINDOW_SHADOW_PAD as f64;
-    let m = pad + 7.0;
-    let left = e.x < m;
-    let right = e.x > aw - m;
-    let top = e.y < m;
-    let bottom = e.y > ah - m;
-    let edge = match (top, bottom, left, right) {
-        (true, _, true, _) => Some(0),  // NORTH_WEST
-        (true, _, _, true) => Some(2),  // NORTH_EAST
-        (true, _, _, _) => Some(1),     // NORTH
-        (_, true, true, _) => Some(5),  // SOUTH_WEST
-        (_, true, _, true) => Some(7),  // SOUTH_EAST
-        (_, true, _, _) => Some(6),     // SOUTH
-        (_, _, true, _) => Some(3),     // WEST
-        (_, _, _, true) => Some(4),     // EAST
-        _ => None,
-    };
-    if let Some(ed) = edge {
+    if let Some(ed) = window_resize_edge(w, e.window, e.x, e.y) {
         unsafe {
             gtk_window_begin_resize_drag(
                 w,
@@ -2328,6 +2428,34 @@ extern "C" fn on_window_edge_press(w: *mut c_void, ev: *mut GdkEventButton, _dat
             );
         }
         return 1;
+    }
+    0
+}
+
+extern "C" fn on_window_edge_motion(w: *mut c_void, ev: *mut GdkEventMotion, data: *mut c_void) -> c_int {
+    let app = unsafe { &mut *(data as *mut App) };
+    let e = unsafe { &*ev };
+    let edge = window_resize_edge(w, e.window, e.x, e.y);
+    update_resize_cursor(app, edge);
+    0
+}
+
+extern "C" fn on_window_edge_enter(w: *mut c_void, ev: *mut GdkEventCrossing, data: *mut c_void) -> c_int {
+    let app = unsafe { &mut *(data as *mut App) };
+    let e = unsafe { &*ev };
+    let edge = window_resize_edge(w, e.window, e.x, e.y);
+    update_resize_cursor(app, edge);
+    0
+}
+
+extern "C" fn on_window_edge_leave(w: *mut c_void, ev: *mut GdkEventCrossing, data: *mut c_void) -> c_int {
+    let app = unsafe { &mut *(data as *mut App) };
+    let e = unsafe { &*ev };
+    if e.detail == GDK_NOTIFY_INFERIOR {
+        let edge = window_resize_edge(w, e.window, e.x, e.y);
+        update_resize_cursor(app, edge);
+    } else {
+        update_resize_cursor(app, None);
     }
     0
 }
@@ -2452,7 +2580,7 @@ fn main() {
     if env::var_os("GLYCIN_DISABLE_SANDBOX").is_none() {
         unsafe { env::set_var("GLYCIN_DISABLE_SANDBOX", "1") };
     }
-    let mut initial_page = String::from("sound");
+    let mut initial_page = String::from(PAGES[0].id);
     let mut explicit_page = false;
     let mut set_time_arg: Option<String> = None;
     let mut ntp_sync_mode = false;
@@ -2624,7 +2752,13 @@ fn main() {
 
         let window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         add_class(window, "ferrite-settings");
-        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
+        gtk_widget_add_events(
+            window,
+            GDK_BUTTON_PRESS_MASK
+                | GDK_POINTER_MOTION_MASK
+                | GDK_ENTER_NOTIFY_MASK
+                | GDK_LEAVE_NOTIFY_MASK,
+        );
         let title_c = cstr("Settings");
         gtk_window_set_title(window, title_c.as_ptr());
         let icon_c = cstr("ferrite-os");
@@ -2682,16 +2816,22 @@ fn main() {
         gtk_list_box_set_selection_mode(nav_list, GTK_SELECTION_SINGLE);
 
         let mut nav_entries: Vec<NavEntry> = Vec::new();
+        let mut nav_sections: Vec<NavSection> = Vec::new();
         let mut last_section = "";
         for &page in PAGES {
             if page.section != last_section {
+                let is_first = last_section.is_empty();
                 last_section = page.section;
                 let sec_row = gtk_list_box_row_new();
                 add_class(sec_row, "sh-nav-sec-row");
                 gtk_widget_set_sensitive(sec_row, 0);
                 let sec_lbl = make_label(page.section, "sh-nav-section");
+                if is_first {
+                    add_class(sec_lbl, "sh-nav-section-first");
+                }
                 gtk_container_add(sec_row, sec_lbl);
                 gtk_container_add(nav_list, sec_row);
+                nav_sections.push(NavSection { name: page.section, row: sec_row });
             }
             let row = gtk_list_box_row_new();
             add_class(row, "sh-nav-row");
@@ -2709,7 +2849,9 @@ fn main() {
             gtk_container_add(nav_list, row);
             nav_entries.push(NavEntry { page, row });
         }
-        gtk_box_pack_start(rail, nav_list, 1, 1, 0);
+        let nav_scroll = wrap_scroll(nav_list);
+        add_class(nav_scroll, "sh-nav-scroll");
+        gtk_box_pack_start(rail, nav_scroll, 1, 1, 0);
 
         // Rail bottom Ferrite identity footer (exact 56px height matching right action footer, draggable)
         let rail_foot_ebox = gtk_event_box_new();
@@ -2741,7 +2883,7 @@ fn main() {
         gtk_widget_add_events(hdr_ebox, GDK_BUTTON_PRESS_MASK);
         let hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
         add_class(hdr, "sh-pane-header");
-        let pane_title = make_label("Sound", "sh-pane-title");
+        let pane_title = make_label(PAGES[0].title, "sh-pane-title");
         gtk_widget_set_valign(pane_title, GTK_ALIGN_CENTER);
         let close_btn = make_icon_button("ferrite-close-symbolic", "", Some("flat"));
         add_class(close_btn, "sh-close-btn");
@@ -3377,8 +3519,9 @@ fn main() {
         gtk_box_pack_start(ddc_bright_box, ddc_bright_scale, 1, 1, 0);
         gtk_box_pack_start(ddc_bright_box, ddc_bright_lbl, 0, 0, 0);
         let ddc_bright_row = make_row("Brightness", "Hardware backlight luminance (VCP 0x10)", ddc_bright_box);
+        gtk_widget_show_all(ddc_bright_row);
         gtk_widget_set_no_show_all(ddc_bright_row, 1);
-        gtk_widget_show_all(ddc_bright_box);
+        gtk_widget_set_visible(ddc_bright_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_bright_row, 0, 0, 0);
 
         let ddc_contrast_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3391,8 +3534,9 @@ fn main() {
         gtk_box_pack_start(ddc_contrast_box, ddc_contrast_scale, 1, 1, 0);
         gtk_box_pack_start(ddc_contrast_box, ddc_contrast_lbl, 0, 0, 0);
         let ddc_contrast_row = make_row("Contrast", "Panel contrast ratio (VCP 0x12)", ddc_contrast_box);
+        gtk_widget_show_all(ddc_contrast_row);
         gtk_widget_set_no_show_all(ddc_contrast_row, 1);
-        gtk_widget_show_all(ddc_contrast_box);
+        gtk_widget_set_visible(ddc_contrast_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_contrast_row, 0, 0, 0);
 
         let ddc_sharp_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3405,8 +3549,9 @@ fn main() {
         gtk_box_pack_start(ddc_sharp_box, ddc_sharp_scale, 1, 1, 0);
         gtk_box_pack_start(ddc_sharp_box, ddc_sharp_lbl, 0, 0, 0);
         let ddc_sharp_row = make_row("Sharpness", "Monitor sharpness filter (VCP 0x87)", ddc_sharp_box);
+        gtk_widget_show_all(ddc_sharp_row);
         gtk_widget_set_no_show_all(ddc_sharp_row, 1);
-        gtk_widget_show_all(ddc_sharp_box);
+        gtk_widget_set_visible(ddc_sharp_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_sharp_row, 0, 0, 0);
 
         let ddc_vol_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3419,8 +3564,9 @@ fn main() {
         gtk_box_pack_start(ddc_vol_box, ddc_vol_scale, 1, 1, 0);
         gtk_box_pack_start(ddc_vol_box, ddc_vol_lbl, 0, 0, 0);
         let ddc_vol_row = make_row("Monitor speaker volume", "Built-in display audio (VCP 0x62)", ddc_vol_box);
+        gtk_widget_show_all(ddc_vol_row);
         gtk_widget_set_no_show_all(ddc_vol_row, 1);
-        gtk_widget_show_all(ddc_vol_box);
+        gtk_widget_set_visible(ddc_vol_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_vol_row, 0, 0, 0);
 
         let ddc_color_combo = gtk_combo_box_text_new();
@@ -3429,8 +3575,9 @@ fn main() {
             combo_append(ddc_color_combo, &format!("{val}"), lbl);
         }
         let ddc_color_row = make_row("Color preset", "Monitor white-point profile (VCP 0x14)", ddc_color_combo);
+        gtk_widget_show_all(ddc_color_row);
         gtk_widget_set_no_show_all(ddc_color_row, 1);
-        gtk_widget_show_all(ddc_color_combo);
+        gtk_widget_set_visible(ddc_color_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_color_row, 0, 0, 0);
 
         let ddc_input_combo = gtk_combo_box_text_new();
@@ -3439,8 +3586,9 @@ fn main() {
             combo_append(ddc_input_combo, &format!("{val}"), lbl);
         }
         let ddc_input_row = make_row("Input source", "Active display port (VCP 0x60)", ddc_input_combo);
+        gtk_widget_show_all(ddc_input_row);
         gtk_widget_set_no_show_all(ddc_input_row, 1);
-        gtk_widget_show_all(ddc_input_combo);
+        gtk_widget_set_visible(ddc_input_row, 0);
         gtk_box_pack_start(grp_ddc, ddc_input_row, 0, 0, 0);
 
         gtk_box_pack_start(disp_body, grp_ddc, 0, 0, 0);
@@ -3735,15 +3883,17 @@ fn main() {
         // Allocate state
         let app_ptr = Box::into_raw(Box::new(App {
             window,
+            hover_resize_edge: None,
             search_entry,
             search_keycap,
             search_clear_btn,
             nav_list,
             nav_entries,
+            nav_sections,
             stack,
             pane_title,
             footer_bar,
-            active_page: "sound",
+            active_page: PAGES[0].id,
             ipc_listener,
             ipc_sock_path,
             updating_ui: false,
@@ -3908,6 +4058,9 @@ fn main() {
         // Wire signals
         connect(window, "destroy", on_destroy as *const c_void, app_void);
         connect(window, "button-press-event", on_window_edge_press as *const c_void, app_void);
+        connect(window, "motion-notify-event", on_window_edge_motion as *const c_void, app_void);
+        connect(window, "enter-notify-event", on_window_edge_enter as *const c_void, app_void);
+        connect(window, "leave-notify-event", on_window_edge_leave as *const c_void, app_void);
         connect(hdr_ebox, "button-press-event", on_window_drag_press as *const c_void, app_void);
         connect(rail_foot_ebox, "button-press-event", on_window_drag_press as *const c_void, app_void);
         connect(window, "key-press-event", on_key_press as *const c_void, app_void);

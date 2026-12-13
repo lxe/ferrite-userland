@@ -74,6 +74,7 @@ pub const GDK_BUTTON_PRESS_MASK: c_int = 1 << 8;
 pub const GDK_BUTTON_RELEASE_MASK: c_int = 1 << 9;
 pub const GDK_ENTER_NOTIFY_MASK: c_int = 1 << 12;
 pub const GDK_LEAVE_NOTIFY_MASK: c_int = 1 << 13;
+pub const GDK_NOTIFY_INFERIOR: c_int = 2;
 pub const GDK_SCROLL_UP: c_int = 0;
 pub const GDK_SCROLL_DOWN: c_int = 1;
 pub const GDK_SCROLL_SMOOTH: c_int = 4;
@@ -94,6 +95,23 @@ pub struct GdkEventMotion {
     pub device: *mut c_void,
     pub x_root: c_double,
     pub y_root: c_double,
+}
+
+#[repr(C)]
+pub struct GdkEventCrossing {
+    pub typ: c_int,
+    pub window: *mut c_void,
+    pub send_event: i8,
+    pub subwindow: *mut c_void,
+    pub time: u32,
+    pub x: c_double,
+    pub y: c_double,
+    pub x_root: c_double,
+    pub y_root: c_double,
+    pub mode: c_int,
+    pub detail: c_int,
+    pub focus: c_int,
+    pub state: u32,
 }
 
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
@@ -194,6 +212,17 @@ unsafe extern "C" {
 
     pub fn gdk_screen_get_default() -> *mut c_void;
     pub fn gdk_screen_get_rgba_visual(screen: *mut c_void) -> *mut c_void;
+    pub fn gdk_window_get_display(win: *mut c_void) -> *mut c_void;
+    pub fn gdk_window_get_parent(win: *mut c_void) -> *mut c_void;
+    pub fn gdk_window_coords_to_parent(
+        win: *mut c_void,
+        x: c_double,
+        y: c_double,
+        parent_x: *mut c_double,
+        parent_y: *mut c_double,
+    );
+    pub fn gdk_window_set_cursor(win: *mut c_void, cursor: *mut c_void);
+    pub fn gdk_cursor_new_from_name(display: *mut c_void, name: *const c_char) -> *mut c_void;
     pub fn gtk_css_provider_new() -> *mut c_void;
     pub fn gtk_css_provider_load_from_data(
         p: *mut c_void,
@@ -275,6 +304,7 @@ unsafe extern "C" {
     pub fn gtk_widget_queue_draw(w: *mut c_void);
     pub fn gtk_widget_has_focus(w: *mut c_void) -> c_int;
     pub fn gtk_widget_set_tooltip_text(w: *mut c_void, text: *const c_char);
+    pub fn gtk_widget_get_window(w: *mut c_void) -> *mut c_void;
     pub fn gtk_widget_get_style_context(w: *mut c_void) -> *mut c_void;
     pub fn gtk_widget_get_allocated_width(w: *mut c_void) -> c_int;
     pub fn gtk_widget_get_allocated_height(w: *mut c_void) -> c_int;
@@ -525,6 +555,32 @@ pub fn connect(obj: *mut c_void, sig: &str, cb: *const c_void, data: *mut c_void
 pub fn connect_after(obj: *mut c_void, sig: &str, cb: *const c_void, data: *mut c_void) {
     let s = cstr(sig);
     unsafe { g_signal_connect_data(obj, s.as_ptr(), cb, data, ptr::null(), 1) };
+}
+
+pub fn set_window_cursor_name(widget: *mut c_void, name: Option<&str>) {
+    unsafe {
+        let gwin = gtk_widget_get_window(widget);
+        if gwin.is_null() {
+            return;
+        }
+        match name {
+            Some(n) => {
+                let disp = gdk_window_get_display(gwin);
+                if disp.is_null() {
+                    return;
+                }
+                let cn = cstr(n);
+                let cur = gdk_cursor_new_from_name(disp, cn.as_ptr());
+                gdk_window_set_cursor(gwin, cur);
+                if !cur.is_null() {
+                    g_object_unref(cur);
+                }
+            }
+            None => {
+                gdk_window_set_cursor(gwin, ptr::null_mut());
+            }
+        }
+    }
 }
 
 pub fn init_ferrite_icon_paths() {

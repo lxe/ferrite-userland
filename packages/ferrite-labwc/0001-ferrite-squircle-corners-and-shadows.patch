@@ -1,8 +1,8 @@
 diff --git a/include/ssd-internal.h b/include/ssd-internal.h
-index 600b907..88c3ead 100644
+index 600b907..30c775d 100644
 --- a/include/ssd-internal.h
 +++ b/include/ssd-internal.h
-@@ -112,9 +112,13 @@ struct ssd {
+@@ -112,9 +112,14 @@ struct ssd {
  	/* Borders allow resizing as well */
  	struct ssd_border_scene {
  		struct wlr_scene_tree *tree;
@@ -11,6 +11,7 @@ index 600b907..88c3ead 100644
  			struct wlr_scene_tree *tree;
  			struct wlr_scene_rect *top, *bottom, *left, *right;
 +			struct wlr_scene_tree *corner_tree;
++			struct wlr_scene_rect *border_frame;
 +			struct wlr_scene_buffer *corner_tl, *corner_tr,
 +				*corner_bl, *corner_br;
  		} subtrees[2]; /* indexed by enum ssd_active_state */
@@ -93,7 +94,7 @@ index e195e02..ae9e832 100644
  }
  
 diff --git a/src/ssd/ssd-border.c b/src/ssd/ssd-border.c
-index c2c99f8..3733b5f 100644
+index c2c99f8..c90abda 100644
 --- a/src/ssd/ssd-border.c
 +++ b/src/ssd/ssd-border.c
 @@ -1,7 +1,9 @@
@@ -160,7 +161,7 @@ index c2c99f8..3733b5f 100644
  	enum ssd_active_state active;
  	FOR_EACH_ACTIVE_STATE(active) {
  		struct ssd_border_subtree *subtree = &ssd->border.subtrees[active];
-@@ -53,10 +88,23 @@ ssd_border_create(struct ssd *ssd)
+@@ -53,10 +88,26 @@ ssd_border_create(struct ssd *ssd)
  		wlr_scene_node_set_position(&subtree->top->node,
  			theme->border_width + corner_width,
  			-(ssd->titlebar.height + theme->border_width));
@@ -168,6 +169,9 @@ index c2c99f8..3733b5f 100644
 +		subtree->corner_tree = lab_wlr_scene_tree_create(
 +			ssd->border.corner_overlay_tree);
 +		wlr_scene_node_set_enabled(&subtree->corner_tree->node, active);
++		subtree->border_frame = lab_wlr_scene_rect_create(
++			subtree->corner_tree, 0, 0, color);
++		wlr_scene_node_set_enabled(&subtree->border_frame->node, false);
 +		subtree->corner_tl = create_corner_node(subtree->corner_tree,
 +			theme->window[active].border_corner_tl);
 +		subtree->corner_tr = create_corner_node(subtree->corner_tree,
@@ -184,7 +188,7 @@ index c2c99f8..3733b5f 100644
  	}
  
  	if (view->current.width > 0 && view->current.height > 0) {
-@@ -79,6 +127,7 @@ ssd_border_update(struct ssd *ssd)
+@@ -79,6 +130,7 @@ ssd_border_update(struct ssd *ssd)
  			&& ssd->border.tree->node.enabled) {
  		/* Disable borders on maximize */
  		wlr_scene_node_set_enabled(&ssd->border.tree->node, false);
@@ -192,7 +196,7 @@ index c2c99f8..3733b5f 100644
  		ssd->margin = ssd_thickness(ssd->view);
  	}
  
-@@ -87,71 +136,99 @@ ssd_border_update(struct ssd *ssd)
+@@ -87,71 +139,114 @@ ssd_border_update(struct ssd *ssd)
  	} else if (!ssd->border.tree->node.enabled) {
  		/* And re-enabled them when unmaximized */
  		wlr_scene_node_set_enabled(&ssd->border.tree->node, true);
@@ -211,25 +215,12 @@ index c2c99f8..3733b5f 100644
  	int height = view_effective_height(view, /* use_pending */ false);
 -	int full_width = width + 2 * theme->border_width;
 +	int full_width = width + 2 * bw;
++	int full_height = height + ssd->titlebar.height + 2 * bw;
  	int corner_width = ssd_get_corner_width();
-+	int sq_r = (int)ceil(ssd_get_squircle_radius());
-+
-+	bool round_bottom = sq_r > 0 && bw > 0 && !ssd->state.was_squared
-+		&& full_width >= 2 * sq_r && height + bw >= sq_r;
-+	bool round_top_border = ssd->titlebar.height <= 0 && sq_r > 0 && bw > 0
-+		&& !ssd->state.was_squared
-+		&& full_width >= 2 * sq_r && height + 2 * bw >= 2 * sq_r;
-+
-+	int side_y;
-+	if (ssd->state.was_squared) {
-+		side_y = -ssd->titlebar.height;
-+	} else if (round_top_border) {
-+		side_y = sq_r - bw;
-+	} else {
-+		side_y = 0;
-+	}
++	double sq_r_f = ssd_get_squircle_radius();
++	int sq_r = (int)ceil(sq_r_f);
  
--	/*
+ 	/*
 -	 * From here on we have to cover the following border scenarios:
 -	 * Non-tiled (partial border, rounded corners):
 -	 *    _____________
@@ -246,50 +237,53 @@ index c2c99f8..3733b5f 100644
 -	 * Tiled or non-tiled with zero title height (full boarder, no title):
 -	 *   _______________
 -	 *  |_______________|
--	 */
-+	int side_end = round_bottom ? (height + bw - sq_r) : height;
-+	int side_height = MAX(side_end - side_y, 0);
-+
-+	int top_width, top_x;
-+	if (round_top_border) {
-+		top_width = MAX(full_width - 2 * sq_r, 0);
-+		top_x = sq_r;
-+	} else if (ssd->titlebar.height <= 0 || ssd->state.was_squared) {
-+		top_width = full_width;
-+		top_x = 0;
-+	} else {
-+		top_width = MAX(width - 2 * corner_width, 0);
-+		top_x = bw + corner_width;
-+	}
++	 * Render a single GPU-native analytical quartic squircle border frame
++	 * across all 4 edges and all 4 corners in output-pixel coordinates so
++	 * there is never a fractional-scale seam or 1x bitmap blur between
++	 * straight edges and corners.
+ 	 */
++	bool use_gpu_border = bw > 0 && sq_r_f > 0.0 && !ssd->state.was_squared
++		&& full_width >= 2 * sq_r && full_height >= 2 * sq_r;
++	bool inset_border = use_gpu_border && ssd->titlebar.height <= 0
++		&& width >= 2 * sq_r && height >= 2 * sq_r;
  
--	int side_height = ssd->state.was_squared
--		? height + ssd->titlebar.height
--		: height;
++	int side_y = ssd->state.was_squared ? -ssd->titlebar.height : 0;
+ 	int side_height = ssd->state.was_squared
+ 		? height + ssd->titlebar.height
+ 		: height;
 -	int side_y = ssd->state.was_squared
 -		? -ssd->titlebar.height
 -		: 0;
 -	int top_width = ssd->titlebar.height <= 0 || ssd->state.was_squared
--		? full_width
--		: MAX(width - 2 * corner_width, 0);
++	int top_width = (ssd->titlebar.height <= 0 || ssd->state.was_squared)
+ 		? full_width
+ 		: MAX(width - 2 * corner_width, 0);
 -	int top_x = ssd->titlebar.height <= 0 || ssd->state.was_squared
--		? 0
++	int top_x = (ssd->titlebar.height <= 0 || ssd->state.was_squared)
+ 		? 0
 -		: theme->border_width + corner_width;
-+	int bottom_width = round_bottom ? MAX(full_width - 2 * sq_r, 0) : full_width;
-+	int bottom_x = round_bottom ? sq_r : 0;
++		: bw + corner_width;
++
++	static const float transparent[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
  
  	enum ssd_active_state active;
  	FOR_EACH_ACTIVE_STATE(active) {
  		struct ssd_border_subtree *subtree = &ssd->border.subtrees[active];
++		const float *rect_color = use_gpu_border
++			? transparent
++			: theme->window[active].border_color;
  
 -		wlr_scene_rect_set_size(subtree->left,
 -			theme->border_width, side_height);
 -		wlr_scene_node_set_position(&subtree->left->node,
 -			0, side_y);
++		wlr_scene_rect_set_color(subtree->left, rect_color);
 +		wlr_scene_rect_set_size(subtree->left, bw, side_height);
 +		wlr_scene_node_set_position(&subtree->left->node, 0, side_y);
  
 -		wlr_scene_rect_set_size(subtree->right,
 -			theme->border_width, side_height);
++		wlr_scene_rect_set_color(subtree->right, rect_color);
 +		wlr_scene_rect_set_size(subtree->right, bw, side_height);
  		wlr_scene_node_set_position(&subtree->right->node,
 -			theme->border_width + width, side_y);
@@ -297,46 +291,62 @@ index c2c99f8..3733b5f 100644
  
 -		wlr_scene_rect_set_size(subtree->bottom,
 -			full_width, theme->border_width);
-+		wlr_scene_rect_set_size(subtree->bottom, bottom_width, bw);
++		wlr_scene_rect_set_color(subtree->bottom, rect_color);
++		wlr_scene_rect_set_size(subtree->bottom, full_width, bw);
  		wlr_scene_node_set_position(&subtree->bottom->node,
--			0, height);
-+			bottom_x, height);
+ 			0, height);
  
 -		wlr_scene_rect_set_size(subtree->top,
 -			top_width, theme->border_width);
++		wlr_scene_rect_set_color(subtree->top, rect_color);
 +		wlr_scene_rect_set_size(subtree->top, top_width, bw);
  		wlr_scene_node_set_position(&subtree->top->node,
 -			top_x, -(ssd->titlebar.height + theme->border_width));
 +			top_x, -(ssd->titlebar.height + bw));
 +
++		if (subtree->border_frame) {
++			if (use_gpu_border) {
++				wlr_scene_rect_set_color(subtree->border_frame,
++					theme->window[active].border_color);
++				if (inset_border) {
++					wlr_scene_node_set_position(
++						&subtree->border_frame->node, bw, 0);
++					wlr_scene_rect_set_size(
++						subtree->border_frame, width, height);
++				} else {
++					wlr_scene_node_set_position(
++						&subtree->border_frame->node,
++						0, -(ssd->titlebar.height + bw));
++					wlr_scene_rect_set_size(
++						subtree->border_frame, full_width, full_height);
++				}
++				wlr_scene_rect_set_squircle_border(
++					subtree->border_frame,
++					(float)sq_r_f, WLR_CORNER_ALL, (float)bw);
++				wlr_scene_node_set_enabled(
++					&subtree->border_frame->node, true);
++			} else {
++				wlr_scene_node_set_enabled(
++					&subtree->border_frame->node, false);
++			}
++		}
++
 +		if (subtree->corner_tl) {
-+			wlr_scene_node_set_enabled(&subtree->corner_tl->node,
-+				round_top_border);
-+			wlr_scene_node_set_position(&subtree->corner_tl->node,
-+				0, -bw);
++			wlr_scene_node_set_enabled(&subtree->corner_tl->node, false);
 +		}
 +		if (subtree->corner_tr) {
-+			wlr_scene_node_set_enabled(&subtree->corner_tr->node,
-+				round_top_border);
-+			wlr_scene_node_set_position(&subtree->corner_tr->node,
-+				full_width - sq_r, -bw);
++			wlr_scene_node_set_enabled(&subtree->corner_tr->node, false);
 +		}
 +		if (subtree->corner_bl) {
-+			wlr_scene_node_set_enabled(&subtree->corner_bl->node,
-+				round_bottom);
-+			wlr_scene_node_set_position(&subtree->corner_bl->node,
-+				0, height + bw - sq_r);
++			wlr_scene_node_set_enabled(&subtree->corner_bl->node, false);
 +		}
 +		if (subtree->corner_br) {
-+			wlr_scene_node_set_enabled(&subtree->corner_br->node,
-+				round_bottom);
-+			wlr_scene_node_set_position(&subtree->corner_br->node,
-+				full_width - sq_r, height + bw - sq_r);
++			wlr_scene_node_set_enabled(&subtree->corner_br->node, false);
 +		}
  	}
  }
  
-@@ -162,5 +239,8 @@ ssd_border_destroy(struct ssd *ssd)
+@@ -162,5 +257,8 @@ ssd_border_destroy(struct ssd *ssd)
  	assert(ssd->border.tree);
  
  	wlr_scene_node_destroy(&ssd->border.tree->node);
@@ -346,7 +356,7 @@ index c2c99f8..3733b5f 100644
  	ssd->border = (struct ssd_border_scene){0};
  }
 diff --git a/src/ssd/ssd.c b/src/ssd/ssd.c
-index e2ab637..e4f343e 100644
+index e2ab637..292a77e 100644
 --- a/src/ssd/ssd.c
 +++ b/src/ssd/ssd.c
 @@ -8,6 +8,7 @@
@@ -366,7 +376,7 @@ index e2ab637..e4f343e 100644
  
  	return ssd;
  }
-@@ -185,11 +188,90 @@ ssd_get_margin(const struct ssd *ssd)
+@@ -185,11 +188,92 @@ ssd_get_margin(const struct ssd *ssd)
  	return ssd ? ssd->margin : (struct border){ 0 };
  }
  
@@ -445,7 +455,9 @@ index e2ab637..e4f343e 100644
 +			&& ctx.width > 0 && ctx.height > 0) {
 +		double sq_r = ssd_get_squircle_radius();
 +		double bw = rc.theme ? rc.theme->border_width : 0;
-+		double clip_r = sq_r - bw * 0.5;
++		double clip_r = ssd->titlebar.height > 0
++			? fmax(0.0, sq_r - bw)
++			: (sq_r + 1.5);
 +		if (clip_r > 0.0) {
 +			ctx.radius = (float)clip_r;
 +			ctx.mask = ssd->titlebar.height > 0
@@ -459,7 +471,7 @@ index e2ab637..e4f343e 100644
  }
  
  void
-@@ -243,6 +325,7 @@ ssd_update_geometry(struct ssd *ssd)
+@@ -243,6 +327,7 @@ ssd_update_geometry(struct ssd *ssd)
  		ssd_titlebar_update(ssd);
  		ssd_border_update(ssd);
  		ssd_shadow_update(ssd);
@@ -467,7 +479,7 @@ index e2ab637..e4f343e 100644
  	}
  
  	if (update_extents) {
-@@ -262,6 +345,7 @@ ssd_set_titlebar(struct ssd *ssd, bool enabled)
+@@ -262,6 +347,7 @@ ssd_set_titlebar(struct ssd *ssd, bool enabled)
  	ssd_extents_update(ssd);
  	ssd_shadow_update(ssd);
  	ssd->margin = ssd_thickness(ssd->view);
@@ -475,7 +487,7 @@ index e2ab637..e4f343e 100644
  }
  
  void
-@@ -286,6 +370,10 @@ ssd_destroy(struct ssd *ssd)
+@@ -286,6 +372,10 @@ ssd_destroy(struct ssd *ssd)
  	wlr_scene_node_destroy(&ssd->tree->node);
  
  	free(ssd);
@@ -486,7 +498,7 @@ index e2ab637..e4f343e 100644
  }
  
  enum lab_ssd_mode
-@@ -316,6 +404,11 @@ ssd_set_active(struct ssd *ssd, bool active)
+@@ -316,6 +406,11 @@ ssd_set_active(struct ssd *ssd, bool active)
  		wlr_scene_node_set_enabled(
  			&ssd->border.subtrees[active_state].tree->node,
  			active == active_state);
@@ -498,6 +510,20 @@ index e2ab637..e4f343e 100644
  		wlr_scene_node_set_enabled(
  			&ssd->titlebar.subtrees[active_state].tree->node,
  			active == active_state);
+@@ -349,7 +444,12 @@ ssd_enable_keybind_inhibit_indicator(struct ssd *ssd, bool enable)
+ 	float *color = enable
+ 		? rc.theme->window_toggled_keybinds_color
+ 		: rc.theme->window[SSD_ACTIVE].border_color;
+-	wlr_scene_rect_set_color(ssd->border.subtrees[SSD_ACTIVE].top, color);
++	if (ssd->border.subtrees[SSD_ACTIVE].border_frame
++			&& ssd->border.subtrees[SSD_ACTIVE].border_frame->node.enabled) {
++		wlr_scene_rect_set_color(ssd->border.subtrees[SSD_ACTIVE].border_frame, color);
++	} else {
++		wlr_scene_rect_set_color(ssd->border.subtrees[SSD_ACTIVE].top, color);
++	}
+ }
+ 
+ bool
 diff --git a/src/theme.c b/src/theme.c
 index 71e577c..8454ef2 100644
 --- a/src/theme.c

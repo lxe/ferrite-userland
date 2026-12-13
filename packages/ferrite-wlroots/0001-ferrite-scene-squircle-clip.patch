@@ -1,5 +1,5 @@
 diff --git a/include/render/gles2.h b/include/render/gles2.h
-index 6b852dc..a06e6ca 100644
+index 6b852dc..e05882a 100644
 --- a/include/render/gles2.h
 +++ b/include/render/gles2.h
 @@ -34,6 +34,10 @@ struct wlr_gles2_tex_shader {
@@ -13,8 +13,19 @@ index 6b852dc..a06e6ca 100644
  	GLint pos_attrib;
  };
  
+@@ -78,6 +82,10 @@ struct wlr_gles2_renderer {
+ 			GLuint program;
+ 			GLint proj;
+ 			GLint color;
++			GLint rect_size;
++			GLint corner_radius;
++			GLint corner_enable;
++			GLint border_width;
+ 			GLint pos_attrib;
+ 		} quad;
+ 		struct wlr_gles2_tex_shader tex_rgba;
 diff --git a/include/wlr/render/pass.h b/include/wlr/render/pass.h
-index 61ab771..9c677b9 100644
+index 61ab771..d152625 100644
 --- a/include/wlr/render/pass.h
 +++ b/include/wlr/render/pass.h
 @@ -84,6 +84,20 @@ enum wlr_scale_filter_mode {
@@ -51,11 +62,33 @@ index 61ab771..9c677b9 100644
  };
  
  /**
+@@ -149,6 +169,10 @@ struct wlr_render_rect_options {
+ 	const pixman_region32_t *clip;
+ 	/* Blend mode */
+ 	enum wlr_render_blend_mode blend_mode;
++	/* Optional quartic squircle (u^4 + v^4 = 1) hollow border ring in output pixels */
++	float corner_radius;
++	uint8_t corner_mask;
++	float border_width;
+ };
+ 
+ /**
 diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
-index 6c627b1..3c85dc9 100644
+index 6c627b1..ca70127 100644
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
-@@ -219,6 +219,11 @@ struct wlr_scene_buffer {
+@@ -143,6 +143,10 @@ struct wlr_scene_rect {
+ 	struct wlr_scene_node node;
+ 	int width, height;
+ 	float color[4];
++	/* Optional quartic squircle hollow border ring in logical pixels (appended for ABI compat) */
++	float corner_radius;
++	uint8_t corner_mask;
++	float border_width;
+ };
+ 
+ struct wlr_scene_outputs_update_event {
+@@ -219,6 +223,11 @@ struct wlr_scene_buffer {
  		// as {R, G, B, A} where the max value of each component is UINT32_MAX
  		uint32_t single_pixel_buffer_color[4];
  	} WLR_PRIVATE;
@@ -67,7 +100,22 @@ index 6c627b1..3c85dc9 100644
  };
  
  /** A viewport for an output in the scene-graph */
-@@ -578,6 +583,16 @@ void wlr_scene_buffer_set_color_range(struct wlr_scene_buffer *scene_buffer,
+@@ -469,6 +478,14 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
+  */
+ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[static 4]);
+ 
++/**
++ * Configure a scene rect as a hollow quartic squircle border frame (stroke width
++ * border_width along the outer perimeter with quartic squircle corners of radius).
++ * Setting border_width <= 0 restores normal solid rectangle rendering.
++ */
++void wlr_scene_rect_set_squircle_border(struct wlr_scene_rect *rect,
++	float radius, uint8_t corner_mask, float border_width);
++
+ /**
+  * Add a node displaying a buffer to the scene-graph.
+  *
+@@ -578,6 +595,16 @@ void wlr_scene_buffer_set_color_range(struct wlr_scene_buffer *scene_buffer,
  void wlr_scene_buffer_send_frame_done(struct wlr_scene_buffer *scene_buffer,
  	struct wlr_scene_frame_done_event *event);
  
@@ -85,7 +133,7 @@ index 6c627b1..3c85dc9 100644
   * Add a viewport for the specified output to the scene-graph.
   *
 diff --git a/render/gles2/pass.c b/render/gles2/pass.c
-index a70ea13..815496d 100644
+index a70ea13..092b4ca 100644
 --- a/render/gles2/pass.c
 +++ b/render/gles2/pass.c
 @@ -223,7 +223,10 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
@@ -124,11 +172,56 @@ index a70ea13..815496d 100644
  	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
  	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
  
+@@ -264,9 +284,11 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 	wlr_render_rect_options_get_box(options, wlr_buffer, &box);
+ 
+ 	push_gles2_debug(renderer);
+-	enum wlr_render_blend_mode blend_mode =
+-		color->a == 1.0 ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode;
+-	if (blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
++	bool has_border = options->border_width > 0.0f;
++	enum wlr_render_blend_mode blend_mode = has_border
++		? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
++		: (color->a == 1.0 ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
++	if (!has_border && blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
+ 			options->clip == NULL &&
+ 			box.x == 0 && box.y == 0 &&
+ 			box.width == wlr_buffer->width &&
+@@ -278,6 +300,18 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 		glUseProgram(renderer->shaders.quad.program);
+ 		set_proj_matrix(renderer->shaders.quad.proj, pass->projection_matrix, &box);
+ 		glUniform4f(renderer->shaders.quad.color, color->r, color->g, color->b, color->a);
++		if (has_border) {
++			glUniform2f(renderer->shaders.quad.rect_size, (float)box.width, (float)box.height);
++			glUniform1f(renderer->shaders.quad.corner_radius, options->corner_radius);
++			glUniform4f(renderer->shaders.quad.corner_enable,
++				(options->corner_mask & WLR_CORNER_TOP_LEFT) ? 1.0f : 0.0f,
++				(options->corner_mask & WLR_CORNER_TOP_RIGHT) ? 1.0f : 0.0f,
++				(options->corner_mask & WLR_CORNER_BOTTOM_LEFT) ? 1.0f : 0.0f,
++				(options->corner_mask & WLR_CORNER_BOTTOM_RIGHT) ? 1.0f : 0.0f);
++			glUniform1f(renderer->shaders.quad.border_width, options->border_width);
++		} else {
++			glUniform1f(renderer->shaders.quad.border_width, 0.0f);
++		}
+ 		render(&box, options->clip, renderer->shaders.quad.pos_attrib);
+ 	}
+ 
 diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
-index e362dae..8f095ac 100644
+index e362dae..b81eb4e 100644
 --- a/render/gles2/renderer.c
 +++ b/render/gles2/renderer.c
-@@ -651,6 +651,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -640,6 +640,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+ 	}
+ 	renderer->shaders.quad.proj = glGetUniformLocation(prog, "proj");
+ 	renderer->shaders.quad.color = glGetUniformLocation(prog, "color");
++	renderer->shaders.quad.rect_size = glGetUniformLocation(prog, "rect_size");
++	renderer->shaders.quad.corner_radius = glGetUniformLocation(prog, "corner_radius");
++	renderer->shaders.quad.corner_enable = glGetUniformLocation(prog, "corner_enable");
++	renderer->shaders.quad.border_width = glGetUniformLocation(prog, "border_width");
+ 	renderer->shaders.quad.pos_attrib = glGetAttribLocation(prog, "pos");
+ 
+ 	renderer->shaders.tex_rgba.program = prog =
+@@ -651,6 +655,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  	renderer->shaders.tex_rgba.tex_proj = glGetUniformLocation(prog, "tex_proj");
  	renderer->shaders.tex_rgba.tex = glGetUniformLocation(prog, "tex");
  	renderer->shaders.tex_rgba.alpha = glGetUniformLocation(prog, "alpha");
@@ -139,7 +232,7 @@ index e362dae..8f095ac 100644
  	renderer->shaders.tex_rgba.pos_attrib = glGetAttribLocation(prog, "pos");
  
  	renderer->shaders.tex_rgbx.program = prog =
-@@ -662,6 +666,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -662,6 +670,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  	renderer->shaders.tex_rgbx.tex_proj = glGetUniformLocation(prog, "tex_proj");
  	renderer->shaders.tex_rgbx.tex = glGetUniformLocation(prog, "tex");
  	renderer->shaders.tex_rgbx.alpha = glGetUniformLocation(prog, "alpha");
@@ -150,7 +243,7 @@ index e362dae..8f095ac 100644
  	renderer->shaders.tex_rgbx.pos_attrib = glGetAttribLocation(prog, "pos");
  
  	if (renderer->exts.OES_egl_image_external) {
-@@ -674,6 +682,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -674,6 +686,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  		renderer->shaders.tex_ext.tex_proj = glGetUniformLocation(prog, "tex_proj");
  		renderer->shaders.tex_ext.tex = glGetUniformLocation(prog, "tex");
  		renderer->shaders.tex_ext.alpha = glGetUniformLocation(prog, "alpha");
@@ -176,6 +269,58 @@ index f51548a..9585c31 100644
  	gl_Position = vec4(pos3 * proj, 1.0);
  	v_texcoord = (pos3 * tex_proj).xy;
 +	v_local_pos = pos;
+ }
+diff --git a/render/gles2/shaders/quad.frag b/render/gles2/shaders/quad.frag
+index 97d3a31..8c25e93 100644
+--- a/render/gles2/shaders/quad.frag
++++ b/render/gles2/shaders/quad.frag
+@@ -6,8 +6,46 @@ precision mediump float;
+ 
+ varying vec4 v_color;
+ varying vec2 v_texcoord;
++varying vec2 v_local_pos;
+ uniform vec4 color;
++uniform vec2 rect_size;
++uniform float corner_radius;
++uniform vec4 corner_enable;
++uniform float border_width;
+ 
+ void main() {
+-	gl_FragColor = color;
++	if (border_width <= 0.0) {
++		gl_FragColor = color;
++		return;
++	}
++	vec2 p = v_local_pos * rect_size;
++	float r = min(corner_radius, min(rect_size.x, rect_size.y) * 0.5);
++	float d_outer = -min(min(p.x, rect_size.x - p.x), min(p.y, rect_size.y - p.y));
++	if (r > 0.0) {
++		vec2 q = vec2(0.0);
++		float enabled = 0.0;
++		if (p.x < r && p.y < r) {
++			q = vec2(r - p.x, r - p.y);
++			enabled = corner_enable.x;
++		} else if (p.x > rect_size.x - r && p.y < r) {
++			q = vec2(p.x - (rect_size.x - r), r - p.y);
++			enabled = corner_enable.y;
++		} else if (p.x < r && p.y > rect_size.y - r) {
++			q = vec2(r - p.x, p.y - (rect_size.y - r));
++			enabled = corner_enable.z;
++		} else if (p.x > rect_size.x - r && p.y > rect_size.y - r) {
++			q = vec2(p.x - (rect_size.x - r), p.y - (rect_size.y - r));
++			enabled = corner_enable.w;
++		}
++		if (enabled > 0.5) {
++			vec2 u = q / r;
++			vec2 u2 = u * u;
++			float f = dot(u2, u2) - 1.0;
++			float grad = (4.0 / r) * length(u2 * u);
++			d_outer = f / max(grad, 1e-5);
++		}
++	}
++	float outer_cov = clamp(0.5 - d_outer, 0.0, 1.0);
++	float inner_cov = clamp(d_outer + border_width + 0.5, 0.0, 1.0);
++	gl_FragColor = color * (outer_cov * inner_cov);
  }
 diff --git a/render/gles2/shaders/tex_external.frag b/render/gles2/shaders/tex_external.frag
 index 73909fe..14046ed 100644
@@ -334,7 +479,7 @@ index ae40ad5..c42161e 100644
 +	gl_FragColor = vec4(texture2D(tex, v_texcoord).rgb, 1.0) * (alpha * squircle_alpha());
  }
 diff --git a/render/pixman/pass.c b/render/pixman/pass.c
-index af738bb..cf70196 100644
+index af738bb..26c43db 100644
 --- a/render/pixman/pass.c
 +++ b/render/pixman/pass.c
 @@ -1,7 +1,98 @@
@@ -609,8 +754,39 @@ index af738bb..cf70196 100644
  	}
  
  	pixman_image_set_clip_region32(buffer->image, NULL);
+@@ -219,8 +346,28 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 	pixman_image_t *fill = pixman_image_create_solid_fill(&color);
+ 
+ 	pixman_image_set_clip_region32(buffer->image, options->clip);
+-	pixman_image_composite32(op, fill, NULL, buffer->image,
+-		0, 0, 0, 0, box.x, box.y, box.width, box.height);
++	if (options->border_width > 0.0f) {
++		int bw = (int)lroundf(options->border_width);
++		if (bw < 1) {
++			bw = 1;
++		}
++		if (bw * 2 >= box.width || bw * 2 >= box.height) {
++			pixman_image_composite32(op, fill, NULL, buffer->image,
++				0, 0, 0, 0, box.x, box.y, box.width, box.height);
++		} else {
++			pixman_image_composite32(op, fill, NULL, buffer->image,
++				0, 0, 0, 0, box.x, box.y, box.width, bw);
++			pixman_image_composite32(op, fill, NULL, buffer->image,
++				0, 0, 0, 0, box.x, box.y + box.height - bw, box.width, bw);
++			pixman_image_composite32(op, fill, NULL, buffer->image,
++				0, 0, 0, 0, box.x, box.y + bw, bw, box.height - 2 * bw);
++			pixman_image_composite32(op, fill, NULL, buffer->image,
++				0, 0, 0, 0, box.x + box.width - bw, box.y + bw, bw, box.height - 2 * bw);
++		}
++	} else {
++		pixman_image_composite32(op, fill, NULL, buffer->image,
++			0, 0, 0, 0, box.x, box.y, box.width, box.height);
++	}
+ 	pixman_image_set_clip_region32(buffer->image, NULL);
+ 
+ 	pixman_image_unref(fill);
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 7bc8b76..2fa22db 100644
+index 7bc8b76..4707ff5 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -1,4 +1,5 @@
@@ -619,6 +795,15 @@ index 7bc8b76..2fa22db 100644
  #include <stdlib.h>
  #include <string.h>
  #include <wlr/backend.h>
+@@ -263,7 +264,7 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 
+ 	if (node->type == WLR_SCENE_NODE_RECT) {
+ 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
+-		if (scene_rect->color[3] != 1) {
++		if (scene_rect->color[3] != 1 || scene_rect->border_width > 0.0f) {
+ 			return;
+ 		}
+ 	} else if (node->type == WLR_SCENE_NODE_BUFFER) {
 @@ -281,8 +282,46 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
  			pixman_region32_copy(opaque, &scene_buffer->opaque_region);
  			pixman_region32_intersect_rect(opaque, opaque, 0, 0, width, height);
@@ -667,7 +852,34 @@ index 7bc8b76..2fa22db 100644
  	}
  
  	pixman_region32_fini(opaque);
-@@ -1095,6 +1134,26 @@ void wlr_scene_buffer_set_source_box(struct wlr_scene_buffer *scene_buffer,
+@@ -799,6 +838,26 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
+ 	scene_node_update(&rect->node, NULL);
+ }
+ 
++void wlr_scene_rect_set_squircle_border(struct wlr_scene_rect *rect,
++		float radius, uint8_t corner_mask, float border_width) {
++	if (radius < 0.0f) {
++		radius = 0.0f;
++	}
++	if (border_width < 0.0f) {
++		border_width = 0.0f;
++	}
++	if (rect->corner_radius == radius &&
++			rect->corner_mask == corner_mask &&
++			rect->border_width == border_width) {
++		return;
++	}
++
++	rect->corner_radius = radius;
++	rect->corner_mask = corner_mask;
++	rect->border_width = border_width;
++	scene_node_update(&rect->node, NULL);
++}
++
+ static void scene_buffer_handle_buffer_release(struct wl_listener *listener,
+ 		void *data) {
+ 	struct wlr_scene_buffer *scene_buffer =
+@@ -1095,6 +1154,26 @@ void wlr_scene_buffer_set_source_box(struct wlr_scene_buffer *scene_buffer,
  	scene_node_update(&scene_buffer->node, NULL);
  }
  
@@ -694,7 +906,21 @@ index 7bc8b76..2fa22db 100644
  void wlr_scene_buffer_set_dest_size(struct wlr_scene_buffer *scene_buffer,
  		int width, int height) {
  	if (scene_buffer->dst_width == width && scene_buffer->dst_height == height) {
-@@ -1465,13 +1524,31 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1395,6 +1474,13 @@ static bool scene_node_at_iterator(struct wlr_scene_node *node,
+ 	double rx = at_data->lx - lx;
+ 	double ry = at_data->ly - ly;
+ 
++	if (node->type == WLR_SCENE_NODE_RECT) {
++		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
++		if (scene_rect->border_width > 0.0f) {
++			return false;
++		}
++	}
++
+ 	if (node->type == WLR_SCENE_NODE_BUFFER) {
+ 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
+ 
+@@ -1465,13 +1551,31 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  	int x = entry->x - data->logical.x;
  	int y = entry->y - data->logical.y;
  
@@ -727,7 +953,64 @@ index 7bc8b76..2fa22db 100644
  	pixman_region32_t opaque;
  	pixman_region32_init(&opaque);
  	scene_node_opaque_region(node, x, y, &opaque);
-@@ -1499,7 +1576,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1484,6 +1588,56 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 		break;
+ 	case WLR_SCENE_NODE_RECT:;
+ 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
++		if (scene_rect->color[3] <= 0.0f) {
++			break;
++		}
++
++		if (scene_rect->border_width > 0.0f) {
++			float bw_px = fmaxf(1.0f, scene_rect->border_width * data->scale);
++			float cr_px = scene_rect->corner_radius * data->scale;
++			int bw_pad = (int)ceilf(bw_px) + 2;
++			int r_pad = (int)ceilf(fmaxf(cr_px, bw_px)) + 2;
++
++			pixman_region32_t ring_region;
++			pixman_region32_init(&ring_region);
++			pixman_region32_copy(&ring_region, &render_region);
++
++			if (dst_box.width > 2 * bw_pad && dst_box.height > 2 * r_pad) {
++				pixman_region32_t hole;
++				pixman_region32_init_rect(&hole,
++					dst_box.x + bw_pad, dst_box.y + r_pad,
++					dst_box.width - 2 * bw_pad, dst_box.height - 2 * r_pad);
++				pixman_region32_subtract(&ring_region, &ring_region, &hole);
++				pixman_region32_fini(&hole);
++			}
++			if (dst_box.width > 2 * r_pad && dst_box.height > 2 * bw_pad) {
++				pixman_region32_t hole;
++				pixman_region32_init_rect(&hole,
++					dst_box.x + r_pad, dst_box.y + bw_pad,
++					dst_box.width - 2 * r_pad, dst_box.height - 2 * bw_pad);
++				pixman_region32_subtract(&ring_region, &ring_region, &hole);
++				pixman_region32_fini(&hole);
++			}
++
++			if (!pixman_region32_empty(&ring_region)) {
++				wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
++					.box = dst_box,
++					.color = {
++						.r = scene_rect->color[0],
++						.g = scene_rect->color[1],
++						.b = scene_rect->color[2],
++						.a = scene_rect->color[3],
++					},
++					.clip = &ring_region,
++					.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++					.corner_radius = cr_px,
++					.corner_mask = scene_rect->corner_mask,
++					.border_width = bw_px,
++				});
++			}
++			pixman_region32_fini(&ring_region);
++			break;
++		}
+ 
+ 		wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
+ 			.box = dst_box,
+@@ -1499,7 +1653,10 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  	case WLR_SCENE_NODE_BUFFER:;
  		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
  
@@ -739,7 +1022,7 @@ index 7bc8b76..2fa22db 100644
  			// Render the buffer as a rect, this is likely to be more efficient
  			wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
  				.box = dst_box,
-@@ -1538,6 +1618,95 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1538,6 +1695,95 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
  		float luminance_multiplier = get_luminance_multiplier(&src_lum, &srgb_lum);
  
@@ -835,7 +1118,7 @@ index 7bc8b76..2fa22db 100644
  		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
  			.texture = texture,
  			.src_box = scene_buffer->src_box,
-@@ -1545,8 +1714,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1545,8 +1791,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.transform = transform,
  			.clip = &render_region,
  			.alpha = &scene_buffer->opacity,
@@ -846,7 +1129,7 @@ index 7bc8b76..2fa22db 100644
  					!pixman_region32_empty(&opaque) ?
  				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
  			.transfer_function = scene_buffer->transfer_function,
-@@ -1556,6 +1725,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1556,6 +1802,9 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.luminance_multiplier = &luminance_multiplier,
  			.wait_timeline = scene_buffer->wait_timeline,
  			.wait_point = scene_buffer->wait_point,
@@ -856,7 +1139,7 @@ index 7bc8b76..2fa22db 100644
  		});
  
  		struct wlr_scene_output_sample_event sample_event = {
-@@ -2087,6 +2259,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+@@ -2087,6 +2336,9 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
  	if (buffer->buffer == NULL) {
  		return SCANOUT_INELIGIBLE;
  	}

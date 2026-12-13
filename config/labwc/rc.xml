@@ -161,6 +161,14 @@
   </keyboard>
   <mouse>
     <default/>
+    <context name="Root">
+      <mousebind button="Left" action="Press">
+        <action name="None"/>
+      </mousebind>
+      <mousebind button="Middle" action="Press">
+        <action name="None"/>
+      </mousebind>
+    </context>
   </mouse>
   <libinput>
     <device category="default">
