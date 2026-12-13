@@ -264,7 +264,7 @@ impl Recorder {
         self.handle.is_some()
     }
 
-    pub fn start(&mut self) {
+    pub fn start(&mut self, max_dur: Option<Duration>) {
         if self.handle.is_some() {
             return;
         }
@@ -272,7 +272,7 @@ impl Recorder {
         let stop = Arc::clone(&flag);
         let target = self.target.clone();
         self.stop_flag = Some(flag);
-        self.handle = Some(thread::spawn(move || capture_loop(&target, &stop, None)));
+        self.handle = Some(thread::spawn(move || capture_loop(&target, &stop, max_dur)));
     }
 
     pub fn stop(&mut self) -> RecordingResult {

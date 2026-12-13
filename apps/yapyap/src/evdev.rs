@@ -218,6 +218,7 @@ impl ChordListener {
 
     pub fn run<FP, FR, FS>(
         &mut self,
+        max_hold: Duration,
         mut should_stop: FS,
         mut on_press: FP,
         mut on_release: FR,
@@ -231,6 +232,7 @@ impl ChordListener {
             eprintln!("[ferrite-yapyap] warning: no readable keyboard with chord keys yet (is user in 'input' group?)");
         }
         let mut next_scan = Instant::now() + Duration::from_secs(2);
+        let mut active_since: Option<Instant> = None;
         let ev_size = std::mem::size_of::<InputEvent>();
         let mut buf = vec![0u8; ev_size * 32];
 
@@ -296,20 +298,42 @@ impl ChordListener {
                             }
                             if !self.active && self.held == self.chord {
                                 self.active = true;
+                                active_since = Some(Instant::now());
                                 on_press();
                             } else if self.active && self.held != self.chord {
                                 self.active = false;
+                                active_since = None;
                                 on_release();
                             }
                         }
                     }
+                    let mut detached_any = false;
                     for fd in dead {
                         if let Some(dev) = self.devices.remove(&fd) {
                             eprintln!("[ferrite-yapyap] keyboard {} detached", dev.name);
                             self.paths.remove(&dev.path);
+                            detached_any = true;
                         }
                     }
+                    if detached_any && self.active {
+                        eprintln!("[ferrite-yapyap] keyboard detached while recording; stopping");
+                        self.held.clear();
+                        self.active = false;
+                        active_since = None;
+                        on_release();
+                    }
                 }
+            }
+
+            if self.active && active_since.is_some_and(|t| t.elapsed() >= max_hold) {
+                eprintln!(
+                    "[ferrite-yapyap] max recording duration ({}s) reached; auto-stopping",
+                    max_hold.as_secs()
+                );
+                self.held.clear();
+                self.active = false;
+                active_since = None;
+                on_release();
             }
 
             if Instant::now() >= next_scan {

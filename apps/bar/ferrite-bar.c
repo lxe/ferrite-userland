@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <cairo/cairo.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -56,8 +58,9 @@ typedef enum {
     TRAY_NETWORK,
     TRAY_BRIGHTNESS,
     TRAY_VOLUME,
-    TRAY_THERMAL,
     TRAY_SETTINGS,
+    TRAY_THERMAL,
+    TRAY_GPU_THERMAL,
     TRAY_CLOCK,
 } TrayKind;
 
@@ -124,7 +127,13 @@ static bool cached_vol_muted = false;
 static int cached_bright_pct = -1;
 static bool cached_net_up = false;
 static int cached_temp_c = -1;
+static int cached_gpu_temp_c = -1;
 static int cached_yy_state = 0; // 0=stopped, 1=running, 2=recording, 3=transcribing
+static int inotify_fd = -1;
+static uint64_t yy_anim_start_ms = 0;
+static uint64_t last_anim_frame_ms = 0;
+static double cached_thermal_w = 0.0;
+static double cached_gpu_thermal_w = 0.0;
 static int last_hover_target = -1;
 static uint64_t last_hud_spawn_ms = 0;
 static uint64_t last_ddc_bump_ms = 0;
@@ -303,6 +312,73 @@ static void read_cpu_temp(void) {
     cached_temp_c = best;
 }
 
+// Runtime NVML loader for zero-fork GPU thermal monitoring (with hwmon fallback)
+typedef int (*nvml_init_fn)(void);
+typedef int (*nvml_shutdown_fn)(void);
+typedef int (*nvml_get_handle_fn)(unsigned int, void **);
+typedef int (*nvml_get_temp_fn)(void *, unsigned int, unsigned int *);
+
+static bool nvml_probed = false;
+static bool nvml_ready = false;
+static void *nvml_lib = NULL;
+static void *nvml_dev = NULL;
+static nvml_get_temp_fn nvml_get_temp = NULL;
+static nvml_shutdown_fn nvml_shutdown_cb = NULL;
+
+static void read_gpu_temp(void) {
+    if (!nvml_probed) {
+        nvml_probed = true;
+        nvml_lib = dlopen("libnvidia-ml.so.1", RTLD_LAZY);
+        if (nvml_lib) {
+            nvml_init_fn init_fn = (nvml_init_fn)dlsym(nvml_lib, "nvmlInit_v2");
+            nvml_get_handle_fn handle_fn = (nvml_get_handle_fn)dlsym(nvml_lib, "nvmlDeviceGetHandleByIndex_v2");
+            nvml_get_temp = (nvml_get_temp_fn)dlsym(nvml_lib, "nvmlDeviceGetTemperature");
+            nvml_shutdown_cb = (nvml_shutdown_fn)dlsym(nvml_lib, "nvmlShutdown");
+            if (init_fn && handle_fn && nvml_get_temp && init_fn() == 0 && handle_fn(0, &nvml_dev) == 0) {
+                nvml_ready = true;
+            }
+        }
+    }
+
+    if (nvml_ready && nvml_get_temp && nvml_dev) {
+        unsigned int t = 0;
+        if (nvml_get_temp(nvml_dev, 0 /* NVML_TEMPERATURE_GPU */, &t) == 0 && t > 0 && t < 150) {
+            cached_gpu_temp_c = (int)t;
+            return;
+        }
+    }
+
+    // Fallback: DRM / non-NVIDIA GPU hwmon sensors
+    int best = -1;
+    DIR *d = opendir("/sys/class/hwmon");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char p[320], name[64] = {0};
+            snprintf(p, sizeof(p), "/sys/class/hwmon/%s/name", ent->d_name);
+            FILE *nf = fopen(p, "r");
+            if (!nf) continue;
+            if (fgets(name, sizeof(name), nf)) name[strcspn(name, "\r\n")] = 0;
+            fclose(nf);
+            if (strcmp(name, "amdgpu") != 0 && strcmp(name, "nouveau") != 0 &&
+                strcmp(name, "i915") != 0 && strcmp(name, "xe") != 0) continue;
+            snprintf(p, sizeof(p), "/sys/class/hwmon/%s/temp1_input", ent->d_name);
+            FILE *tf = fopen(p, "r");
+            if (!tf) continue;
+            long millic = 0;
+            if (fscanf(tf, "%ld", &millic) == 1 && millic > 0 && millic < 150000) {
+                best = (int)((millic + 500) / 1000);
+                fclose(tf);
+                break;
+            }
+            fclose(tf);
+        }
+        closedir(d);
+    }
+    cached_gpu_temp_c = best;
+}
+
 static void read_dictation_state(void) {
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (!rt || !*rt) rt = "/tmp";
@@ -418,6 +494,7 @@ static void refresh_telemetry(void) {
     read_brightness();
     read_network();
     read_cpu_temp();
+    read_gpu_temp();
     read_dictation_state();
 }
 
@@ -457,55 +534,117 @@ static void draw_counter_logo(cairo_t *cr, double cx, double cy, double s) {
     cairo_restore(cr);
 }
 
-static void draw_speaker_icon(cairo_t *cr, double x, double cy, bool muted) {
+static void draw_speaker_icon(cairo_t *cr, double x, double cy, int pct, bool muted) {
     cairo_save(cr);
     cairo_new_path(cr);
     cairo_set_line_width(cr, 1.35);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    if (muted) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.92);
+    bool is_muted = (pct >= 0) && (muted || pct == 0);
+    if (is_muted) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.94);
+    else if (pct < 0) cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.62);
     else cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
 
     cairo_move_to(cr, x + 0.5, cy - 2.2);
-    cairo_line_to(cr, x + 3.2, cy - 2.2);
-    cairo_line_to(cr, x + 6.4, cy - 4.8);
-    cairo_line_to(cr, x + 6.4, cy + 4.8);
-    cairo_line_to(cr, x + 3.2, cy + 2.2);
+    cairo_line_to(cr, x + 3.0, cy - 2.2);
+    cairo_line_to(cr, x + 6.0, cy - 4.7);
+    cairo_line_to(cr, x + 6.0, cy + 4.7);
+    cairo_line_to(cr, x + 3.0, cy + 2.2);
     cairo_line_to(cr, x + 0.5, cy + 2.2);
     cairo_close_path(cr);
     cairo_stroke(cr);
 
-    if (muted) {
-        cairo_move_to(cr, x + 9.0, cy - 2.4);
-        cairo_line_to(cr, x + 13.2, cy + 2.4);
-        cairo_move_to(cr, x + 13.2, cy - 2.4);
-        cairo_line_to(cr, x + 9.0, cy + 2.4);
+    if (is_muted) {
+        cairo_move_to(cr, x + 8.8, cy - 2.3);
+        cairo_line_to(cr, x + 13.0, cy + 2.3);
+        cairo_move_to(cr, x + 13.0, cy - 2.3);
+        cairo_line_to(cr, x + 8.8, cy + 2.3);
         cairo_stroke(cr);
-    } else {
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, x + 7.2, cy, 3.0, -0.75, 0.75);
-        cairo_stroke(cr);
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, x + 7.2, cy, 5.4, -0.75, 0.75);
-        cairo_stroke(cr);
+    } else if (pct >= 0) {
+        int level = (pct <= 33) ? 1 : (pct <= 66 ? 2 : 3);
+        double ax = x + 6.6;
+        if (level >= 1) {
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, ax, cy, 2.5, -0.72, 0.72);
+            cairo_stroke(cr);
+        }
+        if (level >= 2) {
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, ax, cy, 4.6, -0.76, 0.76);
+            cairo_stroke(cr);
+        }
+        if (level >= 3) {
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, ax, cy, 6.7, -0.78, 0.78);
+            cairo_stroke(cr);
+        }
     }
     cairo_restore(cr);
 }
 
-static void draw_sun_icon(cairo_t *cr, double cx, double cy) {
+static void draw_sun_icon(cairo_t *cr, double cx, double cy, int pct) {
     cairo_save(cr);
     cairo_new_path(cr);
     cairo_set_line_width(cr, 1.35);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
-    cairo_arc(cr, cx, cy, 2.7, 0, 2 * M_PI);
-    cairo_stroke(cr);
-    for (int i = 0; i < 8; i++) {
-        double a = i * (M_PI / 4.0);
-        double ca = cos(a), sa = sin(a);
-        cairo_move_to(cr, cx + ca * 4.5, cy + sa * 4.5);
-        cairo_line_to(cr, cx + ca * 6.0, cy + sa * 6.0);
+
+    if (pct < 0) {
+        cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.60);
+        cairo_arc(cr, cx, cy, 2.5, 0, 2 * M_PI);
         cairo_stroke(cr);
+        for (int i = 0; i < 8; i++) {
+            double a = i * (M_PI / 4.0);
+            double ca = cos(a), sa = sin(a);
+            cairo_move_to(cr, cx + ca * 4.4, cy + sa * 4.4);
+            cairo_line_to(cr, cx + ca * 5.6, cy + sa * 5.6);
+            cairo_stroke(cr);
+        }
+        cairo_restore(cr);
+        return;
+    }
+
+    int level = (pct <= 33) ? 1 : (pct <= 66 ? 2 : 3);
+    if (level == 1) {
+        // Low brightness: hollow core + short subtle rays
+        cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.72);
+        cairo_arc(cr, cx, cy, 2.3, 0, 2 * M_PI);
+        cairo_stroke(cr);
+        for (int i = 0; i < 8; i++) {
+            double a = i * (M_PI / 4.0);
+            double ca = cos(a), sa = sin(a);
+            cairo_move_to(cr, cx + ca * 4.2, cy + sa * 4.2);
+            cairo_line_to(cr, cx + ca * 5.0, cy + sa * 5.0);
+            cairo_stroke(cr);
+        }
+    } else if (level == 2) {
+        // Medium brightness: half-filled core + medium rays
+        cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.88);
+        cairo_arc(cr, cx, cy, 2.6, 0, 2 * M_PI);
+        cairo_stroke(cr);
+        cairo_new_path(cr);
+        cairo_arc(cr, cx, cy, 2.5, M_PI * 0.5, M_PI * 1.5);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        for (int i = 0; i < 8; i++) {
+            double a = i * (M_PI / 4.0);
+            double ca = cos(a), sa = sin(a);
+            cairo_move_to(cr, cx + ca * 4.4, cy + sa * 4.4);
+            cairo_line_to(cr, cx + ca * 5.7, cy + sa * 5.7);
+            cairo_stroke(cr);
+        }
+    } else {
+        // High brightness: bright solid core + full rays
+        cairo_set_source_rgba(cr, 0.88, 0.895, 0.93, 0.96);
+        cairo_arc(cr, cx, cy, 2.7, 0, 2 * M_PI);
+        cairo_fill_preserve(cr);
+        cairo_stroke(cr);
+        for (int i = 0; i < 8; i++) {
+            double a = i * (M_PI / 4.0);
+            double ca = cos(a), sa = sin(a);
+            cairo_move_to(cr, cx + ca * 4.5, cy + sa * 4.5);
+            cairo_line_to(cr, cx + ca * 6.3, cy + sa * 6.3);
+            cairo_stroke(cr);
+        }
     }
     cairo_restore(cr);
 }
@@ -547,16 +686,34 @@ static void draw_network_icon(cairo_t *cr, double cx, double cy, bool up) {
     cairo_restore(cr);
 }
 
-static void draw_mic_icon(cairo_t *cr, double cx, double cy, int yy_state) {
+static void draw_mic_icon(cairo_t *cr, double cx, double cy, int yy_state, double anim_sec) {
     cairo_save(cr);
     cairo_new_path(cr);
     cairo_set_line_width(cr, 1.35);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    if (yy_state == 2) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 1.0);
-    else if (yy_state == 3) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 1.0);
-    else if (yy_state == 1) cairo_set_source_rgba(cr, 0.88, 0.90, 0.93, 0.95);
-    else cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.75);
+
+    if (yy_state == 3) {
+        // Yellow processing animation: smooth spinning amber arc around the mic + pulsing mic glow
+        double pulse = 0.5 + 0.5 * sin(anim_sec * 6.0);
+        double start_a = fmod(anim_sec * 7.5, 2.0 * M_PI);
+        cairo_save(cr);
+        cairo_set_line_width(cr, 1.5);
+        cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.20);
+        cairo_arc(cr, cx, cy, 8.8, 0, 2.0 * M_PI);
+        cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.96);
+        cairo_arc(cr, cx, cy, 8.8, start_a, start_a + 2.1);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+        cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.78 + 0.22 * pulse);
+    } else if (yy_state == 2) {
+        cairo_set_source_rgba(cr, 0.984, 0.34, 0.42, 1.0);
+    } else if (yy_state == 1) {
+        cairo_set_source_rgba(cr, 0.776, 0.788, 0.816, 0.92);
+    } else {
+        cairo_set_source_rgba(cr, 0.557, 0.573, 0.612, 0.58);
+    }
 
     // Capsule (rounded vertical rect)
     double cw = 4.2, ch = 6.8;
@@ -567,6 +724,9 @@ static void draw_mic_icon(cairo_t *cr, double cx, double cy, int yy_state) {
     cairo_line_to(cr, x0 + cw, y0 + ch - r);
     cairo_arc(cr, cx, y0 + ch - r, r, 0, M_PI);
     cairo_close_path(cr);
+    if (yy_state == 2) {
+        cairo_fill_preserve(cr);
+    }
     cairo_stroke(cr);
 
     // Cradle arc + stand
@@ -833,24 +993,48 @@ static void render(void) {
     draw_text_ellip(cr, layout, f_clock, clk, rx + 8.0, cy, 0, 0.933, 0.941, 0.961, 0.95);
     rx -= 6.0;
 
-    // Settings icon button
-    double set_w = 30.0;
-    rx -= set_w;
-    bool s_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, set_w, ph);
-    tray[n_tray++] = (TrayItem){ TRAY_SETTINGS, "", rx, py, set_w, ph, true };
-    if (s_hov) {
-        squircle_path(cr, rx, py, set_w, ph, 8.0);
-        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.09);
+    // GPU Thermal pill (right of CPU thermal, left of Clock; fixed width so digits never shift neighbors)
+    if (cached_gpu_temp_c >= 0) {
+        char tb[24];
+        snprintf(tb, sizeof(tb), "%d°C", cached_gpu_temp_c);
+        double lbl_w = measure_text(layout, f_tray, "GPU");
+        if (cached_gpu_thermal_w <= 0.0) {
+            double mw = 16.0 + lbl_w + 5.0 + measure_text(layout, f_tray, "99°C") + 8.0;
+            cached_gpu_thermal_w = (mw < 78.0) ? 78.0 : ceil(mw);
+        }
+        double tw = cached_gpu_thermal_w;
+        rx -= tw;
+        bool t_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
+        tray[n_tray++] = (TrayItem){ TRAY_GPU_THERMAL, "", rx, py, tw, ph, true };
+        if (t_hov) {
+            squircle_path(cr, rx, py, tw, ph, 8.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            cairo_fill(cr);
+        }
+        cairo_new_path(cr);
+        if (cached_gpu_temp_c >= 85) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.95);
+        else if (cached_gpu_temp_c >= 70) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.95);
+        else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.90);
+        cairo_arc(cr, rx + 9.0, cy, 2.8, 0, 2 * M_PI);
         cairo_fill(cr);
+        draw_text_ellip(cr, layout, f_tray, "GPU", rx + 16.0, cy, 0, 0.557, 0.573, 0.612, 0.85);
+        double text_w = measure_text(layout, f_tray, tb);
+        double tx = rx + tw - 7.0 - text_w;
+        if (tx < rx + 16.0 + lbl_w + 4.0) tx = rx + 16.0 + lbl_w + 4.0;
+        draw_text_ellip(cr, layout, f_tray, tb, tx, cy, tw - 18.0, 0.776, 0.788, 0.816, 0.95);
+        rx -= 4.0;
     }
-    draw_sliders_icon(cr, rx + set_w * 0.5, cy);
-    rx -= 6.0;
 
-    // CPU Thermal pill (if sensor present)
+    // CPU Thermal pill (fixed width so temperature changes never shift neighbors)
     if (cached_temp_c >= 0) {
         char tb[24];
         snprintf(tb, sizeof(tb), "%d°C", cached_temp_c);
-        double tw = measure_text(layout, f_tray, tb) + 22.0;
+        double lbl_w = measure_text(layout, f_tray, "CPU");
+        if (cached_thermal_w <= 0.0) {
+            double mw = 16.0 + lbl_w + 5.0 + measure_text(layout, f_tray, "99°C") + 8.0;
+            cached_thermal_w = (mw < 78.0) ? 78.0 : ceil(mw);
+        }
+        double tw = cached_thermal_w;
         rx -= tw;
         bool t_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_THERMAL, "", rx, py, tw, ph, true };
@@ -866,18 +1050,30 @@ static void render(void) {
         else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.90);
         cairo_arc(cr, rx + 9.0, cy, 2.8, 0, 2 * M_PI);
         cairo_fill(cr);
-        draw_text_ellip(cr, layout, f_tray, tb, rx + 16.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
-        rx -= 4.0;
+        draw_text_ellip(cr, layout, f_tray, "CPU", rx + 16.0, cy, 0, 0.557, 0.573, 0.612, 0.85);
+        double text_w = measure_text(layout, f_tray, tb);
+        double tx = rx + tw - 7.0 - text_w;
+        if (tx < rx + 16.0 + lbl_w + 4.0) tx = rx + 16.0 + lbl_w + 4.0;
+        draw_text_ellip(cr, layout, f_tray, tb, tx, cy, tw - 18.0, 0.776, 0.788, 0.816, 0.95);
+        rx -= 6.0;
     }
 
-    // Volume pill (always visible; live % + scroll wheel + Sound popover)
+    // Settings icon button (positioned to the left of the temperature monitors)
+    double set_w = 30.0;
+    rx -= set_w;
+    bool s_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, set_w, ph);
+    tray[n_tray++] = (TrayItem){ TRAY_SETTINGS, "", rx, py, set_w, ph, true };
+    if (s_hov) {
+        squircle_path(cr, rx, py, set_w, ph, 8.0);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.09);
+        cairo_fill(cr);
+    }
+    draw_sliders_icon(cr, rx + set_w * 0.5, cy);
+    rx -= 4.0;
+
+    // Volume pill (fixed-size icon with distinct mute/low/mid/high levels + scroll wheel + Sound popover)
     {
-        char vb[24];
-        bool has_vol = (cached_vol_pct >= 0);
-        if (!has_vol) vb[0] = 0;
-        else if (cached_vol_muted) snprintf(vb, sizeof(vb), "Muted");
-        else snprintf(vb, sizeof(vb), "%d%%", cached_vol_pct);
-        double vw = has_vol ? (measure_text(layout, f_tray, vb) + 32.0) : 30.0;
+        double vw = 30.0;
         rx -= vw;
         bool v_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, vw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_VOLUME, "", rx, py, vw, ph, true };
@@ -886,20 +1082,13 @@ static void render(void) {
             cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
             cairo_fill(cr);
         }
-        draw_speaker_icon(cr, rx + 8.0, cy, has_vol && cached_vol_muted);
-        if (has_vol) {
-            draw_text_ellip(cr, layout, f_tray, vb, rx + 25.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
-        }
+        draw_speaker_icon(cr, rx + 8.0, cy, cached_vol_pct, cached_vol_muted);
         rx -= 4.0;
     }
 
-    // Display Brightness pill (always visible; DDC/CI % + scroll wheel + Brightness popover)
+    // Display Brightness pill (fixed-size icon with distinct low/mid/high sun levels + scroll wheel + Brightness popover)
     {
-        char bb[24];
-        bool has_b = (cached_bright_pct >= 0);
-        if (has_b) snprintf(bb, sizeof(bb), "%d%%", cached_bright_pct);
-        else bb[0] = 0;
-        double bw = has_b ? (measure_text(layout, f_tray, bb) + 30.0) : 30.0;
+        double bw = 30.0;
         rx -= bw;
         bool b_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, bw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_BRIGHTNESS, "", rx, py, bw, ph, true };
@@ -908,10 +1097,7 @@ static void render(void) {
             cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
             cairo_fill(cr);
         }
-        draw_sun_icon(cr, has_b ? (rx + 14.0) : (rx + bw * 0.5), cy);
-        if (has_b) {
-            draw_text_ellip(cr, layout, f_tray, bb, rx + 24.0, cy, 0, 0.776, 0.788, 0.816, 0.95);
-        }
+        draw_sun_icon(cr, rx + bw * 0.5, cy, cached_bright_pct);
         rx -= 4.0;
     }
 
@@ -930,31 +1116,33 @@ static void render(void) {
         rx -= 4.0;
     }
 
-    // Microphone / YapYap Dictation pill (always visible; mic icon + state dot + Dictation popover)
+    // Microphone / YapYap Dictation pill (fixed-size icon: idle=neutral, recording=red, processing=animated yellow)
     {
-        bool show_txt = (cached_yy_state == 2 || cached_yy_state == 3);
-        const char *dlbl = (cached_yy_state == 2) ? "REC" : "…";
-        double dw = show_txt ? (measure_text(layout, f_tray, dlbl) + 30.0) : 30.0;
+        double dw = 30.0;
         rx -= dw;
         bool d_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, dw, ph);
         tray[n_tray++] = (TrayItem){ TRAY_DICTATION, "", rx, py, dw, ph, true };
-        if (cached_yy_state == 2 || d_hov) {
+        double anim_sec = 0.0;
+        if (cached_yy_state == 3) {
+            uint64_t now_ms = now_monotonic_ms();
+            if (yy_anim_start_ms == 0) yy_anim_start_ms = now_ms;
+            anim_sec = (double)(now_ms - yy_anim_start_ms) / 1000.0;
+        } else {
+            yy_anim_start_ms = 0;
+        }
+        if (cached_yy_state == 2 || cached_yy_state == 3 || d_hov) {
             squircle_path(cr, rx, py, dw, ph, 8.0);
-            if (cached_yy_state == 2) cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.22);
-            else cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            if (cached_yy_state == 2) {
+                cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.20);
+            } else if (cached_yy_state == 3) {
+                double pulse = 0.5 + 0.5 * sin(anim_sec * 6.0);
+                cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.10 + 0.10 * pulse);
+            } else {
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+            }
             cairo_fill(cr);
         }
-        double mic_cx = show_txt ? (rx + 13.5) : (rx + dw * 0.5);
-        draw_mic_icon(cr, mic_cx, cy, cached_yy_state);
-        if (!show_txt && cached_yy_state == 1) {
-            cairo_new_path(cr);
-            cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.95);
-            cairo_arc(cr, mic_cx + 6.0, cy - 4.5, 2.0, 0, 2 * M_PI);
-            cairo_fill(cr);
-        }
-        if (show_txt) {
-            draw_text_ellip(cr, layout, f_tray, dlbl, rx + 23.0, cy, 0, 0.933, 0.941, 0.961, 0.95);
-        }
+        draw_mic_icon(cr, rx + dw * 0.5, cy, cached_yy_state, anim_sec);
         rx -= 4.0;
     }
 
@@ -1762,7 +1950,10 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                     snprintf(cmd, sizeof(cmd), "ferrite-settings --popover dictation --anchor-right %d", anchor_r);
                     spawn_cmd(cmd);
                     break;
-                case TRAY_THERMAL:   spawn_cmd("ferrite-settings --page sensors"); break;
+                case TRAY_THERMAL:
+                case TRAY_GPU_THERMAL:
+                    spawn_cmd("ferrite-settings --page sensors");
+                    break;
                 case TRAY_SETTINGS:  spawn_cmd("ferrite-settings"); break;
                 case TRAY_CLOCK:     spawn_cmd("ferrite-settings --page time"); break;
             }
@@ -1953,6 +2144,19 @@ int main(void) {
     refresh_telemetry();
     spawn_cmd("ferrite-settings --ddc-probe");
     sni_tray_init(on_sni_change, on_sni_menu_ready);
+
+    // Watch XDG_RUNTIME_DIR via inotify for instant (<1ms) dictation & brightness icon updates
+    inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (inotify_fd >= 0) {
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        if (!rt || !*rt) rt = "/tmp";
+        if (inotify_add_watch(inotify_fd, rt,
+                IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MODIFY) < 0) {
+            close(inotify_fd);
+            inotify_fd = -1;
+        }
+    }
+
     int wl_fd = wl_display_get_fd(display);
     time_t last_poll = time(NULL);
 
@@ -1974,21 +2178,38 @@ int main(void) {
         }
         wl_display_flush(display);
 
-        struct pollfd pfds[2];
+        struct pollfd pfds[3];
         pfds[0].fd = wl_fd;
         pfds[0].events = POLLIN;
         pfds[0].revents = 0;
         nfds_t nfds = 1;
+        int bus_idx = -1;
+        int ino_idx = -1;
 
         short bus_ev = POLLIN;
-        int timeout_ms = (hover_tray_kind >= 0 && !hover_pop_triggered) ? 60 : 1000;
+        int timeout_ms = 1000;
+        if (cached_yy_state == 3) timeout_ms = 50; // smooth 20fps yellow processing animation
+        else if (cached_yy_state == 2) timeout_ms = 100;
+        if (hover_tray_kind >= 0 && !hover_pop_triggered && timeout_ms > 60) {
+            timeout_ms = 60;
+        }
         int bus_fd = sni_tray_get_poll_fd(&bus_ev, &timeout_ms);
         if (bus_fd >= 0) {
-            pfds[1].fd = bus_fd;
-            pfds[1].events = bus_ev;
-            pfds[1].revents = 0;
-            nfds = 2;
+            bus_idx = (int)nfds;
+            pfds[nfds].fd = bus_fd;
+            pfds[nfds].events = bus_ev;
+            pfds[nfds].revents = 0;
+            nfds++;
         }
+        if (inotify_fd >= 0) {
+            ino_idx = (int)nfds;
+            pfds[nfds].fd = inotify_fd;
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds++;
+        }
+        if (cached_yy_state == 3 && timeout_ms > 50) timeout_ms = 50;
+        else if (cached_yy_state == 2 && timeout_ms > 100) timeout_ms = 100;
         if (hover_tray_kind >= 0 && !hover_pop_triggered && timeout_ms > 60) {
             timeout_ms = 60;
         }
@@ -2004,6 +2225,56 @@ int main(void) {
             wl_display_cancel_read(display);
         }
 
+        if (ino_idx >= 0 && (pfds[ino_idx].revents & POLLIN)) {
+            char ibuf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+            bool check_yy = false, check_ddc = false;
+            for (;;) {
+                ssize_t n = read(inotify_fd, ibuf, sizeof(ibuf));
+                if (n <= 0) break;
+                for (ssize_t off = 0; off < n;) {
+                    struct inotify_event *ev = (struct inotify_event *)(ibuf + off);
+                    if (ev->len == 0) {
+                        check_yy = true;
+                        check_ddc = true;
+                    } else if (strncmp(ev->name, "yapyap-state-", 13) == 0 ||
+                               strcmp(ev->name, "ferrite-yapyap.pid") == 0) {
+                        check_yy = true;
+                    } else if (strcmp(ev->name, "ferrite-ddc.state") == 0) {
+                        check_ddc = true;
+                    }
+                    off += (ssize_t)(sizeof(struct inotify_event) + ev->len);
+                }
+            }
+            if (check_yy) {
+                int pyy = cached_yy_state;
+                read_dictation_state();
+                if (cached_yy_state != pyy) {
+                    if (cached_yy_state == 3) {
+                        yy_anim_start_ms = now_monotonic_ms();
+                        last_anim_frame_ms = yy_anim_start_ms;
+                    }
+                    needs_redraw = true;
+                }
+            }
+            if (check_ddc) {
+                int pb = cached_bright_pct;
+                read_brightness();
+                if (cached_bright_pct != pb) needs_redraw = true;
+            }
+        }
+
+        if (cached_yy_state == 2 || cached_yy_state == 3) {
+            uint64_t now_ms = now_monotonic_ms();
+            if (now_ms - last_anim_frame_ms >= 50) {
+                last_anim_frame_ms = now_ms;
+                int pyy = cached_yy_state;
+                read_dictation_state();
+                if (cached_yy_state == 3 || cached_yy_state != pyy) {
+                    needs_redraw = true;
+                }
+            }
+        }
+
         if (hover_tray_kind >= 0 && !hover_pop_triggered) {
             if (now_monotonic_ms() - hover_enter_ms >= 200) {
                 hover_pop_triggered = true;
@@ -2015,21 +2286,22 @@ int main(void) {
             }
         }
 
-        if (nfds == 2 && (pfds[1].revents != 0 || ret == 0)) {
+        if (bus_idx >= 0 && (pfds[bus_idx].revents != 0 || ret == 0)) {
             sni_tray_dispatch();
         }
 
         time_t now = time(NULL);
         if (now != last_poll) {
             static time_t last_drawn_min = -1;
-            int pv = cached_vol_pct, pb = cached_bright_pct, pt = cached_temp_c, pyy = cached_yy_state;
+            int pv = cached_vol_pct, pb = cached_bright_pct, pt = cached_temp_c, pg = cached_gpu_temp_c, pyy = cached_yy_state;
             bool pm = cached_vol_muted, pn = cached_net_up;
             last_poll = now;
             refresh_telemetry();
             sni_tray_maybe_reconnect();
             time_t cur_min = now / 60;
             if (cur_min != last_drawn_min || pv != cached_vol_pct || pm != cached_vol_muted ||
-                pb != cached_bright_pct || pn != cached_net_up || pt != cached_temp_c || pyy != cached_yy_state) {
+                pb != cached_bright_pct || pn != cached_net_up || pt != cached_temp_c ||
+                pg != cached_gpu_temp_c || pyy != cached_yy_state) {
                 last_drawn_min = cur_min;
                 needs_redraw = true;
             }
@@ -2044,6 +2316,9 @@ int main(void) {
         }
     }
 
+    if (inotify_fd >= 0) close(inotify_fd);
+    if (nvml_ready && nvml_shutdown_cb) nvml_shutdown_cb();
+    if (nvml_lib) dlclose(nvml_lib);
     popup_close();
     sni_tray_shutdown();
     wl_display_disconnect(display);

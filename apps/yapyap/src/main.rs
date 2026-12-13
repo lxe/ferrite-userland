@@ -30,6 +30,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MIN_RECORDING_SECS: f64 = 0.28;
+const MAX_RECORDING_SECS: u64 = 120;
 const SIGINT: c_int = 2;
 const SIGTERM: c_int = 15;
 
@@ -586,13 +587,14 @@ fn cmd_run(cfg: Config) -> i32 {
     let tx_r = tx.clone();
 
     listener.run(
+        Duration::from_secs(MAX_RECORDING_SECS),
         || STOP_REQUESTED.load(Ordering::SeqCst),
         move || {
             if let Ok(mut d) = duck_p.lock() {
                 d.duck();
             }
             if let Ok(mut r) = rec_p.lock() {
-                r.start();
+                r.start(Some(Duration::from_secs(MAX_RECORDING_SECS)));
             }
             write_status(true, true, false, "", "");
             eprintln!("[ferrite-yapyap] recording...");
