@@ -363,6 +363,11 @@ unsafe extern "C" {
         ...
     ) -> *mut c_void;
     pub fn gtk_file_chooser_get_filename(chooser: *mut c_void) -> *mut c_char;
+    pub fn gtk_file_chooser_set_current_folder(chooser: *mut c_void, path: *const c_char) -> c_int;
+    pub fn gtk_file_chooser_set_preview_widget(chooser: *mut c_void, widget: *mut c_void);
+    pub fn gtk_file_chooser_set_preview_widget_active(chooser: *mut c_void, active: c_int);
+    pub fn gtk_file_chooser_set_use_preview_label(chooser: *mut c_void, use_label: c_int);
+    pub fn gtk_file_chooser_get_preview_filename(chooser: *mut c_void) -> *mut c_char;
     pub fn gtk_file_filter_new() -> *mut c_void;
     pub fn gtk_file_filter_set_name(filter: *mut c_void, name: *const c_char);
     pub fn gtk_file_filter_add_mime_type(filter: *mut c_void, mime: *const c_char);
@@ -375,8 +380,23 @@ unsafe extern "C" {
     pub fn gtk_label_set_selectable(lbl: *mut c_void, selectable: c_int);
     pub fn gtk_label_set_ellipsize(lbl: *mut c_void, mode: c_int);
 
+    pub fn gtk_image_new() -> *mut c_void;
     pub fn gtk_image_new_from_icon_name(icon_name: *const c_char, size: c_int) -> *mut c_void;
     pub fn gtk_image_set_pixel_size(img: *mut c_void, px: c_int);
+    pub fn gtk_image_set_from_pixbuf(img: *mut c_void, pixbuf: *mut c_void);
+    pub fn gtk_image_clear(img: *mut c_void);
+    pub fn gdk_pixbuf_new_from_file_at_scale(
+        filename: *const c_char,
+        width: c_int,
+        height: c_int,
+        preserve_aspect_ratio: c_int,
+        error: *mut *mut c_void,
+    ) -> *mut c_void;
+    pub fn gdk_pixbuf_get_file_info(
+        filename: *const c_char,
+        width: *mut c_int,
+        height: *mut c_int,
+    ) -> *mut c_void;
     pub fn gtk_icon_theme_get_default() -> *mut c_void;
     pub fn gtk_icon_theme_prepend_search_path(theme: *mut c_void, path: *const c_char);
 

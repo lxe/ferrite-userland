@@ -84,13 +84,33 @@ selection,
 
 headerbar,
 .titlebar {
-  min-height: 44px;
-  padding: 0 14px;
+  min-height: 48px;
+  padding: 8px 14px;
   background-color: @sh_surface_rail;
   background-image: none;
   color: @sh_ink_primary;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   box-shadow: none;
+}
+
+headerbar button:not(.titlebutton),
+.titlebar button:not(.titlebutton) {
+  min-height: 30px;
+  padding: 4px 13px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+headerbar button.image-button:not(.titlebutton),
+.titlebar button.image-button:not(.titlebutton) {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
+headerbar button.text-button:not(.titlebutton),
+.titlebar button.text-button:not(.titlebutton) {
+  padding: 4px 14px;
 }
 
 headerbar:backdrop,
@@ -198,8 +218,15 @@ button:checked {
 }
 
 button:disabled {
-  opacity: 0.40;
+  opacity: 0.52;
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.07);
+  color: @sh_ink_muted;
   box-shadow: none;
+}
+
+button:disabled label {
+  color: @sh_ink_secondary;
 }
 
 button.flat {
@@ -1064,10 +1091,166 @@ window.thunar.csd > decoration:backdrop {
   min-height: 1px;
 }
 
+placessidebar {
+  min-width: 196px;
+  background-color: @sh_surface_rail;
+}
+
+placessidebar list {
+  padding: 8px 0;
+  background-color: @sh_surface_rail;
+}
+
 placessidebar row {
-  padding: 5px 10px;
+  min-height: 32px;
+  padding: 5px 12px;
   margin: 1px 8px;
-  border-radius: 9px;
+  border-radius: 8px;
+  color: @sh_ink_muted;
+  font-size: 13.5px;
+}
+
+placessidebar row:hover:not(:selected) {
+  background-color: rgba(255, 255, 255, 0.048);
+  color: @sh_ink_secondary;
+}
+
+placessidebar row:selected,
+placessidebar row:selected:focus,
+placessidebar row:selected:hover {
+  background-color: rgba(255, 255, 255, 0.088);
+  color: @sh_ink_primary;
+  font-weight: 500;
+}
+
+placessidebar row image.sidebar-icon {
+  margin-right: 10px;
+  opacity: 0.85;
+}
+
+placessidebar row:selected image.sidebar-icon {
+  opacity: 1.0;
+}
+
+placessidebar row label.sidebar-label {
+  padding: 0;
+}
+
+placessidebar row button.sidebar-button {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+placessidebar row button.sidebar-button:hover {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+placessidebar separator {
+  margin: 6px 14px;
+  min-height: 1px;
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ---------------- GTK FileChooser Dialogs ---------------- */
+
+filechooser {
+  background-color: @sh_surface_canvas;
+}
+
+filechooser #pathbarbox {
+  background-color: @sh_surface_rail;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 7px 12px;
+}
+
+filechooser #pathbarbox button,
+filechooser .path-bar button {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  color: @sh_ink_muted;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+filechooser #pathbarbox button:hover,
+filechooser .path-bar button:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: @sh_ink_primary;
+}
+
+filechooser #pathbarbox button:checked,
+filechooser .path-bar button:checked {
+  background-color: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: @sh_ink_primary;
+}
+
+filechooser #pathbarbox button image + label,
+filechooser .path-bar button image + label {
+  margin-left: 6px;
+}
+
+filechooser treeview.view {
+  background-color: @sh_surface_canvas;
+  color: @sh_ink_primary;
+  padding: 5px 8px;
+}
+
+filechooser treeview.view:selected,
+filechooser treeview.view:selected:focus,
+filechooser treeview.view:selected:hover {
+  border-radius: 0;
+  background-color: rgba(255, 255, 255, 0.085);
+  color: @sh_ink_primary;
+}
+
+filechooser treeview header button {
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: @sh_ink_muted;
+  background-color: @sh_surface_canvas;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+filechooser actionbar > revealer > box {
+  min-height: 44px;
+  padding: 8px 14px;
+  background-color: @sh_surface_rail;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+filechooser actionbar combobox button.combo {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+filechooser .fc-preview-pane {
+  background-color: @sh_surface_rail;
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 16px;
+}
+
+filechooser .fc-preview-title {
+  color: @sh_ink_primary;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+filechooser .fc-preview-meta {
+  color: @sh_ink_muted;
+  font-size: 12px;
 }
 
 infobar {
