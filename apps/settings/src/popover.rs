@@ -918,6 +918,11 @@ extern "C" fn on_menu_open_sensors(_b: *mut c_void, _d: *mut c_void) {
     unsafe { gtk_main_quit() };
 }
 
+extern "C" fn on_menu_open_network(_b: *mut c_void, _d: *mut c_void) {
+    spawn_detached(&["--page", "network"]);
+    unsafe { gtk_main_quit() };
+}
+
 extern "C" fn on_menu_yy_toggle(_b: *mut c_void, _d: *mut c_void) {
     let live = yapyap::read_live_state();
     let verb = if live.running { "stop" } else { "start" };
@@ -1524,6 +1529,10 @@ unsafe fn build_context_menu(content: *mut c_void, st: &mut PopoverState) {
                 let cp = make_menu_item("ferrite-network-symbolic", "Copy IPv4", None);
                 connect(cp, "clicked", on_menu_copy_ip as *const c_void, ptr::null_mut());
                 gtk_box_pack_start(content, cp, 0, 0, 0);
+
+                let net_drives = make_menu_item("ferrite-network-symbolic", "Network & Drives…", None);
+                connect(net_drives, "clicked", on_menu_open_network as *const c_void, ptr::null_mut());
+                gtk_box_pack_start(content, net_drives, 0, 0, 0);
 
                 gtk_box_pack_start(content, make_menu_sep(), 0, 0, 0);
                 let sens = make_menu_item("ferrite-sensors-symbolic", "System Sensors", None);

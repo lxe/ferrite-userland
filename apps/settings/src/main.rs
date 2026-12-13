@@ -11,6 +11,7 @@ mod fonts;
 mod gtk;
 mod input;
 mod launcher;
+mod netfs;
 mod network;
 mod popover;
 mod system;
@@ -621,6 +622,13 @@ const PAGES: &[NavPage] = &[
         keywords: "shortcuts keybindings hotkeys keys super alt tab snap close terminal launcher",
     },
     NavPage {
+        id: "network",
+        title: "Network",
+        icon: "ferrite-network-symbolic",
+        section: "System",
+        keywords: "network smb cifs bonjour mdns ws-discovery nas share drive mount remote files lan",
+    },
+    NavPage {
         id: "time",
         title: "Time & Date",
         icon: "ferrite-clock-symbolic",
@@ -928,6 +936,32 @@ struct App {
     time_geo_busy: Arc<AtomicBool>,
     time_geo_result: Arc<Mutex<Option<Result<time_ntp::GeoLocation, String>>>>,
 
+    // Network Drives & Discovery (SMB2/3 + Bonjour/mDNS + WS-Discovery)
+    net_mounts_box: *mut c_void,
+    net_hosts_box: *mut c_void,
+    net_shares_box: *mut c_void,
+    net_shares_hdr: *mut c_void,
+    net_scan_btn: *mut c_void,
+    net_host_entry: *mut c_void,
+    net_share_entry: *mut c_void,
+    net_seg_guest: *mut c_void,
+    net_seg_user: *mut c_void,
+    net_creds_box: *mut c_void,
+    net_user_entry: *mut c_void,
+    net_pass_entry: *mut c_void,
+    net_pass_visible: bool,
+    net_guest_mode: bool,
+    net_auto_sw: *mut c_void,
+    net_browse_btn: *mut c_void,
+    net_mount_btn: *mut c_void,
+    net_status_lbl: *mut c_void,
+    net_busy: Arc<AtomicBool>,
+    net_mounts_result: Arc<Mutex<Option<Result<Vec<netfs::MountEntry>, String>>>>,
+    net_hosts_result: Arc<Mutex<Option<Result<Vec<netfs::DiscoveredHost>, String>>>>,
+    net_shares_result: Arc<Mutex<Option<Result<netfs::SharesResult, String>>>>,
+    net_action_result: Arc<Mutex<Option<Result<String, String>>>>,
+    net_loaded_once: bool,
+
     // System & Sensors widgets & state
     rapl: RaplTracker,
     sys_os_lbl: *mut c_void,
@@ -987,6 +1021,14 @@ fn update_footer_cta(app: &mut App, page_id: &'static str) {
         "sound" => refresh_sound(app),
         "dictation" => refresh_yapyap_state(app),
         "sensors" => refresh_sensors(app),
+        "network" => {
+            if !app.net_loaded_once {
+                app.net_loaded_once = true;
+                trigger_net_refresh(app, false);
+            } else {
+                trigger_net_mounts_refresh(app);
+            }
+        }
         "time" => {
             ensure_timezones_loaded(app);
             refresh_time_clock(app);
@@ -1010,6 +1052,7 @@ fn select_page(app: &mut App, page_id: &str) {
         "audio" => "sound",
         "yapyap" | "voice" => "dictation",
         "system" => "sensors",
+        "smb" | "shares" | "drives" | "lan" | "cifs" => "network",
         "clock" | "date" | "location" | "ntp" => "time",
         "font" | "appearance" | "smoothing" => "fonts",
         other => other,
@@ -1022,6 +1065,637 @@ fn select_page(app: &mut App, page_id: &str) {
         }
         set_label(app.pane_title, page.0.title);
         update_footer_cta(app, page.0.id);
+    }
+}
+
+// ---------------- Network Drives & Discovery Logic ----------------
+
+fn set_net_status(app: &App, msg: &str, kind: &str) {
+    set_label(app.net_status_lbl, if msg.is_empty() { " " } else { msg });
+    for c in ["sh-text-muted-sm", "sh-text-success", "sh-text-danger"] {
+        remove_class(app.net_status_lbl, c);
+    }
+    add_class(app.net_status_lbl, kind);
+}
+
+fn sync_net_auth_mode(app: &App) {
+    unsafe {
+        if app.net_guest_mode {
+            add_class(app.net_seg_guest, "seg-active");
+            remove_class(app.net_seg_user, "seg-active");
+            gtk_widget_set_visible(app.net_creds_box, 0);
+        } else {
+            remove_class(app.net_seg_guest, "seg-active");
+            add_class(app.net_seg_user, "seg-active");
+            gtk_widget_set_visible(app.net_creds_box, 1);
+        }
+    }
+}
+
+fn trigger_net_mounts_refresh(app: &App) {
+    let slot = app.net_mounts_result.clone();
+    thread::spawn(move || {
+        let res = netfs::list_mounts();
+        if let Ok(mut g) = slot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn trigger_net_refresh(app: &App, active_scan: bool) {
+    trigger_net_mounts_refresh(app);
+    let hslot = app.net_hosts_result.clone();
+    unsafe { gtk_widget_set_sensitive(app.net_scan_btn, 0) };
+    if active_scan {
+        set_net_status(app, "Scanning Bonjour & WS-Discovery…", "sh-text-muted-sm");
+    }
+    thread::spawn(move || {
+        let res = netfs::discover(active_scan);
+        if let Ok(mut g) = hslot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn trigger_net_browse_shares(app: &App, host: String, port: u16) {
+    if host.trim().is_empty() {
+        set_net_status(app, "Enter a server hostname or IP first", "sh-text-danger");
+        return;
+    }
+    let user = get_entry_text(app.net_user_entry);
+    let pass = get_entry_text(app.net_pass_entry);
+    let guest = app.net_guest_mode || (user.trim().is_empty() && pass.is_empty());
+    let slot = app.net_shares_result.clone();
+    set_net_status(app, &format!("Listing shares on {host}…"), "sh-text-muted-sm");
+    unsafe { gtk_widget_set_sensitive(app.net_browse_btn, 0) };
+    thread::spawn(move || {
+        let res = netfs::list_shares(host.trim(), port, user.trim(), &pass, guest);
+        if let Ok(mut g) = slot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn trigger_net_mount(
+    app: &App,
+    host: String,
+    port: u16,
+    share: String,
+    user: String,
+    pass: String,
+    guest: bool,
+    save: bool,
+    auto_mount: bool,
+) {
+    if host.trim().is_empty() || share.trim().is_empty() {
+        set_net_status(app, "Enter both server and share name", "sh-text-danger");
+        return;
+    }
+    if app.net_busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    set_net_status(app, &format!("Mounting //{host}/{share}…"), "sh-text-muted-sm");
+    unsafe { gtk_widget_set_sensitive(app.net_mount_btn, 0) };
+    let aslot = app.net_action_result.clone();
+    let mslot = app.net_mounts_result.clone();
+    thread::spawn(move || {
+        let res = match netfs::mount_share(
+            host.trim(),
+            port,
+            share.trim().trim_matches('/'),
+            user.trim(),
+            &pass,
+            guest,
+            save,
+            auto_mount,
+        ) {
+            Ok(m) => Ok(format!(
+                "Mounted {} ({}{})",
+                m.label,
+                m.dialect,
+                if m.encrypted { " · Encrypted" } else { "" }
+            )),
+            Err(e) => Err(e),
+        };
+        let mounts = netfs::list_mounts();
+        if let Ok(mut g) = mslot.lock() {
+            *g = Some(mounts);
+        }
+        if let Ok(mut g) = aslot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+fn parse_host_and_share(raw_host: &str, raw_share: &str) -> (String, u16, String) {
+    let trimmed = raw_host
+        .trim()
+        .strip_prefix("smb://")
+        .or_else(|| raw_host.trim().strip_prefix("//"))
+        .unwrap_or(raw_host.trim());
+    let mut parts = trimmed.splitn(2, '/');
+    let hp = parts.next().unwrap_or("");
+    let url_share = parts
+        .next()
+        .map(|s| s.trim_matches('/').to_string())
+        .unwrap_or_default();
+    let (host, port) = if let Some((h, p)) = hp.rsplit_once(':') {
+        if let Ok(pn) = p.parse::<u16>() {
+            (h.to_string(), pn)
+        } else {
+            (hp.to_string(), 445)
+        }
+    } else {
+        (hp.to_string(), 445)
+    };
+    let share = if !raw_share.trim().is_empty() {
+        raw_share.trim().trim_matches('/').to_string()
+    } else {
+        url_share
+    };
+    (host, port, share)
+}
+
+struct NetRowPayload {
+    app: *mut App,
+    arg1: String,
+    arg2: String,
+    port: u16,
+}
+
+extern "C" fn drop_net_payload(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut NetRowPayload)) };
+    }
+}
+
+unsafe fn attach_net_click(btn: *mut c_void, cb: *const c_void, payload: NetRowPayload) {
+    let raw = Box::into_raw(Box::new(payload)) as *mut c_void;
+    unsafe {
+        let key = cstr("ferrite-net-payload");
+        g_object_set_data_full(btn, key.as_ptr(), raw, Some(drop_net_payload));
+        connect(btn, "clicked", cb, raw);
+    }
+}
+
+extern "C" fn on_net_open_mount_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let _ = std::process::Command::new("thunar")
+        .arg(&p.arg1)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+extern "C" fn on_net_unmount_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    let target = p.arg1.clone();
+    set_net_status(app, "Unmounting…", "sh-text-muted-sm");
+    let aslot = app.net_action_result.clone();
+    let mslot = app.net_mounts_result.clone();
+    thread::spawn(move || {
+        let res = netfs::unmount_share(&target);
+        let mounts = netfs::list_mounts();
+        if let Ok(mut g) = mslot.lock() {
+            *g = Some(mounts);
+        }
+        if let Ok(mut g) = aslot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+extern "C" fn on_net_remount_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    trigger_net_mount(
+        app,
+        p.arg1.clone(),
+        p.port,
+        p.arg2.clone(),
+        String::new(),
+        String::new(),
+        true,
+        false,
+        true,
+    );
+}
+
+extern "C" fn on_net_forget_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    let id = p.arg1.clone();
+    set_net_status(app, "Removing saved drive…", "sh-text-muted-sm");
+    let aslot = app.net_action_result.clone();
+    let mslot = app.net_mounts_result.clone();
+    thread::spawn(move || {
+        let res = netfs::forget_share(&id);
+        let mounts = netfs::list_mounts();
+        if let Ok(mut g) = mslot.lock() {
+            *g = Some(mounts);
+        }
+        if let Ok(mut g) = aslot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+extern "C" fn on_net_auto_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    let id = p.arg1.clone();
+    let on = unsafe { gtk_switch_get_active(sw) != 0 };
+    let aslot = app.net_action_result.clone();
+    let mslot = app.net_mounts_result.clone();
+    thread::spawn(move || {
+        let res = netfs::set_auto_mount(&id, on).map(|_| {
+            if on {
+                "Auto-mount enabled".to_string()
+            } else {
+                "Auto-mount disabled".to_string()
+            }
+        });
+        let mounts = netfs::list_mounts();
+        if let Ok(mut g) = mslot.lock() {
+            *g = Some(mounts);
+        }
+        if let Ok(mut g) = aslot.lock() {
+            *g = Some(res);
+        }
+    });
+}
+
+extern "C" fn on_net_host_browse_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    set_entry_text(app.net_host_entry, &p.arg1);
+    trigger_net_browse_shares(app, p.arg1.clone(), p.port);
+}
+
+extern "C" fn on_net_share_pick_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let p = unsafe { &*(data as *const NetRowPayload) };
+    let app = unsafe { &mut *p.app };
+    set_entry_text(app.net_host_entry, &p.arg1);
+    set_entry_text(app.net_share_entry, &p.arg2);
+    let user = get_entry_text(app.net_user_entry);
+    let pass = get_entry_text(app.net_pass_entry);
+    let guest = app.net_guest_mode || (user.trim().is_empty() && pass.is_empty());
+    let auto = unsafe { gtk_switch_get_active(app.net_auto_sw) != 0 };
+    trigger_net_mount(
+        app,
+        p.arg1.clone(),
+        p.port,
+        p.arg2.clone(),
+        user,
+        pass,
+        guest,
+        true,
+        auto,
+    );
+}
+
+extern "C" fn on_net_scan_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    trigger_net_refresh(app, true);
+}
+
+extern "C" fn on_net_refresh_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    trigger_net_mounts_refresh(app);
+}
+
+extern "C" fn on_net_guest_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    app.net_guest_mode = true;
+    sync_net_auth_mode(app);
+}
+
+extern "C" fn on_net_user_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    app.net_guest_mode = false;
+    sync_net_auth_mode(app);
+}
+
+extern "C" fn on_net_pass_eye_press(
+    entry: *mut c_void,
+    pos: c_int,
+    _ev: *mut c_void,
+    data: *mut c_void,
+) {
+    if pos != GTK_ENTRY_ICON_SECONDARY {
+        return;
+    }
+    let app = unsafe { &mut *(data as *mut App) };
+    app.net_pass_visible = !app.net_pass_visible;
+    unsafe {
+        gtk_entry_set_visibility(entry, if app.net_pass_visible { 1 } else { 0 });
+        let ic = cstr(if app.net_pass_visible {
+            "ferrite-eye-off-symbolic"
+        } else {
+            "ferrite-eye-symbolic"
+        });
+        gtk_entry_set_icon_from_icon_name(entry, GTK_ENTRY_ICON_SECONDARY, ic.as_ptr());
+    }
+}
+
+extern "C" fn on_net_browse_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    let (host, port, _) =
+        parse_host_and_share(&get_entry_text(app.net_host_entry), &get_entry_text(app.net_share_entry));
+    trigger_net_browse_shares(app, host, port);
+}
+
+extern "C" fn on_net_mount_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    let (host, port, share) =
+        parse_host_and_share(&get_entry_text(app.net_host_entry), &get_entry_text(app.net_share_entry));
+    let user = get_entry_text(app.net_user_entry);
+    let pass = get_entry_text(app.net_pass_entry);
+    let guest = app.net_guest_mode || (user.trim().is_empty() && pass.is_empty());
+    let auto = unsafe { gtk_switch_get_active(app.net_auto_sw) != 0 };
+    trigger_net_mount(app, host, port, share, user, pass, guest, true, auto);
+}
+
+fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
+    let app_ref = unsafe { &*app };
+    clear_box(app_ref.net_mounts_box);
+    unsafe {
+        if mounts.is_empty() {
+            let empty = make_label("No network drives mounted or saved yet.", "sh-text-muted-sm");
+            gtk_widget_set_margin_top(empty, 8);
+            gtk_widget_set_margin_bottom(empty, 8);
+            gtk_box_pack_start(app_ref.net_mounts_box, empty, 0, 0, 0);
+            gtk_widget_show_all(app_ref.net_mounts_box);
+            return;
+        }
+        for m in mounts {
+            let sub = if m.mounted {
+                let mut meta = format!("//{}/{}", m.host, m.share);
+                if !m.dialect.is_empty() {
+                    meta.push_str(&format!(" · {}", m.dialect));
+                }
+                if m.encrypted {
+                    meta.push_str(" · Encrypted");
+                }
+                meta
+            } else if let Some(ref e) = m.error {
+                format!("//{}/{} · {e}", m.host, m.share)
+            } else {
+                format!(
+                    "//{}/{} · Saved{}",
+                    m.host,
+                    m.share,
+                    if m.auto_mount { " · Auto-mount" } else { "" }
+                )
+            };
+
+            let actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+            if m.mounted {
+                let open_btn = make_icon_button("ferrite-folder-symbolic", "Open", None);
+                attach_squircle(open_btn, SquircleKind::Button);
+                attach_net_click(
+                    open_btn,
+                    on_net_open_mount_clicked as *const c_void,
+                    NetRowPayload {
+                        app,
+                        arg1: m.mount_point.clone(),
+                        arg2: String::new(),
+                        port: m.port,
+                    },
+                );
+                let um_btn = make_icon_button("ferrite-close-symbolic", "Unmount", None);
+                attach_squircle(um_btn, SquircleKind::Button);
+                attach_net_click(
+                    um_btn,
+                    on_net_unmount_clicked as *const c_void,
+                    NetRowPayload {
+                        app,
+                        arg1: m.id.clone(),
+                        arg2: String::new(),
+                        port: m.port,
+                    },
+                );
+                gtk_box_pack_start(actions, open_btn, 0, 0, 0);
+                gtk_box_pack_start(actions, um_btn, 0, 0, 0);
+            } else {
+                let m_btn = make_icon_button("ferrite-network-symbolic", "Mount", None);
+                attach_squircle(m_btn, SquircleKind::Button);
+                attach_net_click(
+                    m_btn,
+                    on_net_remount_clicked as *const c_void,
+                    NetRowPayload {
+                        app,
+                        arg1: m.host.clone(),
+                        arg2: m.share.clone(),
+                        port: m.port,
+                    },
+                );
+                gtk_box_pack_start(actions, m_btn, 0, 0, 0);
+            }
+            if m.saved {
+                let sw = gtk_switch_new();
+                gtk_switch_set_active(sw, if m.auto_mount { 1 } else { 0 });
+                gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
+                let tip = cstr("Auto-mount on login");
+                gtk_widget_set_tooltip_text(sw, tip.as_ptr());
+                let raw = Box::into_raw(Box::new(NetRowPayload {
+                    app,
+                    arg1: m.id.clone(),
+                    arg2: String::new(),
+                    port: m.port,
+                })) as *mut c_void;
+                let key = cstr("ferrite-net-auto");
+                g_object_set_data_full(sw, key.as_ptr(), raw, Some(drop_net_payload));
+                connect(sw, "notify::active", on_net_auto_toggled as *const c_void, raw);
+                gtk_box_pack_start(actions, sw, 0, 0, 0);
+
+                let fg_btn = make_icon_button("", "Forget", None);
+                attach_squircle(fg_btn, SquircleKind::Button);
+                attach_net_click(
+                    fg_btn,
+                    on_net_forget_clicked as *const c_void,
+                    NetRowPayload {
+                        app,
+                        arg1: m.id.clone(),
+                        arg2: String::new(),
+                        port: m.port,
+                    },
+                );
+                gtk_box_pack_start(actions, fg_btn, 0, 0, 0);
+            }
+            gtk_box_pack_start(
+                app_ref.net_mounts_box,
+                make_row(&m.label, &sub, actions),
+                0,
+                0,
+                0,
+            );
+        }
+        gtk_widget_show_all(app_ref.net_mounts_box);
+    }
+}
+
+fn rebuild_net_hosts_ui(app: *mut App, hosts: &[netfs::DiscoveredHost]) {
+    let app_ref = unsafe { &*app };
+    clear_box(app_ref.net_hosts_box);
+    unsafe {
+        if hosts.is_empty() {
+            let empty = make_label(
+                "No local servers discovered yet (Bonjour / WS-Discovery).",
+                "sh-text-muted-sm",
+            );
+            gtk_widget_set_margin_top(empty, 8);
+            gtk_widget_set_margin_bottom(empty, 8);
+            gtk_box_pack_start(app_ref.net_hosts_box, empty, 0, 0, 0);
+            gtk_widget_show_all(app_ref.net_hosts_box);
+            return;
+        }
+        for h in hosts {
+            let src = if h.source.contains("ws-discovery") && h.source.contains("mdns") {
+                "Bonjour · WS-Discovery"
+            } else if h.source.contains("ws-discovery") {
+                "WS-Discovery"
+            } else {
+                "Bonjour"
+            };
+            let proto = if h.protocols.iter().any(|p| p == "smb") {
+                "SMB"
+            } else {
+                "Workstation"
+            };
+            let sub = format!("{} · {proto} · {src}", h.address);
+            let target = if !h.address.is_empty() {
+                h.address.clone()
+            } else {
+                h.hostname.clone()
+            };
+            let browse_btn = make_icon_button("ferrite-folder-symbolic", "Browse", None);
+            attach_squircle(browse_btn, SquircleKind::Button);
+            attach_net_click(
+                browse_btn,
+                on_net_host_browse_clicked as *const c_void,
+                NetRowPayload {
+                    app,
+                    arg1: target,
+                    arg2: String::new(),
+                    port: h.port,
+                },
+            );
+            gtk_box_pack_start(
+                app_ref.net_hosts_box,
+                make_row(&h.name, &sub, browse_btn),
+                0,
+                0,
+                0,
+            );
+        }
+        gtk_widget_show_all(app_ref.net_hosts_box);
+    }
+}
+
+fn rebuild_net_shares_ui(app: *mut App, res: &netfs::SharesResult) {
+    let app_ref = unsafe { &*app };
+    clear_box(app_ref.net_shares_box);
+    unsafe {
+        let title = format!(
+            "Shares on {} · {}{}",
+            res.host,
+            res.dialect,
+            if res.encrypted { " · Encrypted" } else { "" }
+        );
+        set_label(app_ref.net_shares_hdr, &title);
+        gtk_widget_set_visible(app_ref.net_shares_hdr, 1);
+        if res.shares.is_empty() {
+            let empty = make_label("No visible disk shares reported by this server.", "sh-text-muted-sm");
+            gtk_box_pack_start(app_ref.net_shares_box, empty, 0, 0, 0);
+        } else {
+            for s in &res.shares {
+                let m_btn = make_icon_button("ferrite-network-symbolic", "Mount", None);
+                attach_squircle(m_btn, SquircleKind::Button);
+                attach_net_click(
+                    m_btn,
+                    on_net_share_pick_clicked as *const c_void,
+                    NetRowPayload {
+                        app,
+                        arg1: res.host.clone(),
+                        arg2: s.name.clone(),
+                        port: 445,
+                    },
+                );
+                let sub = if s.comment.is_empty() {
+                    format!("//{}/{}", res.host, s.name)
+                } else {
+                    s.comment.clone()
+                };
+                gtk_box_pack_start(
+                    app_ref.net_shares_box,
+                    make_row(&s.name, &sub, m_btn),
+                    0,
+                    0,
+                    0,
+                );
+            }
+        }
+        gtk_widget_set_visible(app_ref.net_shares_box, 1);
+        gtk_widget_show_all(app_ref.net_shares_box);
+    }
+}
+
+fn poll_netfs(app: &mut App) {
+    let app_ptr = app as *mut App;
+    if let Some(res) = app.net_mounts_result.lock().ok().and_then(|mut g| g.take()) {
+        match res {
+            Ok(mounts) => rebuild_net_mounts_ui(app_ptr, &mounts),
+            Err(e) => {
+                clear_box(app.net_mounts_box);
+                unsafe {
+                    let lbl = make_label(&e, "sh-text-muted-sm");
+                    gtk_box_pack_start(app.net_mounts_box, lbl, 0, 0, 0);
+                    gtk_widget_show_all(app.net_mounts_box);
+                }
+            }
+        }
+    }
+    if let Some(res) = app.net_hosts_result.lock().ok().and_then(|mut g| g.take()) {
+        unsafe { gtk_widget_set_sensitive(app.net_scan_btn, 1) };
+        match res {
+            Ok(hosts) => {
+                let n = hosts.len();
+                rebuild_net_hosts_ui(app_ptr, &hosts);
+                if n > 0 {
+                    set_net_status(
+                        app,
+                        &format!("Found {n} local network {}", if n == 1 { "host" } else { "hosts" }),
+                        "sh-text-muted-sm",
+                    );
+                }
+            }
+            Err(e) => set_net_status(app, &e, "sh-text-danger"),
+        }
+    }
+    if let Some(res) = app.net_shares_result.lock().ok().and_then(|mut g| g.take()) {
+        unsafe { gtk_widget_set_sensitive(app.net_browse_btn, 1) };
+        match res {
+            Ok(sr) => {
+                set_net_status(
+                    app,
+                    &format!("{} · {} shares", sr.dialect, sr.shares.len()),
+                    "sh-text-success",
+                );
+                rebuild_net_shares_ui(app_ptr, &sr);
+            }
+            Err(e) => set_net_status(app, &e, "sh-text-danger"),
+        }
+    }
+    if let Some(res) = app.net_action_result.lock().ok().and_then(|mut g| g.take()) {
+        app.net_busy.store(false, Ordering::Release);
+        unsafe { gtk_widget_set_sensitive(app.net_mount_btn, 1) };
+        match res {
+            Ok(msg) => set_net_status(app, &msg, "sh-text-success"),
+            Err(e) => set_net_status(app, &e, "sh-text-danger"),
+        }
     }
 }
 
@@ -1344,6 +2018,7 @@ extern "C" fn on_mic_meter_tick(data: *mut c_void) -> c_int {
     let app = unsafe { &mut *(data as *mut App) };
     poll_single_instance(app);
     poll_ddc_and_time(app);
+    poll_netfs(app);
     let active = app.mic_stop.as_ref().is_some_and(|f| !f.load(Ordering::Acquire));
     if !active {
         if app.mic_stop.is_some() {
@@ -3713,6 +4388,132 @@ fn main() {
         let p_fonts = cstr("fonts");
         gtk_stack_add_named(stack, wrap_scroll(font_body), p_fonts.as_ptr());
 
+        // ================= PAGE: NETWORK DRIVES & DISCOVERY =================
+        let net_body = make_page_box();
+
+        // 1. Mounted & Saved Drives
+        let grp_net_mounts = make_group("Network Drives");
+        let net_refresh_btn = make_icon_button("ferrite-network-symbolic", "Refresh", None);
+        attach_squircle(net_refresh_btn, SquircleKind::Button);
+        gtk_box_pack_start(
+            grp_net_mounts,
+            make_row("Mounted & saved SMB3 shares", "Auto-mounted via /dev/fuse", net_refresh_btn),
+            0,
+            0,
+            0,
+        );
+        let net_mounts_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(grp_net_mounts, net_mounts_box, 0, 0, 0);
+        gtk_box_pack_start(net_body, grp_net_mounts, 0, 0, 0);
+
+        // 2. Local Network Discovery (Bonjour/mDNS + WS-Discovery)
+        let grp_net_disc = make_group("Local Network");
+        let net_scan_btn = make_icon_button("ferrite-search-symbolic", "Scan", None);
+        attach_squircle(net_scan_btn, SquircleKind::Button);
+        gtk_box_pack_start(
+            grp_net_disc,
+            make_row("Bonjour & WS-Discovery", "Discovers macOS, Linux, NAS, and Windows hosts", net_scan_btn),
+            0,
+            0,
+            0,
+        );
+        let net_hosts_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(grp_net_disc, net_hosts_box, 0, 0, 0);
+        let net_shares_hdr = make_label("", "sh-group-title");
+        gtk_widget_set_margin_top(net_shares_hdr, 12);
+        gtk_widget_set_no_show_all(net_shares_hdr, 1);
+        gtk_widget_set_visible(net_shares_hdr, 0);
+        let net_shares_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_no_show_all(net_shares_box, 1);
+        gtk_widget_set_visible(net_shares_box, 0);
+        gtk_box_pack_start(grp_net_disc, net_shares_hdr, 0, 0, 0);
+        gtk_box_pack_start(grp_net_disc, net_shares_box, 0, 0, 0);
+        gtk_box_pack_start(net_body, grp_net_disc, 0, 0, 0);
+
+        // 3. Connect to Server (SMB 2.1 / 3.0 / 3.1.1)
+        let grp_net_conn = make_group("Connect to Server");
+
+        let net_host_entry = gtk_entry_new();
+        gtk_widget_set_size_request(net_host_entry, 290, -1);
+        let nh_ph = cstr("synology.local or 192.168.0.100");
+        gtk_entry_set_placeholder_text(net_host_entry, nh_ph.as_ptr());
+        gtk_box_pack_start(grp_net_conn, make_row("Server", "", net_host_entry), 0, 0, 0);
+
+        let net_share_entry = gtk_entry_new();
+        gtk_widget_set_size_request(net_share_entry, 290, -1);
+        let ns_ph = cstr("Share name (e.g. Media)");
+        gtk_entry_set_placeholder_text(net_share_entry, ns_ph.as_ptr());
+        gtk_box_pack_start(grp_net_conn, make_row("Share", "", net_share_entry), 0, 0, 0);
+
+        let net_seg_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+        add_class(net_seg_track, "sh-seg-track");
+        attach_squircle(net_seg_track, SquircleKind::Inset);
+        gtk_widget_set_size_request(net_seg_track, 290, 34);
+        let net_seg_guest = make_icon_button("", "Guest", Some("sh-seg-btn"));
+        let net_seg_user = make_icon_button("", "Registered User", Some("sh-seg-btn"));
+        gtk_box_pack_start(net_seg_track, net_seg_guest, 1, 1, 0);
+        gtk_box_pack_start(net_seg_track, net_seg_user, 1, 1, 0);
+        gtk_box_pack_start(grp_net_conn, make_row("Authentication", "", net_seg_track), 0, 0, 0);
+
+        let net_creds_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        let net_user_entry = gtk_entry_new();
+        gtk_widget_set_size_request(net_user_entry, 290, -1);
+        let nu_ph = cstr("Username");
+        gtk_entry_set_placeholder_text(net_user_entry, nu_ph.as_ptr());
+        gtk_box_pack_start(net_creds_box, make_row("Username", "", net_user_entry), 0, 0, 0);
+
+        let net_pass_entry = gtk_entry_new();
+        gtk_widget_set_size_request(net_pass_entry, 290, -1);
+        gtk_entry_set_visibility(net_pass_entry, 0);
+        let np_ph = cstr("Password");
+        gtk_entry_set_placeholder_text(net_pass_entry, np_ph.as_ptr());
+        let neye_ic = cstr("ferrite-eye-symbolic");
+        let neye_tip = cstr("Show password");
+        gtk_entry_set_icon_from_icon_name(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, neye_ic.as_ptr());
+        gtk_entry_set_icon_activatable(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, 1);
+        gtk_entry_set_icon_tooltip_text(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, neye_tip.as_ptr());
+        gtk_box_pack_start(
+            net_creds_box,
+            make_row("Password", "Stored locally (mode 0600)", net_pass_entry),
+            0,
+            0,
+            0,
+        );
+        gtk_widget_show_all(net_creds_box);
+        gtk_widget_set_no_show_all(net_creds_box, 1);
+        gtk_box_pack_start(grp_net_conn, net_creds_box, 0, 0, 0);
+
+        let net_auto_sw = gtk_switch_new();
+        gtk_switch_set_active(net_auto_sw, 1);
+        gtk_widget_set_valign(net_auto_sw, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(
+            grp_net_conn,
+            make_row("Remember & auto-mount", "Reconnect automatically on login", net_auto_sw),
+            0,
+            0,
+            0,
+        );
+
+        let net_act_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+        let net_btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_halign(net_btn_row, GTK_ALIGN_END);
+        let net_browse_btn = make_icon_button("ferrite-folder-symbolic", "List Shares", None);
+        attach_squircle(net_browse_btn, SquircleKind::Button);
+        let net_mount_btn = make_icon_button("ferrite-network-symbolic", "Connect & Mount", Some("suggested-action"));
+        attach_squircle(net_mount_btn, SquircleKind::Cta);
+        gtk_box_pack_start(net_btn_row, net_browse_btn, 0, 0, 0);
+        gtk_box_pack_start(net_btn_row, net_mount_btn, 0, 0, 0);
+        let net_status_lbl = make_label(" ", "sh-text-muted-sm");
+        gtk_label_set_xalign(net_status_lbl, 1.0);
+        gtk_widget_set_halign(net_status_lbl, GTK_ALIGN_END);
+        gtk_box_pack_start(net_act_col, net_btn_row, 0, 0, 0);
+        gtk_box_pack_start(net_act_col, net_status_lbl, 0, 0, 0);
+        gtk_box_pack_start(grp_net_conn, make_row("SMB2 / SMB3", "", net_act_col), 0, 0, 0);
+        gtk_box_pack_start(net_body, grp_net_conn, 0, 0, 0);
+
+        let p_network = cstr("network");
+        gtk_stack_add_named(stack, wrap_scroll(net_body), p_network.as_ptr());
+
         // ================= PAGE: TIME & DATE + LOCATION + NTP =================
         let time_cfg = time_ntp::load_config();
         let time_body = make_page_box();
@@ -4054,6 +4855,31 @@ fn main() {
             time_geo_busy: Arc::new(AtomicBool::new(false)),
             time_geo_result: Arc::new(Mutex::new(None)),
 
+            net_mounts_box,
+            net_hosts_box,
+            net_shares_box,
+            net_shares_hdr,
+            net_scan_btn,
+            net_host_entry,
+            net_share_entry,
+            net_seg_guest,
+            net_seg_user,
+            net_creds_box,
+            net_user_entry,
+            net_pass_entry,
+            net_pass_visible: false,
+            net_guest_mode: true,
+            net_auto_sw,
+            net_browse_btn,
+            net_mount_btn,
+            net_status_lbl,
+            net_busy: Arc::new(AtomicBool::new(false)),
+            net_mounts_result: Arc::new(Mutex::new(None)),
+            net_hosts_result: Arc::new(Mutex::new(None)),
+            net_shares_result: Arc::new(Mutex::new(None)),
+            net_action_result: Arc::new(Mutex::new(None)),
+            net_loaded_once: false,
+
             rapl: RaplTracker::new(),
             sys_os_lbl,
             sys_kernel_lbl,
@@ -4129,12 +4955,21 @@ fn main() {
         connect(time_sync_btn, "clicked", on_time_sync_clicked as *const c_void, app_void);
         connect(time_manual_btn, "clicked", on_time_manual_apply_clicked as *const c_void, app_void);
 
+        connect(net_refresh_btn, "clicked", on_net_refresh_clicked as *const c_void, app_void);
+        connect(net_scan_btn, "clicked", on_net_scan_clicked as *const c_void, app_void);
+        connect(net_seg_guest, "clicked", on_net_guest_clicked as *const c_void, app_void);
+        connect(net_seg_user, "clicked", on_net_user_clicked as *const c_void, app_void);
+        connect(net_pass_entry, "icon-press", on_net_pass_eye_press as *const c_void, app_void);
+        connect(net_browse_btn, "clicked", on_net_browse_clicked as *const c_void, app_void);
+        connect(net_mount_btn, "clicked", on_net_mount_clicked as *const c_void, app_void);
+
         connect(save_btn, "clicked", on_footer_save_clicked as *const c_void, app_void);
 
         let app_ref = &mut *app_ptr;
         rebuild_local_model_combo(app_ref);
         refresh_local_whisper_ui(app_ref);
         sync_font_widgets(app_ref);
+        sync_net_auth_mode(app_ref);
         update_manual_time_sensitivity(app_ref);
 
         g_timeout_add(1000, on_slow_poll, app_void);

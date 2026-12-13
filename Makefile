@@ -16,13 +16,13 @@ TARGET_HOME ?= $(HOME)
 DESTDIR ?=
 WP_DIR := /usr/share/wayland-protocols
 
-.PHONY: all build build-settings build-yapyap build-session build-bar build-shot build-shims \
+.PHONY: all build build-settings build-yapyap build-session build-netfs build-bar build-shot build-shims \
         packages packages-local pkg-wlroots pkg-labwc pkg-thunar pkg-settings pkg-yapyap pkg-desktop \
         install-user install-rootfs clean
 
 all: build
 
-build: build-settings build-yapyap build-session build-bar build-shot build-shims
+build: build-settings build-yapyap build-session build-netfs build-bar build-shot build-shims
 
 build-settings:
 	cd "$(ROOT)/apps/settings" && cargo build --release --locked
@@ -32,6 +32,9 @@ build-yapyap:
 
 build-session:
 	cd "$(ROOT)/apps/session" && cargo build --release --locked
+
+build-netfs:
+	cd "$(ROOT)/apps/netfs" && cargo build --release --locked
 
 build-bar:
 	@mkdir -p "$(BUILD)/bar"

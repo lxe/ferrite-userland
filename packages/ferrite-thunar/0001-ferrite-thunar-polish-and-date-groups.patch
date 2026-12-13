@@ -882,8 +882,278 @@ index f64491f..211f9cf 100644
                       EXO_PARAM_READWRITE);
  
    /**
+diff --git a/thunar/thunar-shortcuts-model.c b/thunar/thunar-shortcuts-model.c
+index 6f1b57e..d5008d4 100644
+--- a/thunar/thunar-shortcuts-model.c
++++ b/thunar/thunar-shortcuts-model.c
+@@ -32,6 +32,12 @@
+ #ifdef HAVE_STDLIB_H
+ #include <stdlib.h>
+ #endif
++#ifdef HAVE_STRING_H
++#include <string.h>
++#endif
++#ifdef HAVE_UNISTD_H
++#include <unistd.h>
++#endif
+ #ifdef HAVE_LOCALE_H
+ #include <locale.h>
+ #endif
+@@ -216,6 +222,9 @@ struct _ThunarShortcutsModel
+   GFileMonitor *bookmarks_monitor;
+   guint         bookmarks_idle_id;
+ 
++  GFileMonitor *netfs_monitor;
++  guint         netfs_idle_id;
++
+   guint busy_timeout_id;
+ };
+ 
+@@ -361,6 +370,15 @@ thunar_shortcuts_model_finalize (GObject *object)
+   if (model->bookmarks_idle_id != 0)
+     g_source_remove (model->bookmarks_idle_id);
+ 
++  if (model->netfs_idle_id != 0)
++    g_source_remove (model->netfs_idle_id);
++
++  if (model->netfs_monitor != NULL)
++    {
++      g_file_monitor_cancel (model->netfs_monitor);
++      g_object_unref (model->netfs_monitor);
++    }
++
+   /* free all shortcuts */
+   g_list_foreach (model->shortcuts, (GFunc) (void (*) (void)) thunar_shortcut_free, model);
+   g_list_free (model->shortcuts);
+@@ -1065,10 +1083,187 @@ thunar_shortcuts_model_shortcut_devices (ThunarShortcutsModel *model)
+ 
+ 
+ 
++static gchar *
++ferrite_netfs_json_extract_str (const gchar *obj,
++                                const gchar *end,
++                                const gchar *key)
++{
++  gchar       *pat = g_strdup_printf ("\"%s\"", key);
++  const gchar *p = g_strstr_len (obj, end - obj, pat);
++  g_free (pat);
++  if (p == NULL)
++    return NULL;
++  p = strchr (p + strlen (key) + 2, ':');
++  if (p == NULL || p >= end)
++    return NULL;
++  p++;
++  while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
++    p++;
++  if (p >= end || *p != '"')
++    return NULL;
++  p++;
++  GString *out = g_string_new (NULL);
++  while (p < end && *p != '"')
++    {
++      if (*p == '\\' && (p + 1) < end)
++        {
++          p++;
++          if (*p == 'n')
++            g_string_append_c (out, '\n');
++          else if (*p == 't')
++            g_string_append_c (out, '\t');
++          else
++            g_string_append_c (out, *p);
++        }
++      else
++        g_string_append_c (out, *p);
++      p++;
++    }
++  return g_string_free (out, FALSE);
++}
++
++static gboolean
++ferrite_netfs_json_extract_bool (const gchar *obj,
++                                 const gchar *end,
++                                 const gchar *key)
++{
++  gchar       *pat = g_strdup_printf ("\"%s\"", key);
++  const gchar *p = g_strstr_len (obj, end - obj, pat);
++  g_free (pat);
++  if (p == NULL)
++    return FALSE;
++  p = strchr (p + strlen (key) + 2, ':');
++  if (p == NULL || p >= end)
++    return FALSE;
++  p++;
++  while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
++    p++;
++  return (p + 4 <= end && strncmp (p, "true", 4) == 0);
++}
++
++static gchar *
++ferrite_netfs_mounts_json_path (void)
++{
++  const gchar *rt = g_get_user_runtime_dir ();
++  if (rt == NULL || *rt == '\0')
++    return g_strdup_printf ("/run/user/%u/ferrite-netfs-mounts.json", (guint) geteuid ());
++  return g_build_filename (rt, "ferrite-netfs-mounts.json", NULL);
++}
++
++static void
++ferrite_netfs_reload_mounts (ThunarShortcutsModel *model)
++{
++  GList  *to_remove = NULL;
++  GList  *lp;
++  gchar  *json_path;
++  gchar  *contents = NULL;
++  gsize   len = 0;
++
++  /* remove previous ferrite-netfs mount entries (device == NULL) */
++  for (lp = model->shortcuts; lp != NULL; lp = lp->next)
++    {
++      ThunarShortcut *sc = lp->data;
++      if (sc->group == THUNAR_SHORTCUT_GROUP_NETWORK_MOUNTS && sc->device == NULL)
++        to_remove = g_list_prepend (to_remove, sc);
++    }
++  for (lp = to_remove; lp != NULL; lp = lp->next)
++    thunar_shortcuts_model_remove_shortcut (lp->data, model);
++  g_list_free (to_remove);
++
++  json_path = ferrite_netfs_mounts_json_path ();
++  if (!g_file_get_contents (json_path, &contents, &len, NULL))
++    {
++      g_free (json_path);
++      return;
++    }
++  g_free (json_path);
++
++  const gchar *p = contents;
++  const gchar *limit = contents + len;
++  while (p < limit)
++    {
++      const gchar *obj_start = memchr (p, '{', limit - p);
++      if (obj_start == NULL)
++        break;
++      const gchar *obj_end = memchr (obj_start + 1, '}', limit - (obj_start + 1));
++      if (obj_end == NULL)
++        break;
++
++      if (ferrite_netfs_json_extract_bool (obj_start, obj_end, "mounted"))
++        {
++          gchar *label = ferrite_netfs_json_extract_str (obj_start, obj_end, "label");
++          gchar *mp = ferrite_netfs_json_extract_str (obj_start, obj_end, "mount_point");
++          gchar *host = ferrite_netfs_json_extract_str (obj_start, obj_end, "host");
++          gchar *share = ferrite_netfs_json_extract_str (obj_start, obj_end, "share");
++          gchar *dialect = ferrite_netfs_json_extract_str (obj_start, obj_end, "dialect");
++
++          if (mp != NULL && *mp != '\0')
++            {
++              GFile      *gfile = g_file_new_for_path (mp);
++              ThunarFile *tfile = thunar_file_get (gfile, NULL);
++              g_object_unref (gfile);
++              if (tfile != NULL)
++                {
++                  ThunarShortcut *sc = g_slice_new0 (ThunarShortcut);
++                  sc->group = THUNAR_SHORTCUT_GROUP_NETWORK_MOUNTS;
++                  sc->name = (label != NULL && *label != '\0') ? g_strdup (label) : g_strdup (mp);
++                  sc->tooltip = g_strdup_printf ("//%s/%s%s%s",
++                                                 host ? host : "",
++                                                 share ? share : "",
++                                                 (dialect && *dialect) ? " · " : "",
++                                                 (dialect && *dialect) ? dialect : "");
++                  sc->file = tfile;
++                  sc->gicon = g_themed_icon_new ("folder-remote");
++                  sc->hidden = thunar_shortcuts_model_get_hidden (model, sc);
++                  thunar_shortcuts_model_add_shortcut (model, sc);
++                }
++            }
++          g_free (label);
++          g_free (mp);
++          g_free (host);
++          g_free (share);
++          g_free (dialect);
++        }
++
++      p = obj_end + 1;
++    }
++  g_free (contents);
++}
++
++static gboolean
++ferrite_netfs_reload_idle (gpointer user_data)
++{
++  ThunarShortcutsModel *model = THUNAR_SHORTCUTS_MODEL (user_data);
++  model->netfs_idle_id = 0;
++  ferrite_netfs_reload_mounts (model);
++  return G_SOURCE_REMOVE;
++}
++
++static void
++ferrite_netfs_monitor_changed (GFileMonitor      *monitor,
++                               GFile             *file,
++                               GFile             *other_file,
++                               GFileMonitorEvent  event_type,
++                               gpointer           user_data)
++{
++  ThunarShortcutsModel *model = THUNAR_SHORTCUTS_MODEL (user_data);
++  if (event_type == G_FILE_MONITOR_EVENT_CREATED
++      || event_type == G_FILE_MONITOR_EVENT_CHANGED
++      || event_type == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT
++      || event_type == G_FILE_MONITOR_EVENT_MOVED_IN
++      || event_type == G_FILE_MONITOR_EVENT_DELETED)
++    {
++      if (model->netfs_idle_id == 0)
++        model->netfs_idle_id = g_idle_add (ferrite_netfs_reload_idle, model);
++    }
++}
++
+ static void
+ thunar_shortcuts_model_shortcut_network (ThunarShortcutsModel *model)
+ {
+   ThunarShortcut *shortcut;
++  gchar          *json_path;
++  GFile          *json_file;
+ 
+   /* add the network heading */
+   shortcut = g_slice_new0 (ThunarShortcut);
+@@ -1076,18 +1271,26 @@ thunar_shortcuts_model_shortcut_network (ThunarShortcutsModel *model)
+   shortcut->name = g_strdup (_("Network"));
+   thunar_shortcuts_model_add_shortcut (model, shortcut);
+ 
+-  /* append the browse network entry if it is supported */
+-  if (thunar_g_vfs_is_uri_scheme_supported ("network"))
+-    {
+-      shortcut = g_slice_new0 (ThunarShortcut);
+-      shortcut->group = THUNAR_SHORTCUT_GROUP_NETWORK_DEFAULT;
+-      shortcut->name = g_strdup (_("Browse Network"));
+-      shortcut->tooltip = g_strdup (_("Browse local network connections"));
+-      shortcut->location = thunar_g_file_new_for_network ();
+-      shortcut->gicon = g_themed_icon_new ("network-workgroup");
+-      shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
+-      thunar_shortcuts_model_add_shortcut (model, shortcut);
+-    }
++  /* Ferrite OS: always provide Browse Network backed by ferrite-netfs + Settings */
++  shortcut = g_slice_new0 (ThunarShortcut);
++  shortcut->group = THUNAR_SHORTCUT_GROUP_NETWORK_DEFAULT;
++  shortcut->name = g_strdup (_("Browse Network"));
++  shortcut->tooltip = g_strdup (_("Discover LAN servers (Bonjour / WS-Discovery) and mount SMB3 drives"));
++  shortcut->location = g_file_new_for_uri ("ferrite-network://browse");
++  shortcut->gicon = g_themed_icon_new ("network-workgroup");
++  shortcut->hidden = thunar_shortcuts_model_get_hidden (model, shortcut);
++  thunar_shortcuts_model_add_shortcut (model, shortcut);
++
++  /* populate live ferrite-netfs mounted SMB3 drives and watch for updates */
++  ferrite_netfs_reload_mounts (model);
++  json_path = ferrite_netfs_mounts_json_path ();
++  json_file = g_file_new_for_path (json_path);
++  model->netfs_monitor = g_file_monitor_file (json_file, G_FILE_MONITOR_NONE, NULL, NULL);
++  if (model->netfs_monitor != NULL)
++    g_signal_connect (model->netfs_monitor, "changed",
++                      G_CALLBACK (ferrite_netfs_monitor_changed), model);
++  g_object_unref (json_file);
++  g_free (json_path);
+ }
+ 
+ 
 diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
-index d4b9100..e53551a 100644
+index d4b9100..827d43b 100644
 --- a/thunar/thunar-shortcuts-view.c
 +++ b/thunar/thunar-shortcuts-view.c
 @@ -319,6 +319,100 @@ thunar_shortcuts_view_navigator_init (ThunarNavigatorIface *iface)
@@ -1036,6 +1306,69 @@ index d4b9100..e53551a 100644
                             NULL);
    g_signal_connect (G_OBJECT (renderer), "edited", G_CALLBACK (thunar_shortcuts_view_renamed), view);
    gtk_tree_view_column_pack_start (column, renderer, TRUE);
+@@ -1236,6 +1335,18 @@ thunar_shortcuts_view_context_menu_visibility (ThunarShortcutsView *view,
+ 
+ 
+ 
++static void
++ferrite_shortcuts_view_unmount_netfs (GtkMenuItem *item,
++                                      gpointer     user_data)
++{
++  const gchar *mp = (const gchar *) user_data;
++  if (mp != NULL && *mp != '\0')
++    {
++      gchar *argv[] = { "ferrite-netfs", "unmount", (gchar *) mp, NULL };
++      g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
++    }
++}
++
+ static void
+ thunar_shortcuts_view_context_menu (ThunarShortcutsView *view,
+                                     GdkEventButton      *event,
+@@ -1337,6 +1448,22 @@ thunar_shortcuts_view_context_menu (ThunarShortcutsView *view,
+ 
+       thunar_menu_add_sections (context_menu, THUNAR_MENU_SECTION_MOUNTABLE);
+       thunar_menu_add_sections (context_menu, THUNAR_MENU_SECTION_PROPERTIES);
++
++      /* Ferrite OS: allow unmounting ferrite-netfs SMB3 drives right from the sidebar */
++      if (group == THUNAR_SHORTCUT_GROUP_NETWORK_MOUNTS && device == NULL)
++        {
++          gchar *mp = g_file_get_path (thunar_file_get_file (file));
++          if (mp != NULL)
++            {
++              xfce_gtk_menu_append_separator (GTK_MENU_SHELL (context_menu));
++              item = gtk_menu_item_new_with_mnemonic (_("_Unmount Network Drive"));
++              g_signal_connect_data (G_OBJECT (item), "activate",
++                                     G_CALLBACK (ferrite_shortcuts_view_unmount_netfs),
++                                     mp, (GClosureNotify) g_free, 0);
++              gtk_menu_shell_append (GTK_MENU_SHELL (context_menu), item);
++              gtk_widget_show (item);
++            }
++        }
+     }
+   else if (location != NULL)
+     {
+@@ -1752,6 +1879,20 @@ thunar_shortcuts_view_open (ThunarShortcutsView                *view,
+                           THUNAR_SHORTCUTS_MODEL_COLUMN_LOCATION, &location,
+                           -1);
+ 
++      /* Ferrite OS: Browse Network opens Ferrite Settings' Network & Drives pane */
++      if (location != NULL && g_file_has_uri_scheme (location, "ferrite-network"))
++        {
++          g_spawn_command_line_async ("ferrite-settings --page network", NULL);
++          if (view->current_directory != NULL)
++            thunar_shortcuts_view_select_by_file (view, view->current_directory);
++          if (file != NULL)
++            g_object_unref (file);
++          if (device != NULL)
++            g_object_unref (device);
++          g_object_unref (location);
++          return;
++        }
++
+       if (device != NULL)
+         {
+           g_object_set (G_OBJECT (view->action_mgr), "selected-device", device, NULL);
 diff --git a/thunar/thunar-text-renderer.c b/thunar/thunar-text-renderer.c
 index 3a9d43b..ae7f793 100644
 --- a/thunar/thunar-text-renderer.c
