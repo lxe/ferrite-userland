@@ -1,8 +1,11 @@
 //! ALSA + `/proc/asound` backend: FerriteMix volume/mute, output routing, mic selection,
 //! non-blocking live mic level monitor (with optional loopback), and stereo L/R test chime.
 
-use crate::gtk::cstr;
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+
+fn cstr(s: &str) -> CString {
+    CString::new(s).unwrap_or_else(|_| CString::new(s.replace('\0', "")).unwrap())
+}
 use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};

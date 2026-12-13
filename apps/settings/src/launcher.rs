@@ -1,22 +1,22 @@
-//! Minimal Ferrite-Obsidian OKLCH App Launcher (`Super+Space`) & Wallpaper Picker.
-//!
-//! Invoked via:
-//!   - `ferrite-settings --launcher`          (single-instance toggle centered overlay)
-//!   - `ferrite-settings --wallpaper-picker`  (change desktop wallpaper live + persist)
+//! Minimal Ferrite-Obsidian OKLCH GTK4 App Launcher (`Super+Space`), Wallpaper delegation,
+//! and Icon Theme sync (GTK3 + GTK4 + gsettings + labwc).
 
-use crate::gtk::*;
+use ferrite_ui::{init_ferrite_env, init_ferrite_theme};
+use gtk4::gdk;
+use gtk4::gio;
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::env;
-use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs;
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::ptr;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-const THEME_CSS: &str = include_str!("../../../theme/gtk-3.0/gtk.css");
 
 const LAUNCHER_CSS: &str = r#"
 window.ferrite-launcher,
@@ -25,12 +25,16 @@ window.ferrite-launcher.background {
   background-image: none;
 }
 
-.fl-shell {
-  background-color: transparent;
+.fl-card {
+  background: linear-gradient(180deg, rgba(30, 33, 42, 0.975), rgba(21, 23, 30, 0.985));
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  margin: 22px;
 }
 
 .fl-search-bar {
-  padding: 13px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.065);
 }
 
@@ -46,7 +50,7 @@ window.ferrite-launcher.background {
   min-height: 28px;
 }
 
-.fl-search-bar entry:focus {
+.fl-search-bar entry:focus-within {
   border: none;
   background-color: transparent;
   box-shadow: none;
@@ -84,7 +88,7 @@ list.fl-list > row.fl-sec-row:hover {
   color: #636773;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 9px 10px 4px 10px;
+  padding: 8px 10px 3px 10px;
 }
 
 list.fl-list > row.fl-app-row {
@@ -125,9 +129,6 @@ list.fl-list > row.fl-app-row:selected:hover {
 }
 "#;
 
-const SHADOW_PAD: f64 = 20.0;
-const CARD_R: f64 = 16.0;
-
 #[derive(Clone, Debug)]
 struct DesktopApp {
     id: String,
@@ -158,14 +159,17 @@ fn classify_app(id: &str, name: &str, categories: &str) -> (&'static str, u8) {
     if lid.contains("helium") || lname.contains("helium") || categories.contains("WebBrowser") {
         return ("CORE", 2);
     }
-    if lid.contains("thunar") || lname == "files" {
+    if lid.contains("ferrite-files") || lid.contains("thunar") || lname == "files" {
         return ("CORE", 3);
     }
     if lid.contains("antigravity") {
         return ("CORE", 4);
     }
-    if lid.contains("nvim") || lname.contains("neovim") {
+    if lid.contains("superharness") {
         return ("CORE", 5);
+    }
+    if lid.contains("nvim") || lname.contains("neovim") {
+        return ("CORE", 6);
     }
     if lid.contains("ferrite-settings") || lname == "settings" {
         return ("SYSTEM", 10);
@@ -207,7 +211,9 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopApp> {
         if !in_entry {
             continue;
         }
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let k = k.trim();
         let v = v.trim();
         match k {
@@ -235,7 +241,11 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopApp> {
         id,
         name,
         comment,
-        icon: if icon.is_empty() { "ferrite-os".into() } else { icon },
+        icon: if icon.is_empty() {
+            "ferrite-os".into()
+        } else {
+            icon
+        },
         exec,
         terminal,
         section,
@@ -251,7 +261,6 @@ fn discover_apps() -> Vec<DesktopApp> {
         PathBuf::from(format!("{home}/.local/share/applications")),
     ];
 
-    // Later directories override earlier ones (user-local wins!)
     let mut by_id: HashMap<String, Option<DesktopApp>> = HashMap::new();
     for dir in &dirs {
         let Ok(rd) = fs::read_dir(dir) else { continue };
@@ -260,7 +269,9 @@ fn discover_apps() -> Vec<DesktopApp> {
             if p.extension().and_then(|s| s.to_str()) != Some("desktop") {
                 continue;
             }
-            let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
             by_id.insert(stem.to_string(), parse_desktop_file(&p));
         }
     }
@@ -275,7 +286,6 @@ fn discover_apps() -> Vec<DesktopApp> {
 }
 
 fn launch_desktop_app(app: &DesktopApp) {
-    // Strip freedesktop %field codes cleanly
     let mut cleaned = Vec::new();
     for tok in app.exec.split_whitespace() {
         if tok.starts_with('%') && tok.len() == 2 {
@@ -308,260 +318,137 @@ fn launch_desktop_app(app: &DesktopApp) {
 }
 
 struct LauncherState {
-    list_box: *mut c_void,
-    ipc_listener: Option<UnixListener>,
-    opened_at: Instant,
+    window: gtk4::ApplicationWindow,
+    list_box: gtk4::ListBox,
     all_apps: Vec<DesktopApp>,
-    visible_rows: Vec<(*mut c_void, usize)>, // (GtkListBoxRow*, index into all_apps)
-    selected_pos: usize,
+    visible_rows: RefCell<Vec<(gtk4::ListBoxRow, usize)>>,
+    selected_pos: Cell<usize>,
+    opened_at: Instant,
 }
 
-extern "C" fn on_launcher_draw(w: *mut c_void, cr: *mut c_void, _data: *mut c_void) -> c_int {
-    unsafe {
-        let aw = gtk_widget_get_allocated_width(w) as f64;
-        let ah = gtk_widget_get_allocated_height(w) as f64;
-        if aw < 40.0 || ah < 40.0 {
-            return 0;
+impl LauncherState {
+    fn rebuild(&self, query: &str) {
+        let q = query.trim().to_ascii_lowercase();
+        while let Some(ch) = self.list_box.first_child() {
+            self.list_box.remove(&ch);
         }
-        cairo_save(cr);
-        cairo_set_operator(cr, 1); // SOURCE
-        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
-        cairo_paint(cr);
-        cairo_set_operator(cr, 2); // OVER
+        let mut vis = self.visible_rows.borrow_mut();
+        vis.clear();
+        self.selected_pos.set(0);
 
-        let x = SHADOW_PAD;
-        let y = SHADOW_PAD;
-        let cw = (aw - 2.0 * SHADOW_PAD).max(20.0);
-        let ch = (ah - 2.0 * SHADOW_PAD).max(20.0);
-
-        for i in (1..=8).rev() {
-            let spread = (i as f64) * 2.4;
-            let dy = (i as f64) * 1.1;
-            let alpha = 0.055 * (9.0 - i as f64) / 8.0;
-            squircle_path(
-                cr,
-                x - spread * 0.5,
-                y + dy - spread * 0.35,
-                cw + spread,
-                ch + spread,
-                CARD_R + spread * 0.35,
-            );
-            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, alpha);
-            cairo_fill(cr);
-        }
-
-        squircle_path(cr, x + 0.5, y + 0.5, cw - 1.0, ch - 1.0, CARD_R);
-        let fill_pat = cairo_pattern_create_linear(0.0, y, 0.0, y + ch);
-        cairo_pattern_add_color_stop_rgba(fill_pat, 0.0, 0.118, 0.129, 0.165, 0.975);
-        cairo_pattern_add_color_stop_rgba(fill_pat, 1.0, 0.082, 0.090, 0.118, 0.985);
-        cairo_set_source(cr, fill_pat);
-        cairo_fill_preserve(cr);
-        cairo_pattern_destroy(fill_pat);
-
-        let rim_pat = cairo_pattern_create_linear(0.0, y, 0.0, y + ch);
-        cairo_pattern_add_color_stop_rgba(rim_pat, 0.0, 1.0, 1.0, 1.0, 0.17);
-        cairo_pattern_add_color_stop_rgba(rim_pat, 0.4, 1.0, 1.0, 1.0, 0.10);
-        cairo_pattern_add_color_stop_rgba(rim_pat, 1.0, 1.0, 1.0, 1.0, 0.075);
-        cairo_set_line_width(cr, 1.0);
-        cairo_set_source(cr, rim_pat);
-        cairo_stroke(cr);
-        cairo_pattern_destroy(rim_pat);
-
-        cairo_restore(cr);
-    }
-    0
-}
-
-fn rebuild_launcher_rows(st: &mut LauncherState, query: &str) {
-    let q = query.trim().to_ascii_lowercase();
-    clear_box(st.list_box);
-    st.visible_rows.clear();
-    st.selected_pos = 0;
-
-    let mut matched: Vec<(u8, usize)> = Vec::new();
-    for (idx, app) in st.all_apps.iter().enumerate() {
-        if q.is_empty() {
-            matched.push((app.priority, idx));
-        } else {
-            let nl = app.name.to_ascii_lowercase();
-            let cl = app.comment.to_ascii_lowercase();
-            let il = app.id.to_ascii_lowercase();
-            if nl.starts_with(&q) {
-                matched.push((0, idx));
-            } else if nl.contains(&q) || il.contains(&q) {
-                matched.push((1, idx));
-            } else if cl.contains(&q) {
-                matched.push((2, idx));
+        let mut matched: Vec<(u8, usize)> = Vec::new();
+        for (idx, app) in self.all_apps.iter().enumerate() {
+            if q.is_empty() {
+                matched.push((app.priority, idx));
+            } else {
+                let nl = app.name.to_ascii_lowercase();
+                let cl = app.comment.to_ascii_lowercase();
+                let il = app.id.to_ascii_lowercase();
+                if nl.starts_with(&q) {
+                    matched.push((0, idx));
+                } else if nl.contains(&q) || il.contains(&q) {
+                    matched.push((1, idx));
+                } else if cl.contains(&q) {
+                    matched.push((2, idx));
+                }
             }
         }
-    }
-    matched.sort_by_key(|&(rank, idx)| (rank, idx));
+        matched.sort_by_key(|&(rank, idx)| (rank, idx));
 
-    unsafe {
         if matched.is_empty() {
-            let row = gtk_list_box_row_new();
-            add_class(row, "fl-sec-row");
-            gtk_list_box_row_set_selectable(row, 0);
-            let lbl = make_label("No matching applications", "fl-empty");
-            gtk_widget_set_halign(lbl, GTK_ALIGN_CENTER);
-            gtk_container_add(row, lbl);
-            gtk_container_add(st.list_box, row);
-            gtk_widget_show_all(st.list_box);
+            let row = gtk4::ListBoxRow::new();
+            row.add_css_class("fl-sec-row");
+            row.set_selectable(false);
+            row.set_activatable(false);
+            let lbl = gtk4::Label::new(Some("No matching applications"));
+            lbl.add_css_class("fl-empty");
+            lbl.set_halign(gtk4::Align::Center);
+            row.set_child(Some(&lbl));
+            self.list_box.append(&row);
             return;
         }
 
-        let mut last_sec: &str = "";
+        let mut last_sec = "";
         for &(_, idx) in &matched {
-            let app = &st.all_apps[idx];
+            let app = &self.all_apps[idx];
             if q.is_empty() && app.section != last_sec {
                 last_sec = app.section;
-                let srow = gtk_list_box_row_new();
-                add_class(srow, "fl-sec-row");
-                gtk_list_box_row_set_selectable(srow, 0);
-                gtk_list_box_row_set_activatable(srow, 0);
-                let slbl = make_label(app.section, "fl-sec-lbl");
-                gtk_container_add(srow, slbl);
-                gtk_container_add(st.list_box, srow);
+                let srow = gtk4::ListBoxRow::new();
+                srow.add_css_class("fl-sec-row");
+                srow.set_selectable(false);
+                srow.set_activatable(false);
+                srow.set_focusable(false);
+                let slbl = gtk4::Label::new(Some(app.section));
+                slbl.add_css_class("fl-sec-lbl");
+                slbl.set_halign(gtk4::Align::Start);
+                srow.set_child(Some(&slbl));
+                self.list_box.append(&srow);
             }
 
-            let row = gtk_list_box_row_new();
-            add_class(row, "fl-app-row");
-            let hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-            let ico = make_icon(&app.icon, 26);
-            gtk_widget_set_valign(ico, GTK_ALIGN_CENTER);
-            gtk_box_pack_start(hbox, ico, 0, 0, 0);
+            let row = gtk4::ListBoxRow::new();
+            row.add_css_class("fl-app-row");
+            let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+            let ico = if app.icon.starts_with('/') {
+                let i = gtk4::Image::from_file(&app.icon);
+                i.set_pixel_size(26);
+                i
+            } else {
+                let i = gtk4::Image::from_icon_name(&app.icon);
+                i.set_pixel_size(26);
+                i
+            };
+            ico.set_valign(gtk4::Align::Center);
+            h.append(&ico);
 
-            let col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-            gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
-            let nm = make_label(&app.name, "fl-app-name");
-            gtk_box_pack_start(col, nm, 0, 0, 0);
+            let col = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+            col.set_valign(gtk4::Align::Center);
+            col.set_hexpand(true);
+            let nm = gtk4::Label::new(Some(&app.name));
+            nm.add_css_class("fl-app-name");
+            nm.set_halign(gtk4::Align::Start);
+            col.append(&nm);
             if !app.comment.is_empty() {
-                let ds = make_label(&app.comment, "fl-app-desc");
-                gtk_label_set_ellipsize(ds, 3);
-                gtk_box_pack_start(col, ds, 0, 0, 0);
+                let ds = gtk4::Label::new(Some(&app.comment));
+                ds.add_css_class("fl-app-desc");
+                ds.set_halign(gtk4::Align::Start);
+                ds.set_ellipsize(pango::EllipsizeMode::End);
+                col.append(&ds);
             }
-            gtk_box_pack_start(hbox, col, 1, 1, 0);
-            gtk_container_add(row, hbox);
-            gtk_container_add(st.list_box, row);
-
-            st.visible_rows.push((row, idx));
+            h.append(&col);
+            row.set_child(Some(&h));
+            self.list_box.append(&row);
+            vis.push((row, idx));
         }
 
-        gtk_widget_show_all(st.list_box);
-        if let Some(&(first_row, _)) = st.visible_rows.first() {
-            gtk_list_box_select_row(st.list_box, first_row);
+        if let Some((first_row, _)) = vis.first() {
+            self.list_box.select_row(Some(first_row));
         }
     }
-}
 
-fn select_launcher_pos(st: &mut LauncherState, pos: usize) {
-    if st.visible_rows.is_empty() {
-        return;
-    }
-    st.selected_pos = pos.min(st.visible_rows.len() - 1);
-    let (row, _) = st.visible_rows[st.selected_pos];
-    unsafe { gtk_list_box_select_row(st.list_box, row) };
-}
-
-fn activate_selected(st: &LauncherState) {
-    if let Some(&(_, idx)) = st.visible_rows.get(st.selected_pos) {
-        launch_desktop_app(&st.all_apps[idx]);
-    }
-    unsafe { gtk_main_quit() };
-}
-
-extern "C" fn on_search_changed(entry: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    let q = unsafe {
-        let p = gtk_entry_get_text(entry);
-        if p.is_null() {
-            String::new()
-        } else {
-            CStr::from_ptr(p).to_string_lossy().into_owned()
+    fn select_pos(&self, pos: usize) {
+        let vis = self.visible_rows.borrow();
+        if vis.is_empty() {
+            return;
         }
-    };
-    rebuild_launcher_rows(st, &q);
-}
-
-extern "C" fn on_row_activated(_lb: *mut c_void, row: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    if let Some(pos) = st.visible_rows.iter().position(|&(r, _)| r == row) {
-        st.selected_pos = pos;
-        activate_selected(st);
+        let clamped = pos.min(vis.len() - 1);
+        self.selected_pos.set(clamped);
+        let (ref row, _) = vis[clamped];
+        self.list_box.select_row(Some(row));
+        row.grab_focus();
     }
-}
 
-extern "C" fn on_row_selected(_lb: *mut c_void, row: *mut c_void, data: *mut c_void) {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    if let Some(pos) = st.visible_rows.iter().position(|&(r, _)| r == row) {
-        st.selected_pos = pos;
-    }
-}
-
-extern "C" fn on_launcher_key(_w: *mut c_void, ev: *mut GdkEventKey, data: *mut c_void) -> c_int {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    if ev.is_null() {
-        return 0;
-    }
-    let key = unsafe { (*ev).keyval };
-    match key {
-        GDK_KEY_ESCAPE => {
-            unsafe { gtk_main_quit() };
-            1
+    fn activate_selected(&self) {
+        let vis = self.visible_rows.borrow();
+        if let Some(&(_, idx)) = vis.get(self.selected_pos.get()) {
+            launch_desktop_app(&self.all_apps[idx]);
         }
-        GDK_KEY_RETURN | GDK_KEY_KP_ENTER => {
-            activate_selected(st);
-            1
-        }
-        GDK_KEY_DOWN | GDK_KEY_TAB => {
-            if !st.visible_rows.is_empty() {
-                let next = (st.selected_pos + 1) % st.visible_rows.len();
-                select_launcher_pos(st, next);
-            }
-            1
-        }
-        GDK_KEY_UP | GDK_KEY_ISO_LEFT_TAB => {
-            if !st.visible_rows.is_empty() {
-                let prev = if st.selected_pos == 0 {
-                    st.visible_rows.len() - 1
-                } else {
-                    st.selected_pos - 1
-                };
-                select_launcher_pos(st, prev);
-            }
-            1
-        }
-        _ => 0,
+        self.window.close();
     }
-}
-
-extern "C" fn on_launcher_focus_out(_w: *mut c_void, _ev: *mut c_void, data: *mut c_void) -> c_int {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    if st.opened_at.elapsed() < Duration::from_millis(240) {
-        return 0;
-    }
-    unsafe { gtk_main_quit() };
-    0
-}
-
-extern "C" fn on_launcher_destroy(_w: *mut c_void, _d: *mut c_void) {
-    unsafe { gtk_main_quit() };
-}
-
-extern "C" fn on_launcher_tick(data: *mut c_void) -> c_int {
-    let st = unsafe { &mut *(data as *mut LauncherState) };
-    if let Some(ref listener) = st.ipc_listener {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.write_all(b"closed");
-            unsafe { gtk_main_quit() };
-            return 0;
-        }
-    }
-    1
 }
 
 pub fn run_launcher() {
-    // Single-instance toggle: pressing Super+Space again closes it!
+    init_ferrite_env();
+
     let sock_path = launcher_socket_path();
     if let Ok(mut stream) = UnixStream::connect(&sock_path) {
         let _ = stream.write_all(b"toggle");
@@ -577,115 +464,187 @@ pub fn run_launcher() {
         fs::metadata(&sock_path).ok().map(|m| m.ino())
     };
 
-    unsafe {
-        let prg = cstr("ferrite-launcher");
-        let app_name = cstr("Ferrite Launcher");
-        g_set_prgname(prg.as_ptr());
-        g_set_application_name(app_name.as_ptr());
+    let ipc_cell = Rc::new(RefCell::new(ipc_listener));
+    let app = gtk4::Application::builder()
+        .application_id("org.ferrite.Launcher")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
 
-        let mut argc: c_int = 0;
-        let mut argv: *mut *mut c_char = ptr::null_mut();
-        gtk_init(&mut argc, &mut argv);
-        init_ferrite_icon_paths();
+    app.connect_startup(|_| {
+        init_ferrite_theme();
+        if let Some(display) = gdk::Display::default() {
+            let prov = gtk4::CssProvider::new();
+            prov.load_from_string(LAUNCHER_CSS);
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &prov,
+                gtk4::STYLE_PROVIDER_PRIORITY_USER,
+            );
+        }
+    });
 
-        let full_css = format!("{THEME_CSS}\n{LAUNCHER_CSS}");
-        let prov = gtk_css_provider_new();
-        let css_c = cstr(&full_css);
-        gtk_css_provider_load_from_data(prov, css_c.as_ptr(), -1, ptr::null_mut());
-        gtk_style_context_add_provider_for_screen(
-            gdk_screen_get_default(),
-            prov,
-            GTK_STYLE_PROVIDER_PRIORITY_USER,
-        );
-        g_object_unref(prov);
+    let ipc_act = ipc_cell.clone();
+    app.connect_activate(move |app| {
+        let window = gtk4::ApplicationWindow::new(app);
+        window.add_css_class("ferrite-launcher");
+        window.set_title(Some("Ferrite Launcher"));
+        window.set_decorated(false);
+        window.set_resizable(false);
 
-        let window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        add_class(window, "ferrite-launcher");
-        gtk_window_set_decorated(window, 0);
-        gtk_window_set_resizable(window, 0);
-        gtk_widget_set_app_paintable(window, 1);
-        let screen = gdk_screen_get_default();
-        if !screen.is_null() {
-            let vis = gdk_screen_get_rgba_visual(screen);
-            if !vis.is_null() {
-                gtk_widget_set_visual(window, vis);
-            }
+        if gtk4_layer_shell::is_supported() {
+            window.init_layer_shell();
+            window.set_layer(Layer::Overlay);
+            window.set_namespace(Some("ferrite-launcher"));
+            window.set_exclusive_zone(-1);
+            window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
 
-        if gtk_layer_is_supported() != 0 {
-            gtk_layer_init_for_window(window);
-            gtk_layer_set_layer(window, GTK_LAYER_SHELL_LAYER_OVERLAY);
-            let ns = cstr("ferrite-launcher");
-            gtk_layer_set_namespace(window, ns.as_ptr());
-            gtk_layer_set_exclusive_zone(window, -1);
-            gtk_layer_set_keyboard_mode(window, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
-        }
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        card.add_css_class("fl-card");
+        card.set_size_request(480, 468);
 
-        let outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_margin_top(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_bottom(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_start(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_margin_end(outer, SHADOW_PAD as c_int);
-        gtk_widget_set_size_request(outer, 480, 468);
+        // Search bar
+        let sbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        sbar.add_css_class("fl-search-bar");
+        let sico = gtk4::Image::from_icon_name("ferrite-search-symbolic");
+        sico.set_pixel_size(16);
+        let entry = gtk4::Entry::new();
+        entry.set_placeholder_text(Some("Search applications…"));
+        entry.set_hexpand(true);
+        let esc_cap = gtk4::Label::new(Some("Esc"));
+        esc_cap.add_css_class("fl-keycap");
+        esc_cap.set_valign(gtk4::Align::Center);
+        sbar.append(&sico);
+        sbar.append(&entry);
+        sbar.append(&esc_cap);
+        card.append(&sbar);
 
-        let shell = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        add_class(shell, "fl-shell");
+        // App list
+        let list_box = gtk4::ListBox::new();
+        list_box.add_css_class("fl-list");
+        list_box.set_selection_mode(gtk4::SelectionMode::Single);
+        list_box.set_activate_on_single_click(true);
 
-        // Top search bar
-        let sbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        add_class(sbar, "fl-search-bar");
-        let sico = make_icon("ferrite-search-symbolic", 16);
-        add_class(sico, "sh-nav-icon");
-        let entry = gtk_entry_new();
-        let ph = cstr("Search applications…");
-        gtk_entry_set_placeholder_text(entry, ph.as_ptr());
-        let esc_cap = make_label("Esc", "fl-keycap");
-        gtk_widget_set_valign(esc_cap, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(sbar, sico, 0, 0, 0);
-        gtk_box_pack_start(sbar, entry, 1, 1, 0);
-        gtk_box_pack_end(sbar, esc_cap, 0, 0, 0);
-        gtk_box_pack_start(shell, sbar, 0, 0, 0);
+        let sc = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .vexpand(true)
+            .child(&list_box)
+            .build();
+        sc.add_css_class("fl-scroll");
+        card.append(&sc);
 
-        // Scrollable app list
-        let sc = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
-        add_class(sc, "fl-scroll");
-        gtk_scrolled_window_set_policy(sc, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-        let list_box = gtk_list_box_new();
-        add_class(list_box, "fl-list");
-        gtk_list_box_set_selection_mode(list_box, GTK_SELECTION_SINGLE);
-        gtk_container_add(sc, list_box);
-        gtk_box_pack_start(shell, sc, 1, 1, 0);
+        window.set_child(Some(&card));
 
-        gtk_box_pack_start(outer, shell, 1, 1, 0);
-        gtk_container_add(window, outer);
-
-        let mut st = Box::new(LauncherState {
-            list_box,
-            ipc_listener,
-            opened_at: Instant::now(),
+        let st = Rc::new(LauncherState {
+            window: window.clone(),
+            list_box: list_box.clone(),
             all_apps: discover_apps(),
-            visible_rows: Vec::new(),
-            selected_pos: 0,
+            visible_rows: RefCell::new(Vec::new()),
+            selected_pos: Cell::new(0),
+            opened_at: Instant::now(),
         });
-        rebuild_launcher_rows(&mut st, "");
+        st.rebuild("");
 
-        let st_ptr = Box::into_raw(st);
-        let sv = st_ptr as *mut c_void;
-        connect(window, "draw", on_launcher_draw as *const c_void, sv);
-        connect(window, "destroy", on_launcher_destroy as *const c_void, sv);
-        connect(window, "key-press-event", on_launcher_key as *const c_void, sv);
-        connect(window, "focus-out-event", on_launcher_focus_out as *const c_void, sv);
-        connect(entry, "changed", on_search_changed as *const c_void, sv);
-        connect(list_box, "row-activated", on_row_activated as *const c_void, sv);
-        connect(list_box, "row-selected", on_row_selected as *const c_void, sv);
-        g_timeout_add(60, on_launcher_tick, sv);
+        let st_chg = st.clone();
+        entry.connect_changed(move |e| st_chg.rebuild(&e.text()));
 
-        gtk_widget_show_all(window);
-        gtk_widget_grab_focus(entry);
-        gtk_main();
+        let st_act_e = st.clone();
+        entry.connect_activate(move |_| st_act_e.activate_selected());
 
-        drop(Box::from_raw(st_ptr));
-    }
+        let st_ra = st.clone();
+        list_box.connect_row_activated(move |_, row| {
+            let pos = st_ra
+                .visible_rows
+                .borrow()
+                .iter()
+                .position(|(r, _)| r == row);
+            if let Some(p) = pos {
+                st_ra.selected_pos.set(p);
+                st_ra.activate_selected();
+            }
+        });
+
+        let st_rs = st.clone();
+        list_box.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let pos = st_rs
+                .visible_rows
+                .borrow()
+                .iter()
+                .position(|(r, _)| r == row);
+            if let Some(p) = pos {
+                st_rs.selected_pos.set(p);
+            }
+        });
+
+        // Keyboard navigation (capture phase so Up/Down/Tab work seamlessly while typing in entry)
+        let key_ctl = gtk4::EventControllerKey::new();
+        key_ctl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let st_k = st.clone();
+        let entry_k = entry.clone();
+        key_ctl.connect_key_pressed(move |_, key, _, _| match key {
+            gdk::Key::Escape => {
+                st_k.window.close();
+                glib::Propagation::Stop
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                st_k.activate_selected();
+                glib::Propagation::Stop
+            }
+            gdk::Key::Down | gdk::Key::Tab => {
+                let len = st_k.visible_rows.borrow().len();
+                if len > 0 {
+                    let next = (st_k.selected_pos.get() + 1) % len;
+                    st_k.select_pos(next);
+                    entry_k.grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Up | gdk::Key::ISO_Left_Tab => {
+                let len = st_k.visible_rows.borrow().len();
+                if len > 0 {
+                    let cur = st_k.selected_pos.get();
+                    let prev = if cur == 0 { len - 1 } else { cur - 1 };
+                    st_k.select_pos(prev);
+                    entry_k.grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        window.add_controller(key_ctl);
+
+        // Dismiss on focus lost after short grace window
+        let st_foc = st.clone();
+        window.connect_is_active_notify(move |w| {
+            if !w.is_active() && st_foc.opened_at.elapsed() >= Duration::from_millis(240) {
+                w.close();
+            }
+        });
+
+        // Poll toggle IPC socket
+        let ipc_tick = ipc_act.clone();
+        let w_tick = window.clone();
+        glib::timeout_add_local(Duration::from_millis(60), move || {
+            if let Some(ref listener) = *ipc_tick.borrow() {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.write_all(b"closed");
+                    w_tick.close();
+                    return glib::ControlFlow::Break;
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+
+        window.present();
+        let e_f = entry.clone();
+        glib::idle_add_local_once(move || {
+            e_f.grab_focus();
+        });
+    });
+
+    app.run_with_args::<&str>(&[]);
 
     {
         use std::os::unix::fs::MetadataExt;
@@ -696,103 +655,73 @@ pub fn run_launcher() {
     }
 }
 
-/// Interactive GTK3 wallpaper picker (invoked from Desktop right-click menu or Settings).
+/// Delegate wallpaper picking to native GTK4 `ferrite-files --wallpaper-picker`.
 pub fn run_wallpaper_picker() {
-    let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
-    let wp_dir = PathBuf::from(format!("{home}/Pictures/Wallpapers"));
-    let pics = PathBuf::from(format!("{home}/Pictures"));
-    let start_dir = if wp_dir.is_dir() {
-        Some(wp_dir)
-    } else if pics.is_dir() {
-        Some(pics)
-    } else {
-        Some(PathBuf::from(&home))
-    };
-
-    let chosen = crate::picker::run_file_picker(crate::picker::PickerOptions {
-        mode: crate::picker::PickerMode::OpenFile,
-        title: "Choose Wallpaper".into(),
-        accept_label: "Set Wallpaper".into(),
-        start_dir,
-        default_name: String::new(),
-        filter_exts: vec![
-            "png".into(),
-            "jpg".into(),
-            "jpeg".into(),
-            "webp".into(),
-        ],
-        filter_label: "Images".into(),
-        show_image_preview: true,
-    });
-
-    if let Some(src) = chosen {
-        let dir = PathBuf::from(format!("{home}/.local/share/ferrite"));
-        let _ = fs::create_dir_all(&dir);
-        let dst = dir.join("wallpaper.png");
-        if fs::copy(&src, &dst).is_ok() {
-            let _ = Command::new("pkill")
-                .args(["-x", "swaybg"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("swaybg")
-                .args(["-i", &dst.to_string_lossy(), "-m", "fill"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-        }
-    }
+    let _ = Command::new("ferrite-files")
+        .arg("--wallpaper-picker")
+        .status();
 }
 
 /// Check whether the monochrome icon theme (`Ferrite-Icons-Mono`) is currently active.
 pub fn is_mono_icon_theme() -> bool {
-    let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
-    let path = PathBuf::from(format!("{home}/.config/gtk-3.0/settings.ini"));
-    let text = fs::read_to_string(&path)
-        .or_else(|_| fs::read_to_string("/etc/gtk-3.0/settings.ini"))
-        .unwrap_or_default();
-    text.lines()
-        .any(|l| l.trim() == "gtk-icon-theme-name=Ferrite-Icons-Mono")
+    ferrite_ui::detect_active_icon_theme() == "Ferrite-Icons-Mono"
 }
 
-/// Apply either monochrome (`Ferrite-Icons-Mono`) or full-color (`Ferrite-Icons`) across GTK3, gsettings, and labwc.
+/// Apply either monochrome (`Ferrite-Icons-Mono`) or full-color (`Ferrite-Icons`) across GTK3, GTK4, gsettings, and labwc.
 pub fn set_icon_theme(mono: bool) -> &'static str {
     let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
-    let path = PathBuf::from(format!("{home}/.config/gtk-3.0/settings.ini"));
-    let text = fs::read_to_string(&path)
-        .or_else(|_| fs::read_to_string("/etc/gtk-3.0/settings.ini"))
-        .unwrap_or_else(|_| "[Settings]\n".into());
     let next = if mono {
         "Ferrite-Icons-Mono"
     } else {
         "Ferrite-Icons"
     };
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|l| !l.trim().starts_with("gtk-icon-theme-name="))
-        .map(String::from)
-        .collect();
-    if !lines.iter().any(|l| l.trim() == "[Settings]") {
-        lines.insert(0, "[Settings]".into());
+
+    for (user_ini, sys_ini) in [
+        (
+            PathBuf::from(format!("{home}/.config/gtk-3.0/settings.ini")),
+            "/etc/gtk-3.0/settings.ini",
+        ),
+        (
+            PathBuf::from(format!("{home}/.config/gtk-4.0/settings.ini")),
+            "/etc/gtk-4.0/settings.ini",
+        ),
+    ] {
+        let text = fs::read_to_string(&user_ini)
+            .or_else(|_| fs::read_to_string(sys_ini))
+            .unwrap_or_else(|_| "[Settings]\n".into());
+        let mut lines: Vec<String> = text
+            .lines()
+            .filter(|l| !l.trim().starts_with("gtk-icon-theme-name="))
+            .map(String::from)
+            .collect();
+        if !lines.iter().any(|l| l.trim() == "[Settings]") {
+            lines.insert(0, "[Settings]".into());
+        }
+        lines.push(format!("gtk-icon-theme-name={next}"));
+        if let Some(parent) = user_ini.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&user_ini, lines.join("\n") + "\n");
     }
-    lines.push(format!("gtk-icon-theme-name={next}"));
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&path, lines.join("\n") + "\n");
+
     let _ = Command::new("gsettings")
         .args(["set", "org.gnome.desktop.interface", "icon-theme", next])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+
     let rc_path = PathBuf::from(format!("{home}/.config/labwc/rc.xml"));
     if let Ok(rc_xml) = fs::read_to_string(&rc_path) {
         let updated = rc_xml
-            .replace("<icon>Ferrite-Icons-Mono</icon>", &format!("<icon>{next}</icon>"))
-            .replace("<icon>Ferrite-Icons</icon>", &format!("<icon>{next}</icon>"));
+            .replace(
+                "<icon>Ferrite-Icons-Mono</icon>",
+                &format!("<icon>{next}</icon>"),
+            )
+            .replace(
+                "<icon>Ferrite-Icons</icon>",
+                &format!("<icon>{next}</icon>"),
+            );
         let _ = fs::write(&rc_path, updated);
     }
     let _ = Command::new("labwc")
@@ -804,7 +733,7 @@ pub fn set_icon_theme(mono: bool) -> &'static str {
     next
 }
 
-/// Toggle GTK3 icon theme between colorful OKLCH `Ferrite-Icons` and grayscale `Ferrite-Icons-Mono`.
 pub fn toggle_icon_theme() {
-    set_icon_theme(!is_mono_icon_theme());
+    let mono = !is_mono_icon_theme();
+    let _ = set_icon_theme(mono);
 }

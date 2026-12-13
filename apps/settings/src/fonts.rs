@@ -245,33 +245,41 @@ pub fn apply_config(c: &FontSmoothingConfig) -> Result<String, String> {
     );
     fs::write(&env_file, &env_body).map_err(|e| format!("write {env_file}: {e}"))?;
 
-    // 4. Update ~/.config/gtk-3.0/settings.ini XFT keys in place
-    let gtk_ini = gtk_settings_path();
-    let existing = fs::read_to_string(&gtk_ini)
-        .or_else(|_| fs::read_to_string("/etc/gtk-3.0/settings.ini"))
-        .unwrap_or_else(|_| "[Settings]\n".into());
-    let mut lines: Vec<String> = existing
-        .lines()
-        .filter(|l| {
-            let t = l.trim();
-            !t.starts_with("gtk-xft-antialias=")
-                && !t.starts_with("gtk-xft-hinting=")
-                && !t.starts_with("gtk-xft-hintstyle=")
-                && !t.starts_with("gtk-xft-rgba=")
-        })
-        .map(String::from)
-        .collect();
-    if !lines.iter().any(|l| l.trim() == "[Settings]") {
-        lines.insert(0, "[Settings]".into());
+    // 4. Update ~/.config/gtk-3.0/settings.ini and ~/.config/gtk-4.0/settings.ini XFT keys in place
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    for (user_ini, sys_ini) in [
+        (gtk_settings_path(), "/etc/gtk-3.0/settings.ini"),
+        (
+            format!("{home}/.config/gtk-4.0/settings.ini"),
+            "/etc/gtk-4.0/settings.ini",
+        ),
+    ] {
+        let existing = fs::read_to_string(&user_ini)
+            .or_else(|_| fs::read_to_string(sys_ini))
+            .unwrap_or_else(|_| "[Settings]\n".into());
+        let mut lines: Vec<String> = existing
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                !t.starts_with("gtk-xft-antialias=")
+                    && !t.starts_with("gtk-xft-hinting=")
+                    && !t.starts_with("gtk-xft-hintstyle=")
+                    && !t.starts_with("gtk-xft-rgba=")
+            })
+            .map(String::from)
+            .collect();
+        if !lines.iter().any(|l| l.trim() == "[Settings]") {
+            lines.insert(0, "[Settings]".into());
+        }
+        lines.push(format!("gtk-xft-antialias={}", if c.antialias { 1 } else { 0 }));
+        lines.push(format!("gtk-xft-hinting={}", if c.hinting { 1 } else { 0 }));
+        lines.push(format!("gtk-xft-hintstyle={eff_hintstyle}"));
+        lines.push(format!("gtk-xft-rgba={}", c.rgba));
+        if let Some(parent) = Path::new(&user_ini).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&user_ini, lines.join("\n") + "\n");
     }
-    lines.push(format!("gtk-xft-antialias={}", if c.antialias { 1 } else { 0 }));
-    lines.push(format!("gtk-xft-hinting={}", if c.hinting { 1 } else { 0 }));
-    lines.push(format!("gtk-xft-hintstyle={eff_hintstyle}"));
-    lines.push(format!("gtk-xft-rgba={}", c.rgba));
-    if let Some(parent) = Path::new(&gtk_ini).parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&gtk_ini, lines.join("\n") + "\n");
 
     // 5. Refresh fontconfig cache asynchronously
     let _ = Command::new("fc-cache")

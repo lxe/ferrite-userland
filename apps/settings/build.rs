@@ -20,8 +20,11 @@ fn link_pkg(pkg: &str, fallback: &[&str]) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=../../theme/gtk-3.0/gtk.css");
-    link_pkg("gtk+-3.0", &["gtk-3", "gdk-3", "cairo", "gobject-2.0", "glib-2.0"]);
-    link_pkg("gtk-layer-shell-0", &["gtk-layer-shell"]);
+    println!("cargo:rerun-if-changed=../../theme/gtk-4.0/gtk.css");
+    // CRITICAL (gtk4-layer-shell/linking.md): libgtk4-layer-shell MUST appear BEFORE
+    // libwayland-client in DT_NEEDED so its Wayland interposition hooks load first.
+    println!("cargo:rustc-link-arg=-Wl,--no-as-needed");
+    println!("cargo:rustc-link-arg=-lgtk4-layer-shell");
+    println!("cargo:rustc-link-arg=-Wl,--as-needed");
     link_pkg("alsa", &["asound"]);
 }
