@@ -6,7 +6,7 @@ use smb2::msg::write::{WriteRequest, WriteResponse};
 use smb2::pack::{FileTime, ReadCursor, Unpack};
 use smb2::types::{Command, CreditCharge, Dialect, FileId};
 use smb2::{ClientConfig, Error as SmbError, ErrorKind, FileTimes, SmbClient, Tree};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,7 @@ const FUSE_OPENDIR: u32 = 27;
 const FUSE_READDIR: u32 = 28;
 const FUSE_RELEASEDIR: u32 = 29;
 const FUSE_FSYNCDIR: u32 = 30;
+const FUSE_ACCESS: u32 = 34;
 const FUSE_CREATE: u32 = 35;
 const FUSE_DESTROY: u32 = 38;
 const FUSE_RENAME2: u32 = 45;
@@ -50,7 +51,10 @@ const FUSE_MAX_PAGES: u32 = 1 << 22;
 
 const FILE_END_OF_FILE_INFORMATION: u8 = 20;
 
-const ATTR_TTL: Duration = Duration::from_secs(2);
+const ATTR_TTL: Duration = Duration::from_secs(5);
+const DIR_TTL: Duration = Duration::from_secs(5);
+const NEG_TTL: Duration = Duration::from_secs(3);
+const STATFS_TTL: Duration = Duration::from_secs(10);
 
 pub struct SmbMountInfo {
     pub dialect: String,
@@ -269,6 +273,13 @@ struct OpenDir {
     entries: Vec<(u64, String, u32)>, // (ino, name, d_type)
 }
 
+#[derive(Clone)]
+struct CachedDir {
+    entries: Vec<(u64, String, u32)>,
+    names: HashSet<String>,
+    fetched: Instant,
+}
+
 struct FuseSmbServer {
     client: SmbClient,
     tree: Tree,
@@ -279,6 +290,9 @@ struct FuseSmbServer {
     ino_to_path: HashMap<u64, String>,
     path_to_ino: HashMap<String, u64>,
     attr_cache: HashMap<u64, CachedAttr>,
+    dir_cache: HashMap<u64, CachedDir>,
+    neg_cache: HashMap<String, Instant>,
+    statfs_cache: Option<(Vec<u8>, Instant)>,
     open_files: HashMap<u64, OpenHandle>,
     open_dirs: HashMap<u64, OpenDir>,
     max_read: usize,
@@ -312,6 +326,9 @@ impl FuseSmbServer {
             ino_to_path,
             path_to_ino,
             attr_cache: HashMap::new(),
+            dir_cache: HashMap::new(),
+            neg_cache: HashMap::new(),
+            statfs_cache: None,
             open_files: HashMap::new(),
             open_dirs: HashMap::new(),
             max_read,
@@ -352,12 +369,15 @@ impl FuseSmbServer {
 
     fn invalidate_ino(&mut self, ino: u64) {
         self.attr_cache.remove(&ino);
+        self.dir_cache.remove(&ino);
     }
 
     fn invalidate_path(&mut self, path: &str) {
         let norm = path.trim_matches('/');
+        self.neg_cache.remove(norm);
         if let Some(&ino) = self.path_to_ino.get(norm) {
             self.attr_cache.remove(&ino);
+            self.dir_cache.remove(&ino);
         }
     }
 
@@ -471,44 +491,101 @@ impl FuseSmbServer {
             FUSE_LOOKUP => {
                 let name = parse_cstr(arg).ok_or(libc::EINVAL)?;
                 let child_path = self.join_path(nodeid, name).ok_or(libc::ENOENT)?;
-                let info = self
-                    .client
-                    .stat(&mut self.tree, &child_path)
-                    .await
-                    .map_err(smb_err_to_errno)?;
+
+                // Fast path 1: warm attr_cache (populated by FUSE_OPENDIR list_directory)
+                if let Some(&ino) = self.path_to_ino.get(&child_path) {
+                    if let Some(c) = self.attr_cache.get(&ino) {
+                        if c.fetched.elapsed() < ATTR_TTL {
+                            return Ok(encode_entry_out(ino, &c.info, self.uid, self.gid));
+                        }
+                    }
+                }
+
+                // Fast path 2: parent directory listing is fresh and does not contain `name`
+                if let Some(dc) = self.dir_cache.get(&nodeid) {
+                    if dc.fetched.elapsed() < DIR_TTL && !dc.names.contains(name) {
+                        return Err(libc::ENOENT);
+                    }
+                }
+
+                // Fast path 3: negative lookup cache (e.g. .hidden, .directory, autorun.inf)
+                if let Some(&ts) = self.neg_cache.get(&child_path) {
+                    if ts.elapsed() < NEG_TTL {
+                        return Err(libc::ENOENT);
+                    }
+                }
+
+                let info = match self.client.stat(&mut self.tree, &child_path).await {
+                    Ok(info) => info,
+                    Err(e) => {
+                        let errno = smb_err_to_errno(e);
+                        if errno == libc::ENOENT {
+                            self.neg_cache.insert(child_path, Instant::now());
+                        }
+                        return Err(errno);
+                    }
+                };
+                self.neg_cache.remove(&child_path);
                 let ino = self.intern_path(&child_path);
                 self.cache_attr(ino, info.clone());
                 Ok(encode_entry_out(ino, &info, self.uid, self.gid))
             }
             FUSE_OPENDIR => {
-                let path = self.ino_to_path.get(&nodeid).cloned().ok_or(libc::ENOENT)?;
-                let entries = self
-                    .client
-                    .list_directory(&mut self.tree, &path)
-                    .await
-                    .map_err(smb_err_to_errno)?;
-                let mut list = Vec::with_capacity(entries.len() + 2);
-                list.push((nodeid, ".".to_string(), libc::DT_DIR as u32));
-                list.push((1, "..".to_string(), libc::DT_DIR as u32));
-                for e in entries {
-                    if e.name == "." || e.name == ".." {
-                        continue;
+                let list = if let Some(dc) = self.dir_cache.get(&nodeid) {
+                    if dc.fetched.elapsed() < DIR_TTL {
+                        dc.entries.clone()
+                    } else {
+                        Vec::new()
                     }
-                    let child_path = if path.is_empty() {
-                        e.name.clone()
-                    } else {
-                        format!("{path}/{}", e.name)
-                    };
-                    let ino = self.intern_path(&child_path);
-                    let finfo = dir_entry_to_file_info(&e);
-                    let dtype = if e.is_directory {
-                        libc::DT_DIR as u32
-                    } else {
-                        libc::DT_REG as u32
-                    };
-                    self.cache_attr(ino, finfo);
-                    list.push((ino, e.name, dtype));
-                }
+                } else {
+                    Vec::new()
+                };
+
+                let list = if !list.is_empty() {
+                    list
+                } else {
+                    let path = self.ino_to_path.get(&nodeid).cloned().ok_or(libc::ENOENT)?;
+                    let entries = self
+                        .client
+                        .list_directory(&mut self.tree, &path)
+                        .await
+                        .map_err(smb_err_to_errno)?;
+                    let mut list = Vec::with_capacity(entries.len() + 2);
+                    let mut names = HashSet::with_capacity(entries.len());
+                    list.push((nodeid, ".".to_string(), libc::DT_DIR as u32));
+                    list.push((1, "..".to_string(), libc::DT_DIR as u32));
+                    for e in entries {
+                        if e.name == "." || e.name == ".." {
+                            continue;
+                        }
+                        let child_path = if path.is_empty() {
+                            e.name.clone()
+                        } else {
+                            format!("{path}/{}", e.name)
+                        };
+                        self.neg_cache.remove(&child_path);
+                        let ino = self.intern_path(&child_path);
+                        let finfo = dir_entry_to_file_info(&e);
+                        let dtype = if e.is_directory {
+                            libc::DT_DIR as u32
+                        } else {
+                            libc::DT_REG as u32
+                        };
+                        self.cache_attr(ino, finfo);
+                        names.insert(e.name.clone());
+                        list.push((ino, e.name, dtype));
+                    }
+                    self.dir_cache.insert(
+                        nodeid,
+                        CachedDir {
+                            entries: list.clone(),
+                            names,
+                            fetched: Instant::now(),
+                        },
+                    );
+                    list
+                };
+
                 let fh = self.next_fh;
                 self.next_fh += 1;
                 self.open_dirs.insert(fh, OpenDir { entries: list });
@@ -595,6 +672,7 @@ impl FuseSmbServer {
                         .map_err(smb_err_to_errno)?
                 };
                 self.invalidate_ino(nodeid);
+                self.neg_cache.remove(&child_path);
                 let ino = self.intern_path(&child_path);
                 let info = self
                     .client
@@ -724,6 +802,7 @@ impl FuseSmbServer {
                     .await
                     .map_err(smb_err_to_errno)?;
                 self.invalidate_ino(nodeid);
+                self.neg_cache.remove(&child_path);
                 let ino = self.intern_path(&child_path);
                 let info = self
                     .client
@@ -790,9 +869,16 @@ impl FuseSmbServer {
                 }
                 self.invalidate_ino(nodeid);
                 self.invalidate_ino(newdir);
+                self.neg_cache.remove(&new_path);
                 Ok(Vec::new())
             }
+            FUSE_ACCESS => Ok(Vec::new()),
             FUSE_STATFS => {
+                if let Some((ref cached, ts)) = self.statfs_cache {
+                    if ts.elapsed() < STATFS_TTL {
+                        return Ok(cached.clone());
+                    }
+                }
                 let fs = self
                     .client
                     .fs_info(&mut self.tree)
@@ -814,6 +900,7 @@ impl FuseSmbServer {
                 put_u32(&mut out, 255); // namelen
                 put_u32(&mut out, bsize as u32);
                 out.resize(80, 0);
+                self.statfs_cache = Some((out.clone(), Instant::now()));
                 Ok(out)
             }
             _ => Err(libc::ENOSYS),
@@ -1042,7 +1129,7 @@ fn encode_attr(out: &mut Vec<u8>, ino: u64, info: &FileInfo, uid: u32, gid: u32)
 
 fn encode_attr_out(ino: u64, info: &FileInfo, uid: u32, gid: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(104);
-    put_u64(&mut out, 1); // attr_valid (1s)
+    put_u64(&mut out, 5); // attr_valid (5s)
     put_u32(&mut out, 0); // attr_valid_nsec
     put_u32(&mut out, 0); // dummy
     encode_attr(&mut out, ino, info, uid, gid);
@@ -1053,8 +1140,8 @@ fn encode_entry_out(ino: u64, info: &FileInfo, uid: u32, gid: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(128);
     put_u64(&mut out, ino);
     put_u64(&mut out, 1); // generation
-    put_u64(&mut out, 1); // entry_valid (1s)
-    put_u64(&mut out, 1); // attr_valid (1s)
+    put_u64(&mut out, 5); // entry_valid (5s)
+    put_u64(&mut out, 5); // attr_valid (5s)
     put_u32(&mut out, 0);
     put_u32(&mut out, 0);
     encode_attr(&mut out, ino, info, uid, gid);

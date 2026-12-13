@@ -334,14 +334,21 @@ async fn handle_rpc(state: Arc<Mutex<DaemonState>>, req: RpcRequest) -> RpcRespo
         RpcRequest::SetAutoMount { id, auto_mount } => {
             let mut st = state.lock().await;
             let mut found = false;
+            let mut in_saved = false;
             for c in &mut st.saved {
                 if c.id == id {
                     c.auto_mount = auto_mount;
                     found = true;
+                    in_saved = true;
                 }
             }
             if let Some(act) = st.active.get_mut(&id) {
                 act.cfg.auto_mount = auto_mount;
+                act.saved = in_saved || auto_mount;
+                if auto_mount && !in_saved {
+                    let cfg = act.cfg.clone();
+                    st.saved.push(cfg);
+                }
                 found = true;
             }
             if !found {

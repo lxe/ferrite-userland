@@ -30,6 +30,10 @@ fn read_hostname() -> String {
         .unwrap_or_else(|| "ferrite".into())
 }
 
+fn looks_like_ip(s: &str) -> bool {
+    s.parse::<IpAddr>().is_ok()
+}
+
 fn upsert_host(
     map: &Arc<RwLock<HashMap<String, DiscoveredHost>>>,
     key: String,
@@ -45,8 +49,21 @@ fn upsert_host(
         Err(_) => return,
     };
     let ts = now_secs();
-    let entry = guard.entry(key.clone()).or_insert_with(|| DiscoveredHost {
-        id: key,
+    // Merge by matching IP if an existing entry already represents this host
+    let target_key = if guard.contains_key(&key) {
+        key.clone()
+    } else if let Some(existing_key) = guard
+        .iter()
+        .find(|(_, v)| addrs.iter().any(|a| !a.is_empty() && v.addresses.contains(a)))
+        .map(|(k, _)| k.clone())
+    {
+        existing_key
+    } else {
+        key.clone()
+    };
+
+    let entry = guard.entry(target_key.clone()).or_insert_with(|| DiscoveredHost {
+        id: target_key,
         name: name.clone(),
         hostname: hostname.clone(),
         addresses: Vec::new(),
@@ -55,10 +72,18 @@ fn upsert_host(
         source: source.to_string(),
         last_seen: ts,
     });
-    if !name.is_empty() {
-        entry.name = name;
+    if !name.is_empty() && (entry.name.is_empty() || looks_like_ip(&entry.name) || !looks_like_ip(&name)) {
+        // Keep a nicer mixed-case mDNS name if we already have one and the new one is all-caps NBSTAT
+        let keep_existing = !entry.name.is_empty()
+            && !looks_like_ip(&entry.name)
+            && entry.name.eq_ignore_ascii_case(&name)
+            && entry.name.chars().any(|c| c.is_ascii_lowercase())
+            && !name.chars().any(|c| c.is_ascii_lowercase());
+        if !keep_existing {
+            entry.name = name;
+        }
     }
-    if !hostname.is_empty() {
+    if !hostname.is_empty() && (entry.hostname.is_empty() || looks_like_ip(&entry.hostname) || !looks_like_ip(&hostname)) {
         entry.hostname = hostname;
     }
     if port != 0 {
@@ -296,10 +321,12 @@ xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\">\
                 if !xml.contains("ProbeMatch") {
                     continue;
                 }
-                let name = extract_xml_tag(&xml, "Computer")
+                let xml_name = extract_xml_tag(&xml, "Computer")
                     .or_else(|| extract_xml_tag(&xml, "FriendlyName"))
                     .map(|s| s.split('/').next().unwrap_or(&s).trim().to_string())
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.is_empty());
+                let name = xml_name
+                    .or_else(|| nbstat_lookup(*peer.ip()))
                     .unwrap_or_else(|| ip.clone());
                 let key = name.to_ascii_lowercase();
                 upsert_host(
@@ -358,4 +385,68 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Query NetBIOS Node Status (NBSTAT, UDP port 137) for the server's SMB/Workstation name.
+fn nbstat_lookup(ip: std::net::Ipv4Addr) -> Option<String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(350)));
+    // Standard NBSTAT wildcard query ("*" encoded as CKAA..AA)
+    const QUERY: &[u8] = b"\xab\xcd\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\
+        \x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00\x00\x21\x00\x01";
+    sock.send_to(QUERY, (ip, 137)).ok()?;
+    let mut buf = [0u8; 1024];
+    let (n, _) = sock.recv_from(&mut buf).ok()?;
+    if n < 57 {
+        return None;
+    }
+    // Skip 12-byte header + answer name
+    let mut idx = 12usize;
+    while idx < n && buf[idx] != 0 {
+        if (buf[idx] & 0xC0) == 0xC0 {
+            idx += 2;
+            break;
+        }
+        idx += 1 + buf[idx] as usize;
+    }
+    if idx < n && buf[idx] == 0 {
+        idx += 1;
+    }
+    // Skip TYPE(2) + CLASS(2) + TTL(4) + RDLENGTH(2)
+    idx += 10;
+    if idx >= n {
+        return None;
+    }
+    let count = buf[idx] as usize;
+    idx += 1;
+    let mut file_srv: Option<String> = None;
+    let mut workstation: Option<String> = None;
+    for _ in 0..count {
+        if idx + 18 > n {
+            break;
+        }
+        let raw = &buf[idx..idx + 15];
+        let suffix = buf[idx + 15];
+        let flags = u16::from_be_bytes([buf[idx + 16], buf[idx + 17]]);
+        idx += 18;
+        let is_group = (flags & 0x8000) != 0;
+        if is_group {
+            continue;
+        }
+        let name: String = raw
+            .iter()
+            .map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { ' ' })
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        if suffix == 0x20 && file_srv.is_none() {
+            file_srv = Some(name);
+        } else if suffix == 0x00 && workstation.is_none() {
+            workstation = Some(name);
+        }
+    }
+    file_srv.or(workstation)
 }
