@@ -13,6 +13,7 @@
 #include <math.h>
 #include <pango/pangocairo.h>
 #include <png.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -337,7 +338,7 @@ static void draw_badge_pill(cairo_t *cr, PangoFontDescription *font, const char 
 }
 
 static void render_ui(Output *o, bool sync_frame1) {
-    if (!o->configured || o->logical_w <= 0 || o->logical_h <= 0) return;
+    if (!running || !o->ui_surface || !o->configured || o->logical_w <= 0 || o->logical_h <= 0) return;
     if (!sync_frame1 && o->frame_pending) {
         o->ui_dirty = true;
         return;
@@ -788,6 +789,7 @@ static bool save_cropped_png(const Output *o, int px, int py, int pw, int ph, co
 int serve_clipboard(const char *path);
 
 static bool copy_png_to_clipboard(const char *path) {
+    signal(SIGCHLD, SIG_DFL);
     for (int fallback = 0; fallback <= 1; ++fallback) {
         pid_t pid = fork();
         if (pid < 0) return false;
@@ -814,6 +816,7 @@ static bool copy_png_to_clipboard(const char *path) {
 // ---------------- Pointer & Keyboard ----------------
 
 static Output *output_for_surface(struct wl_surface *s) {
+    if (!s) return NULL;
     for (int i = 0; i < n_outputs; i++) {
         if (outputs[i].bg_surface == s || outputs[i].ui_surface == s) {
             return &outputs[i];
@@ -848,6 +851,7 @@ static void set_crosshair_cursor(struct wl_pointer *ptr, uint32_t serial) {
 static void ptr_enter(void *data, struct wl_pointer *ptr, uint32_t serial,
                       struct wl_surface *surf, wl_fixed_t sx, wl_fixed_t sy) {
     (void)data;
+    if (!running) return;
     Output *o = output_for_surface(surf);
     if (!o) return;
     Output *prev = active_out;
@@ -867,6 +871,7 @@ static void ptr_enter(void *data, struct wl_pointer *ptr, uint32_t serial,
 static void ptr_leave(void *data, struct wl_pointer *ptr, uint32_t serial,
                       struct wl_surface *surf) {
     (void)data; (void)ptr; (void)serial;
+    if (!running) return;
     Output *o = output_for_surface(surf);
     if (o && o == active_out && !dragging) {
         ptr_inside = false;
@@ -878,7 +883,7 @@ static void ptr_leave(void *data, struct wl_pointer *ptr, uint32_t serial,
 static void ptr_motion(void *data, struct wl_pointer *ptr, uint32_t time_ms,
                        wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)ptr; (void)time_ms;
-    if (!active_out) return;
+    if (!running || !active_out) return;
     ptr_x = wl_fixed_to_double(sx);
     ptr_y = wl_fixed_to_double(sy);
     if (ptr_x < 0.0) ptr_x = 0.0;
@@ -896,7 +901,7 @@ static void ptr_motion(void *data, struct wl_pointer *ptr, uint32_t time_ms,
 static void ptr_button(void *data, struct wl_pointer *ptr, uint32_t serial,
                        uint32_t time_ms, uint32_t button, uint32_t state) {
     (void)data; (void)ptr; (void)serial; (void)time_ms;
-    if (!active_out) return;
+    if (!running || !active_out) return;
     if (button == BTN_RIGHT && state == WL_POINTER_BUTTON_STATE_PRESSED) {
         accepted = false;
         running = false;
@@ -1343,6 +1348,7 @@ int main(int argc, char **argv) {
                 fclose(lf);
             }
             printf("ferrite-shot: saved %s (%dx%d)\n", out_path, pw, ph);
+            fflush(stdout);
         } else {
             rc = 1;
         }
