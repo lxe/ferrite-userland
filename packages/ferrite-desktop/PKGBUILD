@@ -179,8 +179,10 @@ package() {
   install -Dm644 "${root}/config/xdg-desktop-portal/portals.conf" \
     "${pkgdir}/etc/xdg/xdg-desktop-portal/portals.conf"
 
-  # Terminal, shell, fontconfig
+  # Terminal, shell, btop, fontconfig
   install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"
+  install -Dm644 "${root}/theme/btop/ferrite-dark.theme" "${pkgdir}/usr/share/btop/themes/ferrite-dark.theme"
+  install -Dm644 "${root}/config/btop/btop.conf" "${pkgdir}/etc/skel/.config/btop/btop.conf"
   install -Dm644 "${root}/theme/fonts-local.conf" "${pkgdir}/etc/fonts/local.conf"
   install -Dm644 "${root}/theme/fonts-fallback.conf" "${pkgdir}/etc/fonts/conf.d/59-ferrite-fallback.conf"
   install -Dm644 "${root}/config/zshrc" "${pkgdir}/etc/skel/.zshrc"

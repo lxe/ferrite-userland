@@ -499,10 +499,10 @@ index ae40ad5..c14a90a 100644
 +	gl_FragColor = vec4(texture2D(tex, v_texcoord).rgb, 1.0) * (alpha * squircle_alpha());
  }
 diff --git a/render/pixman/pass.c b/render/pixman/pass.c
-index af738bb..26c43db 100644
+index af738bb..c46b460 100644
 --- a/render/pixman/pass.c
 +++ b/render/pixman/pass.c
-@@ -1,7 +1,98 @@
+@@ -1,7 +1,165 @@
  #include <assert.h>
 +#include <math.h>
  #include <stdlib.h>
@@ -558,15 +558,13 @@ index af738bb..26c43db 100644
 +			float dx = flip_x ? ((float)ri - (ix + 0.5f)) : (ix + 0.5f);
 +			float cov = 1.0f;
 +			if (dx < r && dy < r) {
-+				float ux = (r - dx) / r;
-+				float uy = (r - dy) / r;
-+				float ux2 = ux * ux;
-+				float uy2 = uy * uy;
-+				float f = ux2 * ux2 + uy2 * uy2 - 1.0f;
-+				float gx = ux2 * ux;
-+				float gy = uy2 * uy;
-+				float grad = (4.0f / r) * hypotf(gx, gy);
-+				float dist = f / fmaxf(grad, 1e-5f);
++				float qx = r - dx;
++				float qy = r - dy;
++				float qx2 = qx * qx;
++				float qy2 = qy * qy;
++				float n4 = powf(fmaxf(qx2 * qx2 + qy2 * qy2, 1e-12f), 0.25f);
++				float grad = hypotf(qx2 * qx, qy2 * qy) / fmaxf(n4 * n4 * n4, 1e-5f);
++				float dist = (n4 - r) / fmaxf(grad, 1e-5f);
 +				cov = 0.5f - dist;
 +				if (cov < 0.0f) {
 +					cov = 0.0f;
@@ -580,6 +578,75 @@ index af738bb..26c43db 100644
 +	}
 +
 +	squircle_cache.masks[corner_idx] = img;
++	return img;
++}
++
++struct pixman_border_cache {
++	int ri;
++	int r_q8;
++	int bw_q8;
++	pixman_image_t *masks[4];
++};
++
++static struct pixman_border_cache border_cache = {0};
++
++static pixman_image_t *get_squircle_border_mask(int corner_idx, float r, float bw) {
++	int ri = (int)ceilf(r);
++	if (ri <= 0) {
++		return NULL;
++	}
++	int r_q8 = (int)lroundf(r * 256.0f);
++	int bw_q8 = (int)lroundf(bw * 256.0f);
++	if (border_cache.ri == ri && border_cache.r_q8 == r_q8 &&
++			border_cache.bw_q8 == bw_q8 &&
++			border_cache.masks[corner_idx] != NULL) {
++		return border_cache.masks[corner_idx];
++	}
++	if (border_cache.ri != ri || border_cache.r_q8 != r_q8 ||
++			border_cache.bw_q8 != bw_q8) {
++		for (int i = 0; i < 4; i++) {
++			if (border_cache.masks[i]) {
++				pixman_image_unref(border_cache.masks[i]);
++				border_cache.masks[i] = NULL;
++			}
++		}
++		border_cache.ri = ri;
++		border_cache.r_q8 = r_q8;
++		border_cache.bw_q8 = bw_q8;
++	}
++
++	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8, ri, ri, NULL, 0);
++	if (!img) {
++		return NULL;
++	}
++	uint8_t *data = (uint8_t *)pixman_image_get_data(img);
++	int stride = pixman_image_get_stride(img);
++	bool flip_x = (corner_idx == 1 || corner_idx == 3);
++	bool flip_y = (corner_idx == 2 || corner_idx == 3);
++
++	for (int iy = 0; iy < ri; iy++) {
++		float dy = flip_y ? ((float)ri - (iy + 0.5f)) : (iy + 0.5f);
++		uint8_t *row = data + iy * stride;
++		for (int ix = 0; ix < ri; ix++) {
++			float dx = flip_x ? ((float)ri - (ix + 0.5f)) : (ix + 0.5f);
++			float d_outer = -fminf(dx, dy);
++			if (dx < r && dy < r) {
++				float qx = r - dx;
++				float qy = r - dy;
++				float qx2 = qx * qx;
++				float qy2 = qy * qy;
++				float n4 = powf(fmaxf(qx2 * qx2 + qy2 * qy2, 1e-12f), 0.25f);
++				float grad = hypotf(qx2 * qx, qy2 * qy) / fmaxf(n4 * n4 * n4, 1e-5f);
++				d_outer = (n4 - r) / fmaxf(grad, 1e-5f);
++			}
++			float outer_cov = fminf(fmaxf(0.5f - d_outer, 0.0f), 1.0f);
++			float inner_cov = fminf(fmaxf(d_outer + bw + 0.5f, 0.0f), 1.0f);
++			int v = (int)lroundf(outer_cov * inner_cov * 255.0f);
++			row[ix] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
++		}
++	}
++
++	border_cache.masks[corner_idx] = img;
 +	return img;
 +}
 +
@@ -601,7 +668,7 @@ index af738bb..26c43db 100644
  static const struct wlr_render_pass_impl render_pass_impl;
  
  static struct wlr_pixman_render_pass *get_render_pass(struct wlr_render_pass *wlr_pass) {
-@@ -75,9 +166,11 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -75,9 +233,11 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  	wlr_box_transform(&src_box_transformed, &src_box, options->transform,
  		buffer->buffer->width, buffer->buffer->height);
  
@@ -616,7 +683,7 @@ index af738bb..26c43db 100644
  		// Cosinus/sinus values are exact integers for enum wl_output_transform entries
  		int tr_cos = 1, tr_sin = 0, tr_x = 0, tr_y = 0;
  		switch (options->transform) {
-@@ -105,53 +198,26 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -105,53 +265,26 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  			break;
  		}
  
@@ -670,7 +737,7 @@ index af738bb..26c43db 100644
  		pixman_transform_translate(&transform, NULL,
  			pixman_int_to_fixed(src_box.x), pixman_int_to_fixed(src_box.y));
  
-@@ -166,26 +232,87 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -166,26 +299,87 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  			pixman_image_set_filter(texture->image, PIXMAN_FILTER_NEAREST, NULL, 0);
  			break;
  		}
@@ -774,7 +841,7 @@ index af738bb..26c43db 100644
  	}
  
  	pixman_image_set_clip_region32(buffer->image, NULL);
-@@ -219,8 +346,28 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -219,8 +413,82 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  	pixman_image_t *fill = pixman_image_create_solid_fill(&color);
  
  	pixman_image_set_clip_region32(buffer->image, options->clip);
@@ -785,9 +852,63 @@ index af738bb..26c43db 100644
 +		if (bw < 1) {
 +			bw = 1;
 +		}
++		bool has_corners = options->corner_radius > 0.0f &&
++			options->corner_mask != WLR_CORNER_NONE;
++		float cr = has_corners ?
++			fminf(options->corner_radius, fminf((float)box.width, (float)box.height) * 0.5f) :
++			0.0f;
++		int ri = (int)ceilf(cr);
 +		if (bw * 2 >= box.width || bw * 2 >= box.height) {
 +			pixman_image_composite32(op, fill, NULL, buffer->image,
 +				0, 0, 0, 0, box.x, box.y, box.width, box.height);
++		} else if (has_corners && ri > 0) {
++			int tl = (options->corner_mask & WLR_CORNER_TOP_LEFT) ? ri : 0;
++			int tr = (options->corner_mask & WLR_CORNER_TOP_RIGHT) ? ri : 0;
++			int bl = (options->corner_mask & WLR_CORNER_BOTTOM_LEFT) ? ri : 0;
++			int br = (options->corner_mask & WLR_CORNER_BOTTOM_RIGHT) ? ri : 0;
++			/* Straight edge segments between rounded corners */
++			if (box.width > tl + tr) {
++				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, buffer->image,
++					0, 0, 0, 0, box.x + tl, box.y, box.width - tl - tr, bw);
++			}
++			if (box.width > bl + br) {
++				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, buffer->image,
++					0, 0, 0, 0, box.x + bl, box.y + box.height - bw, box.width - bl - br, bw);
++			}
++			int lt = tl > 0 ? tl : bw;
++			int lb = bl > 0 ? bl : bw;
++			if (box.height > lt + lb) {
++				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, buffer->image,
++					0, 0, 0, 0, box.x, box.y + lt, bw, box.height - lt - lb);
++			}
++			int rt = tr > 0 ? tr : bw;
++			int rb = br > 0 ? br : bw;
++			if (box.height > rt + rb) {
++				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, buffer->image,
++					0, 0, 0, 0, box.x + box.width - bw, box.y + rt, bw, box.height - rt - rb);
++			}
++			/* Analytical L4-norm quartic squircle border corner masks */
++			struct wlr_box crects[4] = {
++				{ box.x, box.y, ri, ri },
++				{ box.x + box.width - ri, box.y, ri, ri },
++				{ box.x, box.y + box.height - ri, ri, ri },
++				{ box.x + box.width - ri, box.y + box.height - ri, ri, ri },
++			};
++			static const uint8_t cbits[4] = {
++				WLR_CORNER_TOP_LEFT, WLR_CORNER_TOP_RIGHT,
++				WLR_CORNER_BOTTOM_LEFT, WLR_CORNER_BOTTOM_RIGHT,
++			};
++			for (int ci = 0; ci < 4; ci++) {
++				if (!(options->corner_mask & cbits[ci])) {
++					continue;
++				}
++				pixman_image_t *bmask = get_squircle_border_mask(ci, cr, (float)bw);
++				if (!bmask) {
++					continue;
++				}
++				pixman_image_composite32(PIXMAN_OP_OVER, fill, bmask, buffer->image,
++					0, 0, 0, 0, crects[ci].x, crects[ci].y, ri, ri);
++			}
 +		} else {
 +			pixman_image_composite32(op, fill, NULL, buffer->image,
 +				0, 0, 0, 0, box.x, box.y, box.width, bw);

@@ -1,0 +1,75 @@
+# Ferrite-Dark — Unified OKLCH Hue-268 Obsidian Theme for btop
+# Surfaces: #15171e (canvas) · #232630 (raised) · #262934 (selected) · #2c2f3a (hairline)
+# Ink:      #eef0f6 (primary) · #c5c8d2 (secondary) · #8d919e (muted) · #636773 (faint)
+# Accents:  #8b88f9 (iris) · #5aa0f8 (cobalt) · #7dd3fc (sky) · #3cd49b (jade) · #f2b949 (amber) · #f56982 (rose)
+
+theme[main_bg]="#15171e"
+theme[main_fg]="#eef0f6"
+theme[title]="#c5c8d2"
+theme[hi_fg]="#8b88f9"
+theme[selected_bg]="#262934"
+theme[selected_fg]="#eef0f6"
+theme[inactive_fg]="#636773"
+theme[graph_text]="#8d919e"
+theme[meter_bg]="#232630"
+theme[proc_misc]="#7dd3fc"
+
+# Hairline obsidian box borders (restrained architectural framing)
+theme[cpu_box]="#2c2f3a"
+theme[mem_box]="#2c2f3a"
+theme[net_box]="#2c2f3a"
+theme[proc_box]="#2c2f3a"
+theme[div_line]="#2c2f3a"
+
+# Process follow / pause banners
+theme[followed_bg]="#262934"
+theme[followed_fg]="#8b88f9"
+theme[proc_follow_bg]="#262934"
+theme[proc_pause_bg]="#262934"
+theme[proc_banner_bg]="#1d2029"
+theme[proc_banner_fg]="#eef0f6"
+
+# Temperature gradient (matches ferrite-bar sensor colors: Jade -> Amber -> Rose)
+theme[temp_start]="#3cd49b"
+theme[temp_mid]="#f2b949"
+theme[temp_end]="#f56982"
+
+# CPU usage gradient (Cobalt -> Iris -> Rose)
+theme[cpu_start]="#5aa0f8"
+theme[cpu_mid]="#8b88f9"
+theme[cpu_end]="#f56982"
+
+# Memory / Disk free meter (Jade -> Mint -> Sky)
+theme[free_start]="#3cd49b"
+theme[free_mid]="#6ee7b7"
+theme[free_end]="#7dd3fc"
+
+# Memory cached meter (Sky -> Cobalt -> Iris)
+theme[cached_start]="#7dd3fc"
+theme[cached_mid]="#5aa0f8"
+theme[cached_end]="#8b88f9"
+
+# Memory available meter (Cobalt -> Iris -> Violet)
+theme[available_start]="#5aa0f8"
+theme[available_mid]="#8b88f9"
+theme[available_end]="#c4b5fd"
+
+# Memory / Disk used meter (Iris -> Amber -> Rose)
+theme[used_start]="#8b88f9"
+theme[used_mid]="#f2b949"
+theme[used_end]="#f56982"
+
+# Network download graph (Sky -> Cobalt -> Iris)
+theme[download_start]="#7dd3fc"
+theme[download_mid]="#5aa0f8"
+theme[download_end]="#8b88f9"
+
+# Network upload graph (Iris -> Violet -> Rose)
+theme[upload_start]="#8b88f9"
+theme[upload_mid]="#c4b5fd"
+theme[upload_end]="#f56982"
+
+# Process CPU/Mem gradient (Cobalt -> Iris -> Rose)
+theme[process_start]="#5aa0f8"
+theme[process_mid]="#8b88f9"
+theme[process_end]="#f56982"
