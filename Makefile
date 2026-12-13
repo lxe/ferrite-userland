@@ -18,7 +18,7 @@ WP_DIR := /usr/share/wayland-protocols
 
 .PHONY: all build build-settings build-yapyap build-session build-netfs build-bar build-shot build-shims \
         packages packages-local pkg-wlroots pkg-labwc pkg-thunar pkg-settings pkg-yapyap pkg-desktop \
-        install-user install-rootfs clean
+        test-theme install-user install-rootfs clean
 
 all: build
 
@@ -200,6 +200,8 @@ install-user: build
 	cp -a "$(ROOT)/theme/icons/Ferrite-Icons" "$$H/.local/share/icons/Ferrite-Icons"; \
 	cp -a "$(ROOT)/theme/icons/Ferrite-Icons-Mono" "$$H/.local/share/icons/Ferrite-Icons-Mono"; \
 	install -m 644 "$(ROOT)/theme/wallpaper.png" "$$H/.local/share/ferrite/wallpaper.png"; \
+	install -d "$$H/Pictures/Wallpapers"; \
+	install -m 644 "$(ROOT)/theme/wallpapers/"* "$$H/Pictures/Wallpapers/"; \
 	install -m 644 "$(ROOT)/config/applications/"*.desktop "$$H/.local/share/applications/"; \
 	install -m 644 "$(ROOT)/config/labwc/rc.xml" "$$H/.config/labwc/rc.xml"; \
 	install -m 644 "$(ROOT)/config/labwc/menu.xml" "$$H/.config/labwc/menu.xml"; \
@@ -265,6 +267,8 @@ install-rootfs: build
 	cp -a "$(ROOT)/theme/icons/Ferrite-Icons" "$$D/usr/share/icons/Ferrite-Icons"; \
 	cp -a "$(ROOT)/theme/icons/Ferrite-Icons-Mono" "$$D/usr/share/icons/Ferrite-Icons-Mono"; \
 	install -Dm644 "$(ROOT)/theme/wallpaper.png" "$$D/usr/share/ferrite/wallpaper.png"; \
+	install -d "$$D/usr/share/ferrite/wallpapers"; \
+	install -m644 "$(ROOT)/theme/wallpapers/"* "$$D/usr/share/ferrite/wallpapers/"; \
 	install -d "$$D/usr/share/applications"; \
 	install -m644 "$(ROOT)/config/applications/"*.desktop "$$D/usr/share/applications/"; \
 	install -Dm644 "$(ROOT)/config/branding/os-release" "$$D/usr/lib/os-release"; \
@@ -272,6 +276,13 @@ install-rootfs: build
 	install -Dm644 "$(ROOT)/config/branding/fastfetch.jsonc" "$$D/etc/xdg/fastfetch/config.jsonc"; \
 	install -Dm644 "$(ROOT)/config/branding/motd" "$$D/etc/motd"; \
 	echo "Installed Ferrite userland rootfs cleanly into $$D"
+
+test-theme:
+	@mkdir -p "$(BUILD)"
+	gcc -O2 -Wall -Wextra "$(ROOT)/theme/gtk-3.0/test-theme.c" \
+		$$(pkg-config --cflags --libs gtk+-3.0) -lm \
+		-o "$(BUILD)/test-gtk-theme"
+	"$(BUILD)/test-gtk-theme" --css "$(ROOT)/theme/gtk-3.0/gtk.css" $(if $(OUT),--out "$(OUT)",)
 
 clean:
 	rm -rf "$(BUILD)" "$(DIST)"

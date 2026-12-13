@@ -213,6 +213,8 @@ package() {
   cp -a "${root}/theme/icons/Ferrite-Icons" "${pkgdir}/usr/share/icons/Ferrite-Icons"
   cp -a "${root}/theme/icons/Ferrite-Icons-Mono" "${pkgdir}/usr/share/icons/Ferrite-Icons-Mono"
   install -Dm644 "${root}/theme/wallpaper.png" "${pkgdir}/usr/share/ferrite/wallpaper.png"
+  install -d "${pkgdir}/usr/share/ferrite/wallpapers"
+  install -m644 "${root}/theme/wallpapers/"* "${pkgdir}/usr/share/ferrite/wallpapers/"
 
   # Desktop entries (ferrite-settings.desktop is owned by the ferrite-settings package)
   install -d "${pkgdir}/usr/share/applications"
