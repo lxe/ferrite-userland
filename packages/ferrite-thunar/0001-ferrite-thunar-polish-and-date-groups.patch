@@ -1197,3 +1197,132 @@ index 3a9d43b..ae7f793 100644
 +  THUNAR_TEXT_RENDERER_GET_CLASS (text_renderer)
    ->default_render_function (cell, cr, widget, background_area, cell_area, flags);
  }
+diff --git a/thunar/thunar-util.c b/thunar/thunar-util.c
+index 6cedd65..22e00eb 100644
+--- a/thunar/thunar-util.c
++++ b/thunar/thunar-util.c
+@@ -44,6 +44,7 @@
+ #endif
+ #ifdef HAVE_TIME_H
+ #include <time.h>
++#include <langinfo.h>
+ #endif
+ #ifdef HAVE_UNISTD_H
+ #include <unistd.h>
+@@ -434,9 +435,49 @@ thunar_util_humanize_file_time (guint64         file_time,
+     return g_strdup (_("Unknown"));
+ 
+   /* check which style to use to format the time */
+-  if (date_style == THUNAR_DATE_STYLE_SIMPLE
+-      || date_style == THUNAR_DATE_STYLE_SHORT
+-      || date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
++  if (date_style == THUNAR_DATE_STYLE_SIMPLE)
++    {
++      time_t    now_t = time (NULL);
++      gint64    age = (gint64) now_t - (gint64) file_time;
++      struct tm now_tm;
++
++      if (age >= 0 && age < 60)
++        {
++          time_str = g_strdup (_("Just now"));
++        }
++      else if (age >= 60 && age < 3600)
++        {
++          gint mins = (gint) (age / 60);
++          time_str = g_strdup_printf (_("%d min ago"), mins);
++        }
++      else
++        {
++          const gchar *t_fmt = nl_langinfo (T_FMT);
++          const gchar *d_fmt = nl_langinfo (D_FMT);
++          gboolean     use_12h = (t_fmt != NULL && (strstr (t_fmt, "%I") != NULL || strstr (t_fmt, "%r") != NULL));
++          const gchar *pos_d = d_fmt ? strstr (d_fmt, "%d") : NULL;
++          const gchar *pos_m = d_fmt ? strstr (d_fmt, "%m") : NULL;
++          gboolean     day_first = (pos_d != NULL && pos_m != NULL && pos_d < pos_m);
++          gboolean     same_year = FALSE;
++          gchar        fmt[64];
++
++          if (localtime_r (&now_t, &now_tm) != NULL)
++            same_year = (g_date_time_get_year (dt_file) == (now_tm.tm_year + 1900));
++
++          if (same_year)
++            g_snprintf (fmt, sizeof (fmt), "%s, %s",
++                        day_first ? "%-e %b" : "%b %-e",
++                        use_12h ? "%-I:%M %p" : "%H:%M");
++          else
++            g_snprintf (fmt, sizeof (fmt), "%s, %s",
++                        day_first ? "%-e %b %Y" : "%b %-e, %Y",
++                        use_12h ? "%-I:%M %p" : "%H:%M");
++
++          time_str = g_date_time_format (dt_file, fmt);
++        }
++    }
++  else if (date_style == THUNAR_DATE_STYLE_SHORT
++           || date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
+     {
+       /* setup the dates for the time values */
+       g_date_set_time_t (&dfile, (time_t) file_time);
+@@ -446,29 +487,17 @@ thunar_util_humanize_file_time (guint64         file_time,
+       diff = g_date_get_julian (&dnow) - g_date_get_julian (&dfile);
+       if (diff == 0)
+         {
+-          if (date_style == THUNAR_DATE_STYLE_SIMPLE || date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
+-            {
+-              /* TRANSLATORS: file was modified less than one day ago */
+-              time_str = g_strdup (_("Today"));
+-            }
+-          else /* if (date_style == THUNAR_DATE_STYLE_SHORT) */
+-            {
+-              /* TRANSLATORS: file was modified less than one day ago */
+-              time_str = g_date_time_format (dt_file, _("Today at %X"));
+-            }
++          if (date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
++            time_str = g_strdup (_("Today"));
++          else
++            time_str = g_date_time_format (dt_file, _("Today at %X"));
+         }
+       else if (diff == 1)
+         {
+-          if (date_style == THUNAR_DATE_STYLE_SIMPLE || date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
+-            {
+-              /* TRANSLATORS: file was modified less than two days ago */
+-              time_str = g_strdup (_("Yesterday"));
+-            }
+-          else /* if (date_style == THUNAR_DATE_STYLE_SHORT) */
+-            {
+-              /* TRANSLATORS: file was modified less than two days ago */
+-              time_str = g_date_time_format (dt_file, _("Yesterday at %X"));
+-            }
++          if (date_style == THUNAR_DATE_STYLE_CUSTOM_SIMPLE)
++            time_str = g_strdup (_("Yesterday"));
++          else
++            time_str = g_date_time_format (dt_file, _("Yesterday at %X"));
+         }
+       else
+         {
+@@ -477,23 +506,14 @@ thunar_util_humanize_file_time (guint64         file_time,
+               if (date_custom_style == NULL)
+                 time_str = g_strdup ("");
+               else
+-                /* use custom date formatting */
+                 time_str = g_date_time_format (dt_file, date_custom_style);
+             }
+           else
+             {
+               if (diff > 1 && diff < 7)
+-                {
+-                  /* Days from last week */
+-                  date_format = (date_style == THUNAR_DATE_STYLE_SIMPLE) ? "%A" : _("%A at %X");
+-                }
++                date_format = _("%A at %X");
+               else
+-                {
+-                  /* Any other date */
+-                  date_format = (date_style == THUNAR_DATE_STYLE_SIMPLE) ? "%x" : _("%x at %X");
+-                }
+-
+-              /* format the date string accordingly */
++                date_format = _("%x at %X");
+               time_str = g_date_time_format (dt_file, date_format);
+             }
+         }
