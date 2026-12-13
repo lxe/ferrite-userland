@@ -1,0 +1,20 @@
+#!/bin/sh
+# ferrite-tailscale-systray: Start Tailscale's SNI tray icon once tailscaled is up.
+set -u
+
+TAILSCALE="/usr/bin/tailscale"
+SOCK="/run/tailscale/tailscaled.sock"
+
+[ -x "$TAILSCALE" ] || exit 0
+
+# If tailscaled isn't running yet and passwordless sudo is available, start it
+if [ ! -S "$SOCK" ] && [ -x /usr/local/bin/ferrite-tailscaled ]; then
+  sudo -n /usr/local/bin/ferrite-tailscaled --daemon >/dev/null 2>&1 || true
+fi
+
+# Wait cleanly for tailscaled.sock so systray does not crash-loop during boot
+while [ ! -S "$SOCK" ]; do
+  sleep 1
+done
+
+exec "$TAILSCALE" systray --theme dark:nobg

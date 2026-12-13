@@ -16,13 +16,13 @@ TARGET_HOME ?= $(HOME)
 DESTDIR ?=
 WP_DIR := /usr/share/wayland-protocols
 
-.PHONY: all build build-settings build-yapyap build-session build-bar build-shims \
+.PHONY: all build build-settings build-yapyap build-session build-bar build-shot build-shims \
         packages packages-local pkg-wlroots pkg-labwc pkg-settings pkg-yapyap pkg-desktop \
         install-user install-rootfs clean
 
 all: build
 
-build: build-settings build-yapyap build-session build-bar build-shims
+build: build-settings build-yapyap build-session build-bar build-shot build-shims
 
 build-settings:
 	cd "$(ROOT)/apps/settings" && cargo build --release --locked
@@ -55,6 +55,34 @@ build-bar:
 		"$(BUILD)/bar/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
 		$$(pkg-config --cflags --libs wayland-client pangocairo cairo libsystemd librsvg-2.0) -lm \
 		-o "$(BUILD)/ferrite-bar-bin"
+
+build-shot:
+	@mkdir -p "$(BUILD)/shot"
+	wayland-scanner client-header "$(WP_DIR)/stable/viewporter/viewporter.xml" "$(BUILD)/shot/viewporter-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/stable/viewporter/viewporter.xml" "$(BUILD)/shot/viewporter-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/stable/xdg-shell/xdg-shell.xml" "$(BUILD)/shot/xdg-shell-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/stable/xdg-shell/xdg-shell.xml" "$(BUILD)/shot/xdg-shell-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/unstable/tablet/tablet-unstable-v2.xml" "$(BUILD)/shot/tablet-unstable-v2-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/unstable/tablet/tablet-unstable-v2.xml" "$(BUILD)/shot/tablet-unstable-v2-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml" "$(BUILD)/shot/xdg-output-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml" "$(BUILD)/shot/xdg-output-unstable-v1-protocol.c"
+	wayland-scanner client-header "$(WP_DIR)/staging/cursor-shape/cursor-shape-v1.xml" "$(BUILD)/shot/cursor-shape-v1-client-protocol.h"
+	wayland-scanner private-code  "$(WP_DIR)/staging/cursor-shape/cursor-shape-v1.xml" "$(BUILD)/shot/cursor-shape-v1-protocol.c"
+	wayland-scanner client-header "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/shot/wlr-layer-shell-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" "$(BUILD)/shot/wlr-layer-shell-unstable-v1-protocol.c"
+	wayland-scanner client-header "$(ROOT)/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" "$(BUILD)/shot/wlr-screencopy-unstable-v1-client-protocol.h"
+	wayland-scanner private-code  "$(ROOT)/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" "$(BUILD)/shot/wlr-screencopy-unstable-v1-protocol.c"
+	gcc -O2 -Wall -Wextra -I"$(BUILD)/shot" \
+		"$(ROOT)/apps/shot/ferrite-shot.c" \
+		"$(BUILD)/shot/viewporter-protocol.c" \
+		"$(BUILD)/shot/xdg-shell-protocol.c" \
+		"$(BUILD)/shot/tablet-unstable-v2-protocol.c" \
+		"$(BUILD)/shot/xdg-output-unstable-v1-protocol.c" \
+		"$(BUILD)/shot/cursor-shape-v1-protocol.c" \
+		"$(BUILD)/shot/wlr-layer-shell-unstable-v1-protocol.c" \
+		"$(BUILD)/shot/wlr-screencopy-unstable-v1-protocol.c" \
+		$$(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng) -lm \
+		-o "$(BUILD)/ferrite-shot"
 
 build-shims:
 	@mkdir -p "$(BUILD)"
@@ -138,7 +166,7 @@ install-user: build
 	ln -sf ferrite-session "$$H/.local/bin/ferrite-svc"; \
 	install -m 755 "$(BUILD)/ferrite-bar-bin" "$$H/.local/bin/ferrite-bar-bin"; \
 	install -m 755 "$(BUILD)/bwrap" "$$H/.local/bin/bwrap"; \
-	install -m 755 "$(ROOT)/apps/shims/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
+	install -m 755 "$(BUILD)/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
 	install -m 644 "$(ROOT)/theme/index.theme" "$$H/.local/share/themes/Ferrite-Dark/index.theme"; \
 	install -m 644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$H/.local/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
 	install -m 644 "$(ROOT)/theme/labwc/themerc" "$$H/.local/share/themes/Ferrite-Dark/openbox-3/themerc"; \
@@ -175,6 +203,9 @@ install-rootfs: build
 	[[ -x "$$SESSION_BIN" ]] || SESSION_BIN="$(ROOT)/apps/session/target/release/ferrite-session"; \
 	install -Dm755 "$(ROOT)/rootfs/init" "$$D/init"; \
 	install -Dm755 "$(ROOT)/rootfs/desktop" "$$D/usr/local/bin/desktop"; \
+	install -Dm755 "$(ROOT)/rootfs/ferrite-tailscaled" "$$D/usr/local/bin/ferrite-tailscaled"; \
+	install -Dm755 "$(ROOT)/rootfs/ferrite-tailscale-systray" "$$D/usr/local/bin/ferrite-tailscale-systray"; \
+	install -Dm755 "$(ROOT)/rootfs/ferrite-localsend" "$$D/usr/local/bin/ferrite-localsend"; \
 	install -Dm755 "$$SETTINGS_BIN" "$$D/usr/local/bin/ferrite-settings"; \
 	install -Dm755 "$$YAPYAP_BIN" "$$D/usr/local/bin/ferrite-yapyap"; \
 	install -Dm755 "$$SESSION_BIN" "$$D/usr/local/bin/ferrite-session"; \
@@ -184,7 +215,7 @@ install-rootfs: build
 	install -Dm755 "$(BUILD)/libferrite-exact-scale.so" "$$D/usr/local/lib/libferrite-exact-scale.so"; \
 	install -Dm755 "$(BUILD)/poweroff" "$$D/usr/local/bin/poweroff"; \
 	ln -sf poweroff "$$D/usr/local/bin/reboot"; \
-	install -Dm755 "$(ROOT)/apps/shims/ferrite-shot" "$$D/usr/local/bin/ferrite-shot"; \
+	install -Dm755 "$(BUILD)/ferrite-shot" "$$D/usr/local/bin/ferrite-shot"; \
 	install -Dm644 "$(ROOT)/config/labwc/rc.xml" "$$D/etc/xdg/labwc/rc.xml"; \
 	install -Dm644 "$(ROOT)/config/labwc/menu.xml" "$$D/etc/xdg/labwc/menu.xml"; \
 	install -Dm755 "$(ROOT)/config/labwc/autostart" "$$D/etc/xdg/labwc/autostart"; \

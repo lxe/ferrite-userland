@@ -1,0 +1,75 @@
+#!/bin/sh
+# ferrite-tailscaled: Supervise tailscaled on Ferrite OS (non-systemd rootfs).
+# Uses userspace-networking + local SOCKS5/HTTP proxy (:1055) unless /dev/net/tun
+# is present, and grants operator access to the primary non-root UID 1000 user.
+set -u
+
+TAILSCALED="/usr/bin/tailscaled"
+TAILSCALE="/usr/bin/tailscale"
+STATE="/var/lib/tailscale/tailscaled.state"
+SOCK="/run/tailscale/tailscaled.sock"
+PIDFILE="/run/tailscale/ferrite-tailscaled.pid"
+LOG="/var/log/tailscaled.log"
+
+[ -x "$TAILSCALED" ] || exit 0
+
+mkdir -p /var/lib/tailscale /run/tailscale /var/log
+chmod 0755 /run/tailscale
+
+is_running() {
+  [ -r "$PIDFILE" ] || return 1
+  _p=$(cat "$PIDFILE" 2>/dev/null || true)
+  [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
+}
+
+if [ "${1:-}" = "--daemon" ]; then
+  if is_running; then
+    exit 0
+  fi
+  nohup "$0" >>"$LOG" 2>&1 </dev/null &
+  exit 0
+fi
+
+if is_running; then
+  exit 0
+fi
+
+echo "$$" > "$PIDFILE"
+trap 'rm -f "$PIDFILE"' EXIT INT TERM
+
+# Wait briefly for kernel DHCP / interface readiness on cold boot
+_w=0
+while [ "$_w" -lt 20 ]; do
+  if [ -r /proc/net/pnp ] && grep -q '^nameserver ' /proc/net/pnp 2>/dev/null; then
+    break
+  fi
+  sleep 0.25
+  _w=$((_w + 1))
+done
+
+TUN_ARGS="--tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1055"
+if [ -c /dev/net/tun ]; then
+  TUN_ARGS="--tun=tailscale0"
+fi
+
+# Grant UID 1000 user operator privileges once the local API socket is ready
+grant_operator() {
+  _op=$(awk -F: '$3 == 1000 {print $1; exit}' /etc/passwd 2>/dev/null || true)
+  [ -n "$_op" ] || return 0
+  _i=0
+  while [ "$_i" -lt 60 ]; do
+    if [ -S "$SOCK" ]; then
+      "$TAILSCALE" --socket="$SOCK" set --operator="$_op" >/dev/null 2>&1 && return 0
+    fi
+    sleep 0.5
+    _i=$((_i + 1))
+  done
+}
+
+while :; do
+  rm -f "$SOCK"
+  grant_operator &
+  # shellcheck disable=SC2086
+  "$TAILSCALED" --state="$STATE" --socket="$SOCK" $TUN_ARGS
+  sleep 2
+done

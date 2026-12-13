@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LocalSend
+Comment=Share files with nearby devices over the local network
+Exec=/usr/local/bin/ferrite-localsend
+Icon=/opt/localsend/data/flutter_assets/assets/img/logo-256.png
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+StartupWMClass=localsend_app

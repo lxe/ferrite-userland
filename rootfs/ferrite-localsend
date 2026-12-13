@@ -1,0 +1,39 @@
+#!/bin/sh
+# ferrite-localsend: Launch LocalSend with Ferrite defaults (auto-receive from anyone,
+# save into ~/Downloads, minimize to tray).
+set -u
+
+BIN="/usr/local/bin/localsend"
+[ -x "$BIN" ] || exit 0
+
+DOWNLOADS="$HOME/Downloads"
+PREF_DIR="$HOME/.local/share/org.localsend.localsend_app"
+PREF_FILE="$PREF_DIR/shared_preferences.json"
+
+mkdir -p "$DOWNLOADS" "$PREF_DIR"
+
+# Seed default auto-receive preferences on first launch
+if [ ! -f "$PREF_FILE" ]; then
+  ALIAS=$(hostname 2>/dev/null || echo "Ferrite")
+  [ "$ALIAS" = "ferrite" ] && ALIAS="Ferrite"
+  cat > "$PREF_FILE" <<EOF
+{
+  "flutter.ls_alias": "$ALIAS",
+  "flutter.ls_quick_save": "on",
+  "flutter.ls_quick_save_from_favorites": false,
+  "flutter.ls_auto_finish": true,
+  "flutter.ls_destination": "$DOWNLOADS",
+  "flutter.ls_minimize_to_tray": true,
+  "flutter.ls_auto_start_launch_minimized": true,
+  "flutter.ls_receive_via_link_auto_accept": true,
+  "flutter.ls_port": 53317,
+  "flutter.ls_multicast_group": "224.0.0.167",
+  "flutter.ls_https": true,
+  "flutter.ls_save_to_history": true
+}
+EOF
+fi
+
+export GDK_BACKEND="${GDK_BACKEND:-wayland}"
+export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
+exec "$BIN" "$@"

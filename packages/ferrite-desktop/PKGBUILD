@@ -70,6 +70,50 @@ build() {
     $(pkg-config --cflags --libs wayland-client pangocairo cairo libsystemd librsvg-2.0) -lm \
     -o "${srcdir}/build/ferrite-bar-bin"
 
+  # 1b. Native freeze-frame Wayland screenshot tool (ferrite-shot)
+  local shot_proto="${srcdir}/build/shot-proto"
+  mkdir -p "${shot_proto}"
+  wayland-scanner client-header "${wp}/stable/viewporter/viewporter.xml" \
+    "${shot_proto}/viewporter-client-protocol.h"
+  wayland-scanner private-code  "${wp}/stable/viewporter/viewporter.xml" \
+    "${shot_proto}/viewporter-protocol.c"
+  wayland-scanner client-header "${wp}/stable/xdg-shell/xdg-shell.xml" \
+    "${shot_proto}/xdg-shell-client-protocol.h"
+  wayland-scanner private-code  "${wp}/stable/xdg-shell/xdg-shell.xml" \
+    "${shot_proto}/xdg-shell-protocol.c"
+  wayland-scanner client-header "${wp}/unstable/tablet/tablet-unstable-v2.xml" \
+    "${shot_proto}/tablet-unstable-v2-client-protocol.h"
+  wayland-scanner private-code  "${wp}/unstable/tablet/tablet-unstable-v2.xml" \
+    "${shot_proto}/tablet-unstable-v2-protocol.c"
+  wayland-scanner client-header "${wp}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
+    "${shot_proto}/xdg-output-unstable-v1-client-protocol.h"
+  wayland-scanner private-code  "${wp}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
+    "${shot_proto}/xdg-output-unstable-v1-protocol.c"
+  wayland-scanner client-header "${wp}/staging/cursor-shape/cursor-shape-v1.xml" \
+    "${shot_proto}/cursor-shape-v1-client-protocol.h"
+  wayland-scanner private-code  "${wp}/staging/cursor-shape/cursor-shape-v1.xml" \
+    "${shot_proto}/cursor-shape-v1-protocol.c"
+  wayland-scanner client-header "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
+    "${shot_proto}/wlr-layer-shell-unstable-v1-client-protocol.h"
+  wayland-scanner private-code  "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
+    "${shot_proto}/wlr-layer-shell-unstable-v1-protocol.c"
+  wayland-scanner client-header "${root}/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" \
+    "${shot_proto}/wlr-screencopy-unstable-v1-client-protocol.h"
+  wayland-scanner private-code  "${root}/apps/shot/protocols/wlr-screencopy-unstable-v1.xml" \
+    "${shot_proto}/wlr-screencopy-unstable-v1-protocol.c"
+
+  gcc -O2 -Wall -Wextra -I"${shot_proto}" \
+    "${root}/apps/shot/ferrite-shot.c" \
+    "${shot_proto}/viewporter-protocol.c" \
+    "${shot_proto}/xdg-shell-protocol.c" \
+    "${shot_proto}/tablet-unstable-v2-protocol.c" \
+    "${shot_proto}/xdg-output-unstable-v1-protocol.c" \
+    "${shot_proto}/cursor-shape-v1-protocol.c" \
+    "${shot_proto}/wlr-layer-shell-unstable-v1-protocol.c" \
+    "${shot_proto}/wlr-screencopy-unstable-v1-protocol.c" \
+    $(pkg-config --cflags --libs wayland-client wayland-cursor pangocairo cairo libpng) -lm \
+    -o "${srcdir}/build/ferrite-shot"
+
   # 2. Shims, helpers, and session supervisor
   gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-bwrap.c" \
     -o "${srcdir}/build/bwrap"
@@ -94,8 +138,11 @@ package() {
   install -Dm755 "${srcdir}/build/libferrite-exact-scale.so" "${pkgdir}/usr/local/lib/libferrite-exact-scale.so"
   install -Dm755 "${srcdir}/build/poweroff" "${pkgdir}/usr/local/bin/poweroff"
   ln -sf poweroff "${pkgdir}/usr/local/bin/reboot"
-  install -Dm755 "${root}/apps/shims/ferrite-shot" "${pkgdir}/usr/local/bin/ferrite-shot"
+  install -Dm755 "${srcdir}/build/ferrite-shot" "${pkgdir}/usr/local/bin/ferrite-shot"
   install -Dm755 "${root}/rootfs/desktop" "${pkgdir}/usr/local/bin/desktop"
+  install -Dm755 "${root}/rootfs/ferrite-tailscaled" "${pkgdir}/usr/local/bin/ferrite-tailscaled"
+  install -Dm755 "${root}/rootfs/ferrite-tailscale-systray" "${pkgdir}/usr/local/bin/ferrite-tailscale-systray"
+  install -Dm755 "${root}/rootfs/ferrite-localsend" "${pkgdir}/usr/local/bin/ferrite-localsend"
 
   # labwc config
   install -Dm644 "${root}/config/labwc/rc.xml" "${pkgdir}/etc/xdg/labwc/rc.xml"

@@ -156,6 +156,7 @@ ASOUND_EOF
   fi
 fi
 ) &
+[ -x /usr/local/bin/ferrite-tailscaled ] && /usr/local/bin/ferrite-tailscaled --daemon
 [ -x /etc/rc.local ] && /etc/rc.local
 QUIET_DESKTOP=0
 if grep -qw quiet /proc/cmdline && grep -qw ferrite.desktop /proc/cmdline; then
