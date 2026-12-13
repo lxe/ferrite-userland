@@ -1280,8 +1280,27 @@ static void render(void) {
                 cairo_stroke(cr);
             }
 
-            // Active / minimized indicator dot on left inside pill
-            if (win->activated) {
+            // Application icon on left inside pill (with subtle dot fallback if unresolved)
+            int app_icon_phys = (int)llround(16.0 * scale);
+            if (app_icon_phys < 16) app_icon_phys = 16;
+            cairo_surface_t *app_icon = sni_resolve_app_icon(win->app_id, app_icon_phys);
+            double text_x = win->x + 20.0;
+            double text_w = win->w - 28.0;
+            if (app_icon) {
+                cairo_save(cr);
+                cairo_translate(cr, win->x + 8.0, cy - 8.0);
+                cairo_scale(cr, 16.0 / (double)app_icon_phys, 16.0 / (double)app_icon_phys);
+                cairo_set_source_surface(cr, app_icon, 0, 0);
+                cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+                if (win->minimized) {
+                    cairo_paint_with_alpha(cr, 0.50);
+                } else {
+                    cairo_paint(cr);
+                }
+                cairo_restore(cr);
+                text_x = win->x + 30.0;
+                text_w = win->w - 38.0;
+            } else if (win->activated) {
                 cairo_set_source_rgba(cr, 0.933, 0.941, 0.961, 0.95);
                 cairo_arc(cr, win->x + 11.0, cy, 2.5, 0, 2 * M_PI);
                 cairo_fill(cr);
@@ -1300,7 +1319,7 @@ static void render(void) {
             double tg = win->activated ? 0.941 : (win->minimized ? 0.573 : 0.788);
             double tb = win->activated ? 0.961 : (win->minimized ? 0.612 : 0.816);
             draw_text_ellip(cr, layout, f_win, window_display_name(win),
-                            win->x + 20.0, cy, win->w - 28.0, tr, tg, tb, 1.0);
+                            text_x, cy, text_w, tr, tg, tb, 1.0);
 
             tx += item_w + gap;
         }

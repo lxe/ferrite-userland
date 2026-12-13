@@ -2,6 +2,7 @@
 #include "sni_tray.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <librsvg/rsvg.h>
 #include <limits.h>
@@ -301,11 +302,59 @@ static bool search_icon_theme(const char *theme_root, const char *name, char *ou
     return false;
 }
 
+static char g_active_icon_theme[64] = "Ferrite-Icons";
+static uint32_t g_icon_theme_gen = 1;
+static time_t g_icon_theme_mtime = 0;
+static time_t g_icon_theme_last_check = 0;
+
+static void refresh_active_icon_theme(void) {
+    time_t now = time(NULL);
+    if (now == g_icon_theme_last_check) return;
+    g_icon_theme_last_check = now;
+
+    const char *home = getenv("HOME");
+    char path[PATH_MAX];
+    if (home && *home) {
+        snprintf(path, sizeof(path), "%s/.config/gtk-3.0/settings.ini", home);
+    } else {
+        snprintf(path, sizeof(path), "/etc/gtk-3.0/settings.ini");
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) return;
+    if (st.st_mtime == g_icon_theme_mtime) return;
+    g_icon_theme_mtime = st.st_mtime;
+
+    char next[64] = "Ferrite-Icons";
+    FILE *f = fopen(path, "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (strncmp(p, "gtk-icon-theme-name=", 20) == 0) {
+                char *v = p + 20;
+                char *nl = v + strcspn(v, "\r\n");
+                *nl = '\0';
+                while (nl > v && (nl[-1] == ' ' || nl[-1] == '\t')) *--nl = '\0';
+                if (*v) snprintf(next, sizeof(next), "%s", v);
+                break;
+            }
+        }
+        fclose(f);
+    }
+    if (strcmp(next, g_active_icon_theme) != 0) {
+        snprintf(g_active_icon_theme, sizeof(g_active_icon_theme), "%s", next);
+        g_icon_theme_gen++;
+    }
+}
+
 static cairo_surface_t *load_named_icon(const char *icon_name, const char *theme_path, int target_px) {
     if (!icon_name || !*icon_name) return NULL;
     if (icon_name[0] == '/') {
         return load_icon_file(icon_name, target_px);
     }
+
+    refresh_active_icon_theme();
 
     char found[PATH_MAX];
     if (theme_path && *theme_path && search_icon_theme(theme_path, icon_name, found, sizeof(found))) {
@@ -314,16 +363,26 @@ static cairo_surface_t *load_named_icon(const char *icon_name, const char *theme
     }
 
     const char *home = getenv("HOME");
-    char home_themes[3][PATH_MAX];
-    const char *roots[10];
+    char dyn_roots[6][PATH_MAX];
+    const char *roots[12];
     int n_roots = 0;
+    bool custom_theme = strcmp(g_active_icon_theme, "Ferrite-Icons") != 0;
+
     if (home && *home) {
-        snprintf(home_themes[0], sizeof(home_themes[0]), "%s/.local/share/icons/Ferrite-Icons", home);
-        snprintf(home_themes[1], sizeof(home_themes[1]), "%s/.local/share/icons/hicolor", home);
-        snprintf(home_themes[2], sizeof(home_themes[2]), "%s/.local/share/icons", home);
-        roots[n_roots++] = home_themes[0];
-        roots[n_roots++] = home_themes[1];
-        roots[n_roots++] = home_themes[2];
+        if (custom_theme) {
+            snprintf(dyn_roots[0], sizeof(dyn_roots[0]), "%s/.local/share/icons/%s", home, g_active_icon_theme);
+            roots[n_roots++] = dyn_roots[0];
+        }
+        snprintf(dyn_roots[1], sizeof(dyn_roots[1]), "%s/.local/share/icons/Ferrite-Icons", home);
+        snprintf(dyn_roots[2], sizeof(dyn_roots[2]), "%s/.local/share/icons/hicolor", home);
+        snprintf(dyn_roots[3], sizeof(dyn_roots[3]), "%s/.local/share/icons", home);
+        roots[n_roots++] = dyn_roots[1];
+        roots[n_roots++] = dyn_roots[2];
+        roots[n_roots++] = dyn_roots[3];
+    }
+    if (custom_theme) {
+        snprintf(dyn_roots[4], sizeof(dyn_roots[4]), "/usr/share/icons/%s", g_active_icon_theme);
+        roots[n_roots++] = dyn_roots[4];
     }
     roots[n_roots++] = "/usr/share/icons/Ferrite-Icons";
     roots[n_roots++] = "/usr/share/icons/hicolor";
@@ -337,6 +396,201 @@ static cairo_surface_t *load_named_icon(const char *icon_name, const char *theme
         }
     }
     return NULL;
+}
+
+// ---------------- Taskbar Application Icon Resolver (.desktop + Icon Theme) ----------------
+
+#define APP_ICON_CACHE_MAX 64
+
+typedef struct {
+    char app_id[64];
+    int target_px;
+    uint32_t theme_gen;
+    cairo_surface_t *surf;
+} AppIconCacheEntry;
+
+static AppIconCacheEntry g_app_icon_cache[APP_ICON_CACHE_MAX];
+static int g_app_icon_cache_count = 0;
+
+static void clear_app_icon_cache(void) {
+    for (int i = 0; i < g_app_icon_cache_count; i++) {
+        if (g_app_icon_cache[i].surf) {
+            cairo_surface_destroy(g_app_icon_cache[i].surf);
+            g_app_icon_cache[i].surf = NULL;
+        }
+    }
+    g_app_icon_cache_count = 0;
+}
+
+static const char *str_basename_const(const char *s) {
+    const char *sl = strrchr(s, '/');
+    return sl ? sl + 1 : s;
+}
+
+static bool scan_desktop_dir_for_icon(const char *dir_path, const char *app_id,
+                                      char *icon_out, size_t icon_sz) {
+    DIR *d = opendir(dir_path);
+    if (!d) return false;
+
+    const char *last_dot = strrchr(app_id, '.');
+    const char *short_id = (last_dot && last_dot[1]) ? (last_dot + 1) : app_id;
+
+    char best_icon[256] = {0};
+    int best_score = 0;
+
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        size_t nlen = strlen(de->d_name);
+        if (nlen <= 8 || strcmp(de->d_name + nlen - 8, ".desktop") != 0) continue;
+
+        char stem[192];
+        size_t slen = nlen - 8;
+        if (slen >= sizeof(stem)) slen = sizeof(stem) - 1;
+        memcpy(stem, de->d_name, slen);
+        stem[slen] = '\0';
+
+        char full[PATH_MAX];
+        snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        FILE *f = fopen(full, "r");
+        if (!f) continue;
+
+        bool in_entry = false;
+        char icon[256] = {0};
+        char wmclass[128] = {0};
+        char exec_bin[128] = {0};
+        char name[128] = {0};
+        char line[512];
+
+        while (fgets(line, sizeof(line), f)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == '\0' || *p == '\n') continue;
+            if (*p == '[') {
+                in_entry = (strncmp(p, "[Desktop Entry]", 15) == 0);
+                continue;
+            }
+            if (!in_entry) continue;
+            char *nl = p + strcspn(p, "\r\n");
+            *nl = '\0';
+
+            if (strncmp(p, "Icon=", 5) == 0 && !icon[0]) {
+                snprintf(icon, sizeof(icon), "%s", p + 5);
+            } else if (strncmp(p, "StartupWMClass=", 15) == 0 && !wmclass[0]) {
+                snprintf(wmclass, sizeof(wmclass), "%s", p + 15);
+            } else if (strncmp(p, "Name=", 5) == 0 && !name[0]) {
+                snprintf(name, sizeof(name), "%s", p + 5);
+            } else if (strncmp(p, "Exec=", 5) == 0 && !exec_bin[0]) {
+                const char *e = p + 5;
+                while (*e == ' ' || *e == '"') e++;
+                char tok[192];
+                size_t k = 0;
+                while (*e && *e != ' ' && *e != '\t' && *e != '"' && k + 1 < sizeof(tok)) {
+                    tok[k++] = *e++;
+                }
+                tok[k] = '\0';
+                snprintf(exec_bin, sizeof(exec_bin), "%s", str_basename_const(tok));
+            }
+        }
+        fclose(f);
+
+        if (!icon[0]) continue;
+
+        int score = 0;
+        if (strcasecmp(stem, app_id) == 0) score = 100;
+        else if (wmclass[0] && strcasecmp(wmclass, app_id) == 0) score = 95;
+        else if (exec_bin[0] && strcasecmp(exec_bin, app_id) == 0) score = 85;
+        else if (strcasecmp(stem, short_id) == 0) score = 80;
+        else if (wmclass[0] && strcasecmp(wmclass, short_id) == 0) score = 75;
+        else if (name[0] && strcasecmp(name, app_id) == 0) score = 70;
+        else if (name[0] && strcasecmp(name, short_id) == 0) score = 65;
+
+        if (score > best_score) {
+            best_score = score;
+            snprintf(best_icon, sizeof(best_icon), "%s", icon);
+            if (best_score == 100) break;
+        }
+    }
+    closedir(d);
+
+    if (best_score > 0 && best_icon[0]) {
+        snprintf(icon_out, icon_sz, "%s", best_icon);
+        return true;
+    }
+    return false;
+}
+
+static bool lookup_desktop_icon_name(const char *app_id, char *icon_out, size_t icon_sz) {
+    const char *home = getenv("HOME");
+    if (home && *home) {
+        char user_apps[PATH_MAX];
+        snprintf(user_apps, sizeof(user_apps), "%s/.local/share/applications", home);
+        if (scan_desktop_dir_for_icon(user_apps, app_id, icon_out, icon_sz)) return true;
+    }
+    if (scan_desktop_dir_for_icon("/usr/local/share/applications", app_id, icon_out, icon_sz)) return true;
+    if (scan_desktop_dir_for_icon("/usr/share/applications", app_id, icon_out, icon_sz)) return true;
+    return false;
+}
+
+cairo_surface_t *sni_resolve_app_icon(const char *app_id, int target_px) {
+    if (!app_id || !*app_id || target_px <= 0) return NULL;
+    refresh_active_icon_theme();
+
+    for (int i = 0; i < g_app_icon_cache_count; i++) {
+        AppIconCacheEntry *e = &g_app_icon_cache[i];
+        if (e->target_px == target_px && e->theme_gen == g_icon_theme_gen &&
+            strcmp(e->app_id, app_id) == 0) {
+            return e->surf;
+        }
+    }
+
+    // Evict stale entries if theme or scale changed
+    if (g_app_icon_cache_count >= APP_ICON_CACHE_MAX) {
+        clear_app_icon_cache();
+    }
+
+    cairo_surface_t *surf = NULL;
+    char icon_name[256] = {0};
+    if (lookup_desktop_icon_name(app_id, icon_name, sizeof(icon_name))) {
+        surf = load_named_icon(icon_name, NULL, target_px);
+    }
+
+    // Fallback: common Wayland app_id aliases & direct icon name lookup
+    if (!surf) {
+        const char *alias = NULL;
+        if (strncasecmp(app_id, "helium", 6) == 0 || strncasecmp(app_id, "chrom", 5) == 0) {
+            alias = "ferrite-browser";
+        } else if (strncasecmp(app_id, "foot", 4) == 0) {
+            alias = "ferrite-terminal";
+        } else if (strcasestr(app_id, "thunar") != NULL) {
+            alias = "ferrite-files";
+        } else if (strncasecmp(app_id, "ferrite-settings", 16) == 0) {
+            alias = "ferrite-os";
+        } else if (strcasestr(app_id, "antigravity") != NULL) {
+            alias = "ferrite-antigravity";
+        }
+        if (alias) {
+            surf = load_named_icon(alias, NULL, target_px);
+        }
+    }
+    if (!surf) {
+        surf = load_named_icon(app_id, NULL, target_px);
+    }
+    if (!surf) {
+        char lower[64];
+        size_t i = 0;
+        for (; app_id[i] && i + 1 < sizeof(lower); i++) {
+            lower[i] = (char)tolower((unsigned char)app_id[i]);
+        }
+        lower[i] = '\0';
+        surf = load_named_icon(lower, NULL, target_px);
+    }
+
+    AppIconCacheEntry *slot = &g_app_icon_cache[g_app_icon_cache_count++];
+    snprintf(slot->app_id, sizeof(slot->app_id), "%s", app_id);
+    slot->target_px = target_px;
+    slot->theme_gen = g_icon_theme_gen;
+    slot->surf = surf;
+    return surf;
 }
 
 static cairo_surface_t *scale_surface_to(cairo_surface_t *src, int target_px) {
@@ -1224,6 +1478,7 @@ void sni_tray_shutdown(void) {
         free_item_surfaces(&g_items[i]);
     }
     g_item_count = 0;
+    clear_app_icon_cache();
     cleanup_bus();
 }
 

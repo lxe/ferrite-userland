@@ -66,6 +66,7 @@ int sni_tray_count(void);
 SniItem *sni_tray_item(int idx);
 bool sni_tray_item_visible(const SniItem *item);
 cairo_surface_t *sni_tray_resolve_icon(SniItem *item, int target_px);
+cairo_surface_t *sni_resolve_app_icon(const char *app_id, int target_px);
 
 void sni_tray_activate(SniItem *item, int x, int y, double anchor_x);
 void sni_tray_secondary_activate(SniItem *item, int x, int y);
