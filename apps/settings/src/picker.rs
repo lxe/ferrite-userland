@@ -88,6 +88,14 @@ window.ferrite-picker {
   color: #eef0f5;
 }
 
+.fpk-nav-btn:focus,
+.fpk-close-btn:focus,
+button.fpk-col-btn:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: transparent;
+}
+
 .fpk-nav-btn:disabled {
   opacity: 0.35;
   background-color: transparent;
@@ -1688,6 +1696,8 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         gtk_widget_show_all(window);
         if st_ref.opts.mode == PickerMode::SaveFile {
             gtk_widget_grab_focus(save_entry);
+        } else {
+            gtk_widget_grab_focus(file_list);
         }
         gtk_main();
 

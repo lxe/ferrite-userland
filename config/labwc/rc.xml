@@ -188,6 +188,9 @@
     <windowRule identifier="ferrite-settings" type="normal" serverDecoration="no">
       <action name="SetDecorations" decorations="none"/>
     </windowRule>
+    <windowRule identifier="ferrite-picker" type="normal" serverDecoration="no">
+      <action name="SetDecorations" decorations="none"/>
+    </windowRule>
     <!-- Explicit fallback rules for running against unpatched labwc -->
     <windowRule identifier="antigravity" type="normal">
       <action name="SetDecorations" decorations="border" forceSSD="yes"/>
