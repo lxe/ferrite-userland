@@ -70,9 +70,9 @@
     <keybind key="C-A-a">
       <action name="Execute" command="foot sh -lc 'cd &quot;$HOME/ferrite&quot; 2&gt;/dev/null; agy -c; exec zsh'"/>
     </keybind>
-    <!-- File Manager (Thunar) -->
+    <!-- File Manager (Ferrite Files GTK4) -->
     <keybind key="W-e">
-      <action name="Execute" command="thunar"/>
+      <action name="Execute" command="ferrite-files"/>
     </keybind>
     <!-- Ferrite Settings (unified Sound, Dictation, Keyboard/Mouse, Display, System) -->
     <keybind key="W-comma">
@@ -193,14 +193,9 @@
     </device>
   </libinput>
   <windowRules>
-    <!-- Chromeless/CSD windows automatically receive borderless squircle clips + shadows
-         via ferrite-labwc; ferrite-settings opts out because it paints its own shadow chrome. -->
-    <windowRule identifier="ferrite-settings" type="normal" serverDecoration="no">
-      <action name="SetDecorations" decorations="none"/>
-    </windowRule>
-    <windowRule identifier="ferrite-picker" type="normal" serverDecoration="no">
-      <action name="SetDecorations" decorations="none"/>
-    </windowRule>
+    <!-- Chromeless/CSD windows (including GTK4 ferrite-files, ferrite-picker, ferrite-settings)
+         automatically receive borderless GPU squircle clips, resize borders, and drop shadows
+         via ferrite-labwc. -->
     <!-- Explicit fallback rules for running against unpatched labwc -->
     <windowRule identifier="antigravity" type="normal">
       <action name="SetDecorations" decorations="border" forceSSD="yes"/>

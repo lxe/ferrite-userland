@@ -6,6 +6,7 @@ export XDG_DATA_DIRS="${XDG_DATA_DIRS:-$XDG_DATA_HOME:/usr/local/share:/usr/shar
 export GTK_THEME="${GTK_THEME:-Ferrite-Dark}"
 export GTK_USE_PORTAL=1
 export GLYCIN_DISABLE_SANDBOX=1
+export GSK_RENDERER="${GSK_RENDERER:-gl}"
 # Ensure D-Bus session bus is active before gsettings, bar, and apps start
 if command -v ferrite-session >/dev/null 2>&1; then
   BUS_ADDR=$(ferrite-session ensure-dbus 2>/dev/null || true)

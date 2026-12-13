@@ -16,16 +16,19 @@ TARGET_HOME ?= $(HOME)
 DESTDIR ?=
 WP_DIR := /usr/share/wayland-protocols
 
-.PHONY: all build build-settings build-yapyap build-session build-netfs build-bar build-shot build-shims \
+.PHONY: all build build-files build-settings build-yapyap build-session build-netfs build-printd build-bar build-shot build-shims \
         packages packages-local pkg-wlroots pkg-labwc pkg-thunar pkg-settings pkg-yapyap pkg-desktop \
         test-theme install-user install-rootfs clean
 
 all: build
 
-build: build-settings build-yapyap build-session build-netfs build-bar build-shot build-shims
+build: build-files build-settings build-yapyap build-session build-netfs build-printd build-bar build-shot build-shims
+
+build-files:
+	cd "$(ROOT)/apps" && cargo build --release --locked -p ferrite-files
 
 build-settings:
-	cd "$(ROOT)/apps/settings" && cargo build --release --locked
+	cd "$(ROOT)/apps" && cargo build --release --locked -p ferrite-settings
 
 build-yapyap:
 	cd "$(ROOT)/apps/yapyap" && cargo build --release --locked
@@ -35,6 +38,9 @@ build-session:
 
 build-netfs:
 	cd "$(ROOT)/apps/netfs" && cargo build --release --locked
+
+build-printd:
+	cd "$(ROOT)/apps/printd" && cargo build --release
 
 build-bar:
 	@mkdir -p "$(BUILD)/bar"
@@ -165,10 +171,12 @@ install-user: build
 	install -d "$$H/.local/bin" \
 		"$$H/.local/share/applications" \
 		"$$H/.local/share/themes/Ferrite-Dark/gtk-3.0" \
+		"$$H/.local/share/themes/Ferrite-Dark/gtk-4.0" \
 		"$$H/.local/share/themes/Ferrite-Dark/openbox-3" \
 		"$$H/.local/share/icons" \
 		"$$H/.local/share/ferrite" \
 		"$$H/.config/gtk-3.0" \
+		"$$H/.config/gtk-4.0" \
 		"$$H/.config/fontconfig/conf.d" \
 		"$$H/.config/labwc" \
 		"$$H/.config/foot" \
@@ -177,15 +185,21 @@ install-user: build
 		"$$H/.config/pipewire/client.conf.d" \
 		"$$H/.config/wireplumber/wireplumber.conf.d" \
 		"$$H/.config/xdg-desktop-portal"; \
-	SETTINGS_BIN="$(ROOT)/apps/settings/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
-	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
+	FILES_BIN="$(ROOT)/apps/target/x86_64-unknown-linux-gnu/release/ferrite-files"; \
+	[[ -x "$$FILES_BIN" ]] || FILES_BIN="$(ROOT)/apps/target/release/ferrite-files"; \
+	SETTINGS_BIN="$(ROOT)/apps/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
+	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/target/release/ferrite-settings"; \
 	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
 	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
 	SESSION_BIN="$(ROOT)/apps/session/target/x86_64-unknown-linux-gnu/release/ferrite-session"; \
 	[[ -x "$$SESSION_BIN" ]] || SESSION_BIN="$(ROOT)/apps/session/target/release/ferrite-session"; \
+	PRINTD_BIN="$(ROOT)/apps/printd/target/x86_64-unknown-linux-gnu/release/ferrite-printd"; \
+	[[ -x "$$PRINTD_BIN" ]] || PRINTD_BIN="$(ROOT)/apps/printd/target/release/ferrite-printd"; \
+	install -m 755 "$$FILES_BIN" "$$H/.local/bin/ferrite-files"; \
 	install -m 755 "$$SETTINGS_BIN" "$$H/.local/bin/ferrite-settings"; \
 	install -m 755 "$$YAPYAP_BIN" "$$H/.local/bin/ferrite-yapyap"; \
 	install -m 755 "$$SESSION_BIN" "$$H/.local/bin/ferrite-session"; \
+	install -m 755 "$$PRINTD_BIN" "$$H/.local/bin/ferrite-printd"; \
 	ln -sf ferrite-session "$$H/.local/bin/ferrite-svc"; \
 	install -m 755 "$(BUILD)/ferrite-bar-bin" "$$H/.local/bin/ferrite-bar-bin"; \
 	install -m 755 "$(BUILD)/ferrite-winctl" "$$H/.local/bin/ferrite-winctl"; \
@@ -193,8 +207,11 @@ install-user: build
 	install -m 755 "$(BUILD)/ferrite-shot" "$$H/.local/bin/ferrite-shot"; \
 	install -m 644 "$(ROOT)/theme/index.theme" "$$H/.local/share/themes/Ferrite-Dark/index.theme"; \
 	install -m 644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$H/.local/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
+	install -m 644 "$(ROOT)/theme/gtk-4.0/gtk.css" "$$H/.local/share/themes/Ferrite-Dark/gtk-4.0/gtk.css"; \
 	install -m 644 "$(ROOT)/theme/labwc/themerc" "$$H/.local/share/themes/Ferrite-Dark/openbox-3/themerc"; \
 	install -m 644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$H/.config/gtk-3.0/settings.ini"; \
+	install -m 644 "$(ROOT)/theme/gtk-4.0/gtk.css" "$$H/.config/gtk-4.0/gtk.css"; \
+	install -m 644 "$(ROOT)/theme/gtk-4.0/settings.ini" "$$H/.config/gtk-4.0/settings.ini"; \
 	install -m 644 "$(ROOT)/theme/fonts-fallback.conf" "$$H/.config/fontconfig/conf.d/59-ferrite-fallback.conf"; \
 	rm -rf "$$H/.local/share/icons/Ferrite-Icons" "$$H/.local/share/icons/Ferrite-Icons-Mono"; \
 	cp -a "$(ROOT)/theme/icons/Ferrite-Icons" "$$H/.local/share/icons/Ferrite-Icons"; \
@@ -221,20 +238,26 @@ install-rootfs: build
 	@test -n "$(DESTDIR)" || { echo "Usage: make install-rootfs DESTDIR=/mnt/ferrite-p5" >&2; exit 2; }
 	@set -euo pipefail; \
 	D="$(DESTDIR)"; \
-	SETTINGS_BIN="$(ROOT)/apps/settings/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
-	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/settings/target/release/ferrite-settings"; \
+	FILES_BIN="$(ROOT)/apps/target/x86_64-unknown-linux-gnu/release/ferrite-files"; \
+	[[ -x "$$FILES_BIN" ]] || FILES_BIN="$(ROOT)/apps/target/release/ferrite-files"; \
+	SETTINGS_BIN="$(ROOT)/apps/target/x86_64-unknown-linux-gnu/release/ferrite-settings"; \
+	[[ -x "$$SETTINGS_BIN" ]] || SETTINGS_BIN="$(ROOT)/apps/target/release/ferrite-settings"; \
 	YAPYAP_BIN="$(ROOT)/apps/yapyap/target/x86_64-unknown-linux-gnu/release/ferrite-yapyap"; \
 	[[ -x "$$YAPYAP_BIN" ]] || YAPYAP_BIN="$(ROOT)/apps/yapyap/target/release/ferrite-yapyap"; \
 	SESSION_BIN="$(ROOT)/apps/session/target/x86_64-unknown-linux-gnu/release/ferrite-session"; \
 	[[ -x "$$SESSION_BIN" ]] || SESSION_BIN="$(ROOT)/apps/session/target/release/ferrite-session"; \
+	PRINTD_BIN="$(ROOT)/apps/printd/target/x86_64-unknown-linux-gnu/release/ferrite-printd"; \
+	[[ -x "$$PRINTD_BIN" ]] || PRINTD_BIN="$(ROOT)/apps/printd/target/release/ferrite-printd"; \
 	install -Dm755 "$(ROOT)/rootfs/init" "$$D/init"; \
 	install -Dm755 "$(ROOT)/rootfs/desktop" "$$D/usr/local/bin/desktop"; \
 	install -Dm755 "$(ROOT)/rootfs/ferrite-tailscaled" "$$D/usr/local/bin/ferrite-tailscaled"; \
 	install -Dm755 "$(ROOT)/rootfs/ferrite-tailscale-systray" "$$D/usr/local/bin/ferrite-tailscale-systray"; \
 	install -Dm755 "$(ROOT)/rootfs/ferrite-localsend" "$$D/usr/local/bin/ferrite-localsend"; \
+	install -Dm755 "$$FILES_BIN" "$$D/usr/local/bin/ferrite-files"; \
 	install -Dm755 "$$SETTINGS_BIN" "$$D/usr/local/bin/ferrite-settings"; \
 	install -Dm755 "$$YAPYAP_BIN" "$$D/usr/local/bin/ferrite-yapyap"; \
 	install -Dm755 "$$SESSION_BIN" "$$D/usr/local/bin/ferrite-session"; \
+	install -Dm755 "$$PRINTD_BIN" "$$D/usr/local/bin/ferrite-printd"; \
 	ln -sf ferrite-session "$$D/usr/local/bin/ferrite-svc"; \
 	install -Dm755 "$(BUILD)/ferrite-bar-bin" "$$D/usr/local/bin/ferrite-bar-bin"; \
 	install -Dm755 "$(BUILD)/ferrite-winctl" "$$D/usr/local/bin/ferrite-winctl"; \
@@ -259,8 +282,11 @@ install-rootfs: build
 	install -Dm644 "$(ROOT)/config/zshrc" "$$D/root/.zshrc"; \
 	install -Dm644 "$(ROOT)/theme/index.theme" "$$D/usr/share/themes/Ferrite-Dark/index.theme"; \
 	install -Dm644 "$(ROOT)/theme/gtk-3.0/gtk.css" "$$D/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"; \
+	install -Dm644 "$(ROOT)/theme/gtk-4.0/gtk.css" "$$D/usr/share/themes/Ferrite-Dark/gtk-4.0/gtk.css"; \
 	install -Dm644 "$(ROOT)/theme/labwc/themerc" "$$D/usr/share/themes/Ferrite-Dark/openbox-3/themerc"; \
 	install -Dm644 "$(ROOT)/theme/gtk-3.0/settings.ini" "$$D/etc/gtk-3.0/settings.ini"; \
+	install -Dm644 "$(ROOT)/theme/gtk-4.0/gtk.css" "$$D/etc/gtk-4.0/gtk.css"; \
+	install -Dm644 "$(ROOT)/theme/gtk-4.0/settings.ini" "$$D/etc/gtk-4.0/settings.ini"; \
 	install -Dm644 "$(ROOT)/theme/99-ferrite-desktop.gschema.override" "$$D/usr/share/glib-2.0/schemas/99-ferrite-desktop.gschema.override"; \
 	install -d "$$D/usr/share/icons"; \
 	rm -rf "$$D/usr/share/icons/Ferrite-Icons" "$$D/usr/share/icons/Ferrite-Icons-Mono"; \
@@ -286,4 +312,4 @@ test-theme:
 
 clean:
 	rm -rf "$(BUILD)" "$(DIST)"
-	rm -rf "$(ROOT)/apps/settings/target" "$(ROOT)/apps/yapyap/target" "$(ROOT)/apps/session/target"
+	rm -rf "$(ROOT)/apps/target" "$(ROOT)/apps/settings/target" "$(ROOT)/apps/yapyap/target" "$(ROOT)/apps/session/target"

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse files, drives, and network shares
+Exec=ferrite-files %U
+Icon=ferrite-files
+Terminal=false
+StartupWMClass=org.ferrite.Files
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;directory;explorer;ferrite;

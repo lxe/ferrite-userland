@@ -10,7 +10,7 @@ options=('!debug')
 depends=(
   'ferrite-labwc' 'ferrite-settings' 'ferrite-yapyap'
   'swaybg' 'wlr-randr' 'foot' 'thunar' 'grim' 'slurp' 'wl-clipboard'
-  'gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
+  'gtk4' 'gtk4-layer-shell' 'gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'wayland' 'adwaita-icon-theme' 'dbus' 'librsvg' 'systemd-libs'
   'inter-font' 'ttf-iosevkaterm-nerd' 'ttf-jetbrains-mono' 'noto-fonts' 'noto-fonts-cjk'
   'noto-fonts-emoji' 'noto-fonts-extra' 'ttf-liberation' 'ttf-nerd-fonts-symbols-common'
 )
@@ -148,6 +148,10 @@ build() {
     cargo build --release --locked --manifest-path "${root}/apps/netfs/Cargo.toml"
   install -m755 "${srcdir}/build/netfs-target/release/ferrite-netfs" \
     "${srcdir}/build/ferrite-netfs"
+  CARGO_TARGET_DIR="${srcdir}/build/gtk4-target" \
+    cargo build --release --locked --manifest-path "${root}/apps/Cargo.toml" -p ferrite-files
+  install -m755 "${srcdir}/build/gtk4-target/release/ferrite-files" \
+    "${srcdir}/build/ferrite-files"
 }
 
 package() {
@@ -159,6 +163,7 @@ package() {
   install -Dm755 "${srcdir}/build/ferrite-session" "${pkgdir}/usr/local/bin/ferrite-session"
   ln -sf ferrite-session "${pkgdir}/usr/local/bin/ferrite-svc"
   install -Dm755 "${srcdir}/build/ferrite-netfs" "${pkgdir}/usr/local/bin/ferrite-netfs"
+  install -Dm755 "${srcdir}/build/ferrite-files" "${pkgdir}/usr/local/bin/ferrite-files"
   install -Dm755 "${srcdir}/build/bwrap" "${pkgdir}/usr/local/bin/bwrap"
   install -Dm755 "${srcdir}/build/ferrite-portal" "${pkgdir}/usr/local/bin/ferrite-portal"
   install -Dm755 "${srcdir}/build/libferrite-exact-scale.so" "${pkgdir}/usr/local/lib/libferrite-exact-scale.so"
@@ -200,11 +205,14 @@ package() {
   install -Dm644 "${root}/theme/fonts-fallback.conf" "${pkgdir}/etc/fonts/conf.d/59-ferrite-fallback.conf"
   install -Dm644 "${root}/config/zshrc" "${pkgdir}/etc/skel/.zshrc"
 
-  # Theme (Ferrite-Dark GTK3 + labwc/Openbox)
+  # Theme (Ferrite-Dark GTK3 + GTK4 + labwc/Openbox)
   install -Dm644 "${root}/theme/index.theme" "${pkgdir}/usr/share/themes/Ferrite-Dark/index.theme"
   install -Dm644 "${root}/theme/gtk-3.0/gtk.css" "${pkgdir}/usr/share/themes/Ferrite-Dark/gtk-3.0/gtk.css"
+  install -Dm644 "${root}/theme/gtk-4.0/gtk.css" "${pkgdir}/usr/share/themes/Ferrite-Dark/gtk-4.0/gtk.css"
   install -Dm644 "${root}/theme/labwc/themerc" "${pkgdir}/usr/share/themes/Ferrite-Dark/openbox-3/themerc"
   install -Dm644 "${root}/theme/gtk-3.0/settings.ini" "${pkgdir}/etc/gtk-3.0/settings.ini"
+  install -Dm644 "${root}/theme/gtk-4.0/gtk.css" "${pkgdir}/etc/gtk-4.0/gtk.css"
+  install -Dm644 "${root}/theme/gtk-4.0/settings.ini" "${pkgdir}/etc/gtk-4.0/settings.ini"
   install -Dm644 "${root}/theme/99-ferrite-desktop.gschema.override" \
     "${pkgdir}/usr/share/glib-2.0/schemas/99-ferrite-desktop.gschema.override"
 

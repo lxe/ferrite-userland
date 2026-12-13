@@ -192,8 +192,8 @@ static int run_picker_cmd(const struct fc_opts *o, char *out_path, size_t out_sz
 
         const char *argv[24];
         int argc = 0;
-        argv[argc++] = "/usr/local/bin/ferrite-settings";
-        argv[argc++] = "--file-picker";
+        argv[argc++] = "/usr/local/bin/ferrite-files";
+        argv[argc++] = "--picker";
         argv[argc++] = "--mode";
         argv[argc++] = o->is_save ? "save" : (o->is_dir ? "folder" : "open");
         if (o->title[0]) {

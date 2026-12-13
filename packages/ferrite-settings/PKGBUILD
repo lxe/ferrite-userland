@@ -2,12 +2,12 @@
 pkgname=ferrite-settings
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Unified GTK3 System Settings for Ferrite OS (Sound, Dictation, Input, Shortcuts, Display, Sensors)'
+pkgdesc='Unified GTK4 System Settings, App Launcher, and Tray Popovers for Ferrite OS'
 arch=('x86_64')
 url='https://github.com/lxe/ferrite-userland'
 license=('MIT')
 options=('!debug')
-depends=('gtk3' 'gtk-layer-shell' 'cairo' 'pango' 'glib2' 'alsa-utils')
+depends=('gtk4' 'gtk4-layer-shell' 'cairo' 'pango' 'glib2' 'alsa-utils')
 makedepends=('rust' 'cargo')
 
 _root() {
@@ -16,8 +16,8 @@ _root() {
 
 build() {
   local root="$(_root)"
-  cd "${root}/apps/settings"
-  CARGO_TARGET_DIR="${srcdir}/target" cargo build --release --locked
+  cd "${root}/apps"
+  CARGO_TARGET_DIR="${srcdir}/target" cargo build --release --locked -p ferrite-settings
 }
 
 package() {

@@ -2,7 +2,7 @@
 <openbox_menu>
   <menu id="root-menu" label="Desktop">
     <item label="Change Wallpaper…" icon="ferrite-wallpaper-symbolic">
-      <action name="Execute" command="ferrite-settings --wallpaper-picker"/>
+      <action name="Execute" command="ferrite-files --wallpaper-picker"/>
     </item>
     <item label="Display Settings" icon="ferrite-display-symbolic">
       <action name="Execute" command="ferrite-settings --page display"/>
