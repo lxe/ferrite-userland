@@ -699,8 +699,11 @@ pub fn run_launcher() {
 /// Interactive GTK3 wallpaper picker (invoked from Desktop right-click menu or Settings).
 pub fn run_wallpaper_picker() {
     let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let wp_dir = PathBuf::from(format!("{home}/Pictures/Wallpapers"));
     let pics = PathBuf::from(format!("{home}/Pictures"));
-    let start_dir = if pics.is_dir() {
+    let start_dir = if wp_dir.is_dir() {
+        Some(wp_dir)
+    } else if pics.is_dir() {
         Some(pics)
     } else {
         Some(PathBuf::from(&home))

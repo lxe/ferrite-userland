@@ -801,7 +801,7 @@ fn update_preview(st: &PickerState) {
         let mut h: c_int = 0;
         let info = gdk_pixbuf_get_file_info(pc.as_ptr(), &mut w, &mut h);
         let pb = if !info.is_null() {
-            gdk_pixbuf_new_from_file_at_scale(pc.as_ptr(), 208, 164, 1, ptr::null_mut())
+            gdk_pixbuf_new_from_file_at_scale(pc.as_ptr(), 248, 180, 1, ptr::null_mut())
         } else {
             ptr::null_mut()
         };
@@ -1573,6 +1573,7 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         let file_list = gtk_list_box_new();
         add_class(file_list, "fpk-file-list");
         gtk_list_box_set_selection_mode(file_list, GTK_SELECTION_SINGLE);
+        gtk_list_box_set_activate_on_single_click(file_list, 0);
         gtk_widget_add_events(file_list, GDK_BUTTON_PRESS_MASK);
         gtk_container_add(list_scroll, file_list);
         gtk_box_pack_start(list_v, list_scroll, 1, 1, 0);
@@ -1580,7 +1581,7 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         // Live Image Preview Rail (auto-shown when selecting an image)
         let preview_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         add_class(preview_box, "fpk-preview-pane");
-        gtk_widget_set_size_request(preview_box, 236, -1);
+        gtk_widget_set_size_request(preview_box, 280, -1);
         let pv_center = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         gtk_widget_set_valign(pv_center, GTK_ALIGN_CENTER);
         let preview_img = gtk_image_new();

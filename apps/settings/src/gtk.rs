@@ -470,6 +470,8 @@ unsafe extern "C" {
 
     pub fn gtk_scrolled_window_new(hadj: *mut c_void, vadj: *mut c_void) -> *mut c_void;
     pub fn gtk_scrolled_window_set_policy(sw: *mut c_void, hpol: c_int, vpol: c_int);
+    pub fn gtk_scrolled_window_set_propagate_natural_height(sw: *mut c_void, propagate: c_int);
+    pub fn gtk_scrolled_window_set_max_content_height(sw: *mut c_void, height: c_int);
 
     pub fn gtk_stack_new() -> *mut c_void;
     pub fn gtk_stack_add_named(stack: *mut c_void, child: *mut c_void, name: *const c_char);
@@ -479,6 +481,7 @@ unsafe extern "C" {
 
     pub fn gtk_list_box_new() -> *mut c_void;
     pub fn gtk_list_box_set_selection_mode(lb: *mut c_void, mode: c_int);
+    pub fn gtk_list_box_set_activate_on_single_click(lb: *mut c_void, single: c_int);
     pub fn gtk_list_box_select_row(lb: *mut c_void, row: *mut c_void);
     pub fn gtk_list_box_row_new() -> *mut c_void;
     pub fn gtk_list_box_row_set_selectable(row: *mut c_void, selectable: c_int);
@@ -850,9 +853,18 @@ extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_voi
         // (radius, fill rgba, top border rgba, base border rgba)
         let (r, fill, b_top, b_base): (f64, (f64, f64, f64, f64), (f64, f64, f64, f64), (f64, f64, f64, f64)) =
             match kind {
-                // Primary Save & Apply CTA: refined dropdown-matched raised obsidian + crisp specular rim
+                // Primary CTA: highlights with Ferrite Iris when `cta-dirty` (unsaved changes),
+                // stays refined neutral obsidian when clean or non-highlighted.
                 1 => {
-                    if active {
+                    if !disabled && has_class(w, "cta-dirty") {
+                        if active {
+                            (10.0, (0.365, 0.353, 0.845, 1.0), (1.0, 1.0, 1.0, 0.24), (0.620, 0.608, 1.0, 0.40))
+                        } else if hover {
+                            (10.0, (0.490, 0.478, 0.965, 1.0), (1.0, 1.0, 1.0, 0.44), (0.720, 0.710, 1.0, 0.56))
+                        } else {
+                            (10.0, (0.424, 0.412, 0.914, 0.96), (1.0, 1.0, 1.0, 0.34), (0.640, 0.628, 1.0, 0.46))
+                        }
+                    } else if active {
                         (10.0, (0.114, 0.125, 0.161, 1.0), (1.0, 1.0, 1.0, 0.16), (1.0, 1.0, 1.0, 0.11))
                     } else if hover {
                         (10.0, (0.173, 0.192, 0.243, 1.0), (1.0, 1.0, 1.0, 0.28), (1.0, 1.0, 1.0, 0.18))
