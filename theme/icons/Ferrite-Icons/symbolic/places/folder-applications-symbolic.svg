@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#d8dce8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="3.5" y="3.5" width="7" height="7" rx="1.75" class="stroke" fill="none"/>
-  <rect x="13.5" y="3.5" width="7" height="7" rx="1.75" class="stroke" fill="none"/>
-  <rect x="3.5" y="13.5" width="7" height="7" rx="1.75" class="stroke" fill="none"/>
-  <rect x="13.5" y="13.5" width="7" height="7" rx="1.75" class="stroke" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#d8dce8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" xmlns:gpa="https://www.gtk.org/grappa" gpa:version="1" gpa:state="0">
+  <rect x="3.5" y="3.5" width="7" height="7" rx="1.75" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
+  <rect x="13.5" y="3.5" width="7" height="7" rx="1.75" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
+  <rect x="3.5" y="13.5" width="7" height="7" rx="1.75" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
+  <rect x="13.5" y="13.5" width="7" height="7" rx="1.75" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
 </svg>

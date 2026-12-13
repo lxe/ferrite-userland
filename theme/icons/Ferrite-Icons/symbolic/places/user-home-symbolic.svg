@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#d8dce8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3 10.75L12 3.25L21 10.75" class="stroke" fill="none"/>
-  <path d="M5.25 9.25V18.75A1.5 1.5 0 0 0 6.75 20.25H17.25A1.5 1.5 0 0 0 18.75 18.75V9.25" class="stroke" fill="none"/>
-  <path d="M9.75 20.25V14.75A1 1 0 0 1 10.75 13.75H13.25A1 1 0 0 1 14.25 14.75V20.25" class="stroke" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#d8dce8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" xmlns:gpa="https://www.gtk.org/grappa" gpa:version="1" gpa:state="0">
+  <path d="M3 10.75L12 3.25L21 10.75" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
+  <path d="M5.25 9.25V18.75A1.5 1.5 0 0 0 6.75 20.25H17.25A1.5 1.5 0 0 0 18.75 18.75V9.25" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
+  <path d="M9.75 20.25V14.75A1 1 0 0 1 10.75 13.75H13.25A1 1 0 0 1 14.25 14.75V20.25" class="stroke" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" gpa:stroke="foreground" gpa:fill="none"/>
 </svg>
