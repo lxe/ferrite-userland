@@ -1,0 +1,50 @@
+# Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
+pkgname=ferrite-thunar
+pkgver=4.20.10
+pkgrel=1
+pkgdesc='Thunar file manager patched with Finder-style date groups, Ferrite-Settings sidebar styling, and crisp dark-theme selection'
+arch=('x86_64')
+url='https://github.com/lxe/ferrite-userland'
+license=('GPL-2.0-or-later')
+options=('!debug')
+depends=(
+  'exo' 'glib2' 'gtk3' 'libexif' 'libgudev' 'libxfce4ui' 'libxfce4util'
+  'pcre2' 'xfconf'
+)
+makedepends=('gcc' 'make' 'pkgconf' 'xfce4-dev-tools')
+source=(
+  "https://archive.xfce.org/src/xfce/thunar/4.20/thunar-${pkgver}.tar.bz2"
+  '0001-ferrite-thunar-polish-and-date-groups.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "${srcdir}/thunar-${pkgver}"
+  patch -Np1 -i "${srcdir}/0001-ferrite-thunar-polish-and-date-groups.patch"
+}
+
+build() {
+  mkdir -p "${srcdir}/build"
+  cd "${srcdir}/build"
+  LDFLAGS="${LDFLAGS:-} -Wl,-rpath,/usr/local/lib" \
+  "${srcdir}/thunar-${pkgver}/configure" \
+    --prefix=/usr/local \
+    --sysconfdir=/etc \
+    --disable-gtk-doc \
+    --disable-debug \
+    --enable-gio-unix \
+    --enable-gudev \
+    --enable-exif \
+    --enable-pcre2 \
+    --disable-nls
+  make -j"$(nproc)"
+}
+
+package() {
+  make -C "${srcdir}/build" DESTDIR="${pkgdir}" install
+  # Keep curated desktop entries owned by ferrite-desktop
+  rm -rf "${pkgdir}/usr/local/share/applications" \
+         "${pkgdir}/usr/local/share/polkit-1"
+  install -Dm644 "${srcdir}/thunar-${pkgver}/COPYING" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/COPYING"
+}

@@ -1,0 +1,1018 @@
+diff --git a/thunar/thunar-details-view.c b/thunar/thunar-details-view.c
+index 9103845..c72166a 100644
+--- a/thunar/thunar-details-view.c
++++ b/thunar/thunar-details-view.c
+@@ -31,6 +31,9 @@
+ #include "thunar/thunar-window.h"
+ 
+ #include <gdk/gdkkeysyms.h>
++#include <time.h>
++
++#define FERRITE_GROUP_HEADER_HEIGHT 30
+ 
+ 
+ 
+@@ -166,6 +169,27 @@ static void
+ thunar_details_view_block_selection_changed (ThunarStandardView *standard_view);
+ static void
+ thunar_details_view_unblock_selection_changed (ThunarStandardView *standard_view);
++static gboolean
++thunar_details_view_is_date_grouped (ThunarDetailsView  *details_view,
++                                     ThunarFileDateType *out_date_type);
++static gboolean
++thunar_details_view_row_has_group_header (ThunarDetailsView *details_view,
++                                          GtkTreeModel      *model,
++                                          GtkTreeIter       *iter,
++                                          gchar             *label_out,
++                                          gsize              label_len);
++static void
++thunar_details_view_group_cell_data_func (GtkTreeViewColumn *tree_column,
++                                          GtkCellRenderer   *cell,
++                                          GtkTreeModel      *model,
++                                          GtkTreeIter       *iter,
++                                          gpointer           data);
++static void
++thunar_details_view_schedule_refresh_date_groups (ThunarDetailsView *details_view);
++static gboolean
++thunar_details_view_draw_group_headers (GtkWidget         *widget,
++                                        cairo_t           *cr,
++                                        ThunarDetailsView *details_view);
+ 
+ 
+ 
+@@ -197,6 +221,14 @@ struct _ThunarDetailsView
+   ExoTreeView *tree_view;
+ 
+   gboolean expandable_folders;
++
++  /* Ferrite date-group header tracking */
++  GtkTreeModel *grouped_model;
++  gulong        sort_changed_id;
++  gulong        rows_reordered_id;
++  gulong        row_inserted_id;
++  gulong        row_deleted_id;
++  guint         group_refresh_idle_id;
+ };
+ 
+ 
+@@ -314,6 +346,8 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+                     G_CALLBACK (thunar_details_view_row_collapsed), details_view);
+   g_signal_connect (G_OBJECT (details_view->tree_view), "select-cursor-row",
+                     G_CALLBACK (thunar_details_view_select_cursor_row), details_view);
++  g_signal_connect_after (G_OBJECT (details_view->tree_view), "draw",
++                          G_CALLBACK (thunar_details_view_draw_group_headers), details_view);
+   gtk_container_add (GTK_CONTAINER (details_view), GTK_WIDGET (details_view->tree_view));
+   gtk_widget_show (GTK_WIDGET (details_view->tree_view));
+ 
+@@ -383,6 +417,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+           gtk_tree_view_column_set_attributes (details_view->columns[column], THUNAR_STANDARD_VIEW (details_view)->icon_renderer,
+                                                "file", THUNAR_COLUMN_FILE,
+                                                NULL);
++          gtk_tree_view_column_set_cell_data_func (details_view->columns[column],
++                                                   THUNAR_STANDARD_VIEW (details_view)->icon_renderer,
++                                                   thunar_details_view_group_cell_data_func,
++                                                   details_view,
++                                                   NULL);
+ 
+           /* add the name renderer */
+           g_object_set (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->name_renderer),
+@@ -391,6 +430,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+           gtk_tree_view_column_set_attributes (details_view->columns[column], THUNAR_STANDARD_VIEW (details_view)->name_renderer,
+                                                "text", THUNAR_COLUMN_NAME,
+                                                NULL);
++          gtk_tree_view_column_set_cell_data_func (details_view->columns[column],
++                                                   THUNAR_STANDARD_VIEW (details_view)->name_renderer,
++                                                   thunar_details_view_group_cell_data_func,
++                                                   details_view,
++                                                   NULL);
+         }
+       else
+         {
+@@ -401,6 +445,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+           /* add the renderer */
+           gtk_tree_view_column_pack_start (details_view->columns[column], renderer, TRUE);
+           gtk_tree_view_column_set_attributes (details_view->columns[column], renderer, "text", column, NULL);
++          gtk_tree_view_column_set_cell_data_func (details_view->columns[column],
++                                                   renderer,
++                                                   thunar_details_view_group_cell_data_func,
++                                                   details_view,
++                                                   NULL);
+         }
+ 
+       /* append the tree view column to the tree view */
+@@ -439,6 +488,8 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+ 
+   g_signal_connect_swapped (THUNAR_STANDARD_VIEW (details_view)->preferences, "notify::misc-highlighting-enabled",
+                             G_CALLBACK (thunar_details_view_highlight_option_changed), details_view);
++  g_signal_connect_swapped (THUNAR_STANDARD_VIEW (details_view)->preferences, "notify::misc-folders-first",
++                            G_CALLBACK (thunar_details_view_schedule_refresh_date_groups), details_view);
+   thunar_details_view_highlight_option_changed (details_view);
+ 
+   /* release the shared text renderers */
+@@ -517,8 +568,34 @@ thunar_details_view_finalize (GObject *object)
+   if (details_view->idle_id)
+     g_source_remove (details_view->idle_id);
+ 
++  if (details_view->group_refresh_idle_id)
++    {
++      g_source_remove (details_view->group_refresh_idle_id);
++      details_view->group_refresh_idle_id = 0;
++    }
++
++  if (details_view->grouped_model != NULL)
++    {
++      if (details_view->sort_changed_id != 0)
++        g_signal_handler_disconnect (details_view->grouped_model, details_view->sort_changed_id);
++      if (details_view->rows_reordered_id != 0)
++        g_signal_handler_disconnect (details_view->grouped_model, details_view->rows_reordered_id);
++      if (details_view->row_inserted_id != 0)
++        g_signal_handler_disconnect (details_view->grouped_model, details_view->row_inserted_id);
++      if (details_view->row_deleted_id != 0)
++        g_signal_handler_disconnect (details_view->grouped_model, details_view->row_deleted_id);
++      g_object_unref (details_view->grouped_model);
++      details_view->grouped_model = NULL;
++      details_view->sort_changed_id = 0;
++      details_view->rows_reordered_id = 0;
++      details_view->row_inserted_id = 0;
++      details_view->row_deleted_id = 0;
++    }
++
+   g_signal_handlers_disconnect_by_func (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences),
+                                         thunar_details_view_highlight_option_changed, details_view);
++  g_signal_handlers_disconnect_by_func (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences),
++                                        thunar_details_view_schedule_refresh_date_groups, details_view);
+ 
+   (*G_OBJECT_CLASS (thunar_details_view_parent_class)->finalize) (object);
+ }
+@@ -736,15 +813,439 @@ thunar_details_view_highlight_path (ThunarStandardView *standard_view,
+ 
+ 
+ 
++static gboolean
++thunar_details_view_is_date_grouped (ThunarDetailsView  *details_view,
++                                     ThunarFileDateType *out_date_type)
++{
++  GtkTreeModel *model;
++  gint          sort_column_id = GTK_TREE_SORTABLE_DEFAULT_SORT_COLUMN_ID;
++  GtkSortType   sort_order = GTK_SORT_DESCENDING;
++
++  if (details_view == NULL || details_view->tree_view == NULL)
++    return FALSE;
++
++  model = gtk_tree_view_get_model (GTK_TREE_VIEW (details_view->tree_view));
++  if (model == NULL || !GTK_IS_TREE_SORTABLE (model))
++    return FALSE;
++
++  if (!gtk_tree_sortable_get_sort_column_id (GTK_TREE_SORTABLE (model), &sort_column_id, &sort_order))
++    return FALSE;
++
++  switch (sort_column_id)
++    {
++    case THUNAR_COLUMN_DATE_MODIFIED:
++      if (out_date_type != NULL)
++        *out_date_type = THUNAR_FILE_DATE_MODIFIED;
++      return TRUE;
++    case THUNAR_COLUMN_DATE_CREATED:
++      if (out_date_type != NULL)
++        *out_date_type = THUNAR_FILE_DATE_CREATED;
++      return TRUE;
++    case THUNAR_COLUMN_DATE_ACCESSED:
++      if (out_date_type != NULL)
++        *out_date_type = THUNAR_FILE_DATE_ACCESSED;
++      return TRUE;
++    case THUNAR_COLUMN_DATE_DELETED:
++      if (out_date_type != NULL)
++        *out_date_type = THUNAR_FILE_DATE_DELETED;
++      return TRUE;
++    case THUNAR_COLUMN_RECENCY:
++      if (out_date_type != NULL)
++        *out_date_type = THUNAR_FILE_RECENCY;
++      return TRUE;
++    default:
++      return FALSE;
++    }
++}
++
++
++
++static void
++thunar_details_view_date_group_for_file (ThunarFile        *file,
++                                         ThunarFileDateType date_type,
++                                         gboolean           folders_first,
++                                         const struct tm   *now_tm,
++                                         time_t             today_start,
++                                         gchar             *buf,
++                                         gsize              buf_len)
++{
++  guint64   ts;
++  time_t    file_t;
++  struct tm file_tm;
++
++  if (buf == NULL || buf_len == 0)
++    return;
++  buf[0] = '\0';
++
++  if (file == NULL)
++    return;
++
++  if (folders_first && thunar_file_is_directory (file))
++    {
++      g_strlcpy (buf, _("Folders"), buf_len);
++      return;
++    }
++
++  ts = thunar_file_get_date (file, date_type);
++  if (ts == 0)
++    {
++      g_strlcpy (buf, _("Unknown Date"), buf_len);
++      return;
++    }
++
++  file_t = (time_t) ts;
++  if (file_t >= today_start)
++    {
++      g_strlcpy (buf, _("Today"), buf_len);
++    }
++  else if (file_t >= today_start - 86400)
++    {
++      g_strlcpy (buf, _("Yesterday"), buf_len);
++    }
++  else if (file_t >= today_start - 7 * 86400)
++    {
++      g_strlcpy (buf, _("Previous 7 Days"), buf_len);
++    }
++  else if (file_t >= today_start - 30 * 86400)
++    {
++      g_strlcpy (buf, _("Previous 30 Days"), buf_len);
++    }
++  else if (localtime_r (&file_t, &file_tm) != NULL)
++    {
++      if (file_tm.tm_year == now_tm->tm_year)
++        strftime (buf, buf_len, "%B", &file_tm);
++      else
++        strftime (buf, buf_len, "%Y", &file_tm);
++    }
++  else
++    {
++      g_strlcpy (buf, _("Earlier"), buf_len);
++    }
++}
++
++
++
++static gboolean
++thunar_details_view_row_has_group_header (ThunarDetailsView *details_view,
++                                          GtkTreeModel      *model,
++                                          GtkTreeIter       *iter,
++                                          gchar             *label_out,
++                                          gsize              label_len)
++{
++  ThunarFileDateType date_type = THUNAR_FILE_DATE_MODIFIED;
++  GtkTreePath       *path;
++  gint              *indices;
++  ThunarFile        *file;
++  gboolean           folders_first = TRUE;
++  time_t             now_t;
++  struct tm          now_tm;
++  struct tm          mid_tm;
++  time_t             today_start;
++  gchar              cur_label[64];
++  gchar              prev_label[64];
++  GtkTreeIter        prev_iter;
++  gboolean           is_new = FALSE;
++
++  if (!thunar_details_view_is_date_grouped (details_view, &date_type))
++    return FALSE;
++
++  if (model == NULL || !THUNAR_IS_STANDARD_VIEW_MODEL (model))
++    return FALSE;
++
++  path = gtk_tree_model_get_path (model, iter);
++  if (path == NULL)
++    return FALSE;
++
++  /* Only group top-level rows, not children of expanded folders */
++  if (gtk_tree_path_get_depth (path) != 1)
++    {
++      gtk_tree_path_free (path);
++      return FALSE;
++    }
++
++  indices = gtk_tree_path_get_indices (path);
++  file = thunar_standard_view_model_get_file (THUNAR_STANDARD_VIEW_MODEL (model), iter);
++  if (file == NULL)
++    {
++      gtk_tree_path_free (path);
++      return FALSE;
++    }
++
++  g_object_get (THUNAR_STANDARD_VIEW (details_view)->preferences,
++                "misc-folders-first", &folders_first,
++                NULL);
++
++  now_t = time (NULL);
++  localtime_r (&now_t, &now_tm);
++  mid_tm = now_tm;
++  mid_tm.tm_hour = 0;
++  mid_tm.tm_min = 0;
++  mid_tm.tm_sec = 0;
++  mid_tm.tm_isdst = -1;
++  today_start = mktime (&mid_tm);
++
++  thunar_details_view_date_group_for_file (file, date_type, folders_first, &now_tm, today_start, cur_label, sizeof (cur_label));
++  g_object_unref (file);
++
++  if (cur_label[0] == '\0')
++    {
++      gtk_tree_path_free (path);
++      return FALSE;
++    }
++
++  if (indices == NULL || indices[0] == 0)
++    {
++      is_new = TRUE;
++    }
++  else if (gtk_tree_path_prev (path) && gtk_tree_model_get_iter (model, &prev_iter, path))
++    {
++      ThunarFile *prev_file = thunar_standard_view_model_get_file (THUNAR_STANDARD_VIEW_MODEL (model), &prev_iter);
++      if (prev_file != NULL)
++        {
++          thunar_details_view_date_group_for_file (prev_file, date_type, folders_first, &now_tm, today_start, prev_label, sizeof (prev_label));
++          g_object_unref (prev_file);
++          is_new = (g_strcmp0 (cur_label, prev_label) != 0);
++        }
++      else
++        {
++          is_new = TRUE;
++        }
++    }
++
++  gtk_tree_path_free (path);
++
++  if (is_new && label_out != NULL && label_len > 0)
++    g_strlcpy (label_out, cur_label, label_len);
++
++  return is_new;
++}
++
++
++
++static void
++thunar_details_view_group_cell_data_func (GtkTreeViewColumn *tree_column,
++                                          GtkCellRenderer   *cell,
++                                          GtkTreeModel      *model,
++                                          GtkTreeIter       *iter,
++                                          gpointer           data)
++{
++  ThunarDetailsView *details_view = THUNAR_DETAILS_VIEW (data);
++  gboolean           has_header;
++
++  (void) tree_column;
++
++  has_header = thunar_details_view_row_has_group_header (details_view, model, iter, NULL, 0);
++  g_object_set (cell, "group-header-height", has_header ? FERRITE_GROUP_HEADER_HEIGHT : 0, NULL);
++}
++
++
++
++static gboolean
++thunar_details_view_refresh_date_groups_idle (gpointer data)
++{
++  ThunarDetailsView *details_view = THUNAR_DETAILS_VIEW (data);
++  ThunarColumn       column;
++  gboolean           grouped;
++
++  details_view->group_refresh_idle_id = 0;
++
++  if (details_view->tree_view == NULL)
++    return G_SOURCE_REMOVE;
++
++  grouped = thunar_details_view_is_date_grouped (details_view, NULL);
++  if (grouped)
++    gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (details_view->tree_view), FALSE);
++  else if (details_view->fixed_columns)
++    gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (details_view->tree_view), TRUE);
++
++  for (column = 0; column < THUNAR_N_VISIBLE_COLUMNS; ++column)
++    {
++      if (details_view->columns[column] != NULL)
++        gtk_tree_view_column_queue_resize (details_view->columns[column]);
++    }
++
++  gtk_widget_queue_draw (GTK_WIDGET (details_view->tree_view));
++  return G_SOURCE_REMOVE;
++}
++
++
++
++static void
++thunar_details_view_schedule_refresh_date_groups (ThunarDetailsView *details_view)
++{
++  if (details_view == NULL)
++    return;
++
++  /* Immediately ensure fixed-height mode is off when date grouping is active */
++  if (details_view->tree_view != NULL && thunar_details_view_is_date_grouped (details_view, NULL))
++    gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (details_view->tree_view), FALSE);
++
++  if (details_view->group_refresh_idle_id == 0)
++    details_view->group_refresh_idle_id = gdk_threads_add_idle (thunar_details_view_refresh_date_groups_idle, details_view);
++}
++
++
++
++static gboolean
++thunar_details_view_draw_group_headers (GtkWidget         *widget,
++                                        cairo_t           *cr,
++                                        ThunarDetailsView *details_view)
++{
++  GtkTreeView           *tv = GTK_TREE_VIEW (widget);
++  GtkTreeModel          *model;
++  GtkTreePath           *start_path = NULL;
++  GtkTreePath           *end_path = NULL;
++  GtkAllocation          alloc;
++  GtkStyleContext       *ctx;
++  GdkRGBA               *bg_rgba = NULL;
++  gdouble                bg_r = 0.082, bg_g = 0.090, bg_b = 0.118; /* #15171e fallback */
++  gint                   bin_y_offset = 0;
++  gint                   start_idx, end_idx, i;
++  PangoLayout           *layout;
++  PangoFontDescription  *font_desc;
++
++  if (!thunar_details_view_is_date_grouped (details_view, NULL))
++    return FALSE;
++
++  model = gtk_tree_view_get_model (tv);
++  if (model == NULL)
++    return FALSE;
++
++  if (!gtk_tree_view_get_visible_range (tv, &start_path, &end_path))
++    return FALSE;
++
++  start_idx = gtk_tree_path_get_indices (start_path)[0];
++  end_idx = gtk_tree_path_get_indices (end_path)[0];
++  gtk_tree_path_free (start_path);
++  gtk_tree_path_free (end_path);
++
++  if (start_idx < 0 || end_idx < start_idx)
++    return FALSE;
++
++  gtk_widget_get_allocation (widget, &alloc);
++  gtk_tree_view_convert_bin_window_to_widget_coords (tv, 0, 0, NULL, &bin_y_offset);
++
++  ctx = gtk_widget_get_style_context (widget);
++  gtk_style_context_get (ctx, GTK_STATE_FLAG_NORMAL, GTK_STYLE_PROPERTY_BACKGROUND_COLOR, &bg_rgba, NULL);
++  if (bg_rgba != NULL)
++    {
++      if (bg_rgba->alpha > 0.5)
++        {
++          bg_r = bg_rgba->red;
++          bg_g = bg_rgba->green;
++          bg_b = bg_rgba->blue;
++        }
++      gdk_rgba_free (bg_rgba);
++    }
++
++  cairo_save (cr);
++  cairo_rectangle (cr, 0, bin_y_offset, alloc.width, MAX (0, alloc.height - bin_y_offset));
++  cairo_clip (cr);
++
++  layout = gtk_widget_create_pango_layout (widget, NULL);
++  font_desc = pango_font_description_from_string ("Inter Medium 8.5");
++  pango_layout_set_font_description (layout, font_desc);
++  pango_font_description_free (font_desc);
++
++  for (i = start_idx; i <= end_idx; ++i)
++    {
++      GtkTreePath *path = gtk_tree_path_new_from_indices (i, -1);
++      GtkTreeIter  iter;
++      gchar        label[64];
++
++      if (gtk_tree_model_get_iter (model, &iter, path)
++          && thunar_details_view_row_has_group_header (details_view, model, &iter, label, sizeof (label)))
++        {
++          GdkRectangle bg_rect;
++          gint         wy = 0;
++          gint         tw = 0, th = 0;
++
++          gtk_tree_view_get_background_area (tv, path, NULL, &bg_rect);
++          gtk_tree_view_convert_bin_window_to_widget_coords (tv, 0, bg_rect.y, NULL, &wy);
++
++          /* Opaque band masks any :selected or :hover row background in the header strip */
++          cairo_set_source_rgb (cr, bg_r, bg_g, bg_b);
++          cairo_rectangle (cr, 0, wy, alloc.width, FERRITE_GROUP_HEADER_HEIGHT);
++          cairo_fill (cr);
++
++          /* Subtle hairline divider above every group after the first */
++          if (i > 0)
++            {
++              cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.06);
++              cairo_set_line_width (cr, 1.0);
++              cairo_move_to (cr, 12.0, wy + 4.5);
++              cairo_line_to (cr, MAX (12.0, alloc.width - 12.0), wy + 4.5);
++              cairo_stroke (cr);
++            }
++
++          pango_layout_set_text (layout, label, -1);
++          pango_layout_get_pixel_size (layout, &tw, &th);
++          cairo_set_source_rgba (cr, 0.553, 0.569, 0.620, 0.92); /* #8d919e */
++          cairo_move_to (cr, 14.0, wy + FERRITE_GROUP_HEADER_HEIGHT - th - 6.0);
++          pango_cairo_show_layout (cr, layout);
++        }
++
++      gtk_tree_path_free (path);
++    }
++
++  g_object_unref (layout);
++  cairo_restore (cr);
++
++  return FALSE;
++}
++
++
++
+ static void
+ thunar_details_view_notify_model (GtkTreeView       *tree_view,
+                                   GParamSpec        *pspec,
+                                   ThunarDetailsView *details_view)
+ {
++  GtkTreeModel *model;
++
+   /* We need to set the search column here, as GtkTreeView resets it
+    * whenever a new model is set.
+    */
+   gtk_tree_view_set_search_column (tree_view, THUNAR_COLUMN_NAME);
++
++  model = gtk_tree_view_get_model (tree_view);
++  if (details_view->grouped_model != model)
++    {
++      if (details_view->grouped_model != NULL)
++        {
++          if (details_view->sort_changed_id != 0)
++            g_signal_handler_disconnect (details_view->grouped_model, details_view->sort_changed_id);
++          if (details_view->rows_reordered_id != 0)
++            g_signal_handler_disconnect (details_view->grouped_model, details_view->rows_reordered_id);
++          if (details_view->row_deleted_id != 0)
++            g_signal_handler_disconnect (details_view->grouped_model, details_view->row_deleted_id);
++          g_object_unref (details_view->grouped_model);
++          details_view->grouped_model = NULL;
++          details_view->sort_changed_id = 0;
++          details_view->rows_reordered_id = 0;
++          details_view->row_deleted_id = 0;
++        }
++
++      if (model != NULL)
++        {
++          details_view->grouped_model = g_object_ref (model);
++          if (GTK_IS_TREE_SORTABLE (model))
++            details_view->sort_changed_id = g_signal_connect_swapped (model, "sort-column-changed",
++                                                                      G_CALLBACK (thunar_details_view_schedule_refresh_date_groups),
++                                                                      details_view);
++          details_view->rows_reordered_id = g_signal_connect_swapped (model, "rows-reordered",
++                                                                      G_CALLBACK (thunar_details_view_schedule_refresh_date_groups),
++                                                                      details_view);
++          details_view->row_inserted_id = g_signal_connect_swapped (model, "row-inserted",
++                                                                    G_CALLBACK (thunar_details_view_schedule_refresh_date_groups),
++                                                                    details_view);
++          details_view->row_deleted_id = g_signal_connect_swapped (model, "row-deleted",
++                                                                   G_CALLBACK (thunar_details_view_schedule_refresh_date_groups),
++                                                                   details_view);
++        }
++
++      thunar_details_view_schedule_refresh_date_groups (details_view);
++    }
+ }
+ 
+ 
+@@ -829,6 +1330,27 @@ thunar_details_view_button_press_event (GtkTreeView       *tree_view,
+   /* get the column showing the filenames */
+   name_column = details_view->columns[THUNAR_COLUMN_NAME];
+ 
++  /* Ignore clicks inside the non-interactive date-group header band */
++  if (model != NULL && thunar_details_view_is_date_grouped (details_view, NULL))
++    {
++      GtkTreePath *hdr_path = NULL;
++      if (gtk_tree_view_get_path_at_pos (tree_view, event->x, event->y, &hdr_path, NULL, NULL, NULL))
++        {
++          if (gtk_tree_model_get_iter (model, &iter, hdr_path)
++              && thunar_details_view_row_has_group_header (details_view, model, &iter, NULL, 0))
++            {
++              GdkRectangle bg_rect;
++              gtk_tree_view_get_background_area (tree_view, hdr_path, NULL, &bg_rect);
++              if ((gint) event->y < bg_rect.y + FERRITE_GROUP_HEADER_HEIGHT)
++                {
++                  gtk_tree_path_free (hdr_path);
++                  return TRUE;
++                }
++            }
++          gtk_tree_path_free (hdr_path);
++        }
++    }
++
+   /* unselect all selected items if the user clicks on an empty area
+    * of the treeview and no modifier key is active */
+   if ((event->state & gtk_accelerator_get_default_mod_mask ()) == 0
+@@ -1378,7 +1900,8 @@ thunar_details_view_zoom_level_changed_reload_fixed_height (gpointer data)
+   ThunarDetailsView *details_view = data;
+   _thunar_return_val_if_fail (THUNAR_IS_DETAILS_VIEW (details_view), FALSE);
+ 
+-  gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (gtk_bin_get_child (GTK_BIN (details_view))), TRUE);
++  if (!thunar_details_view_is_date_grouped (details_view, NULL))
++    gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (gtk_bin_get_child (GTK_BIN (details_view))), TRUE);
+ 
+   details_view->idle_id = 0;
+   return FALSE;
+@@ -1552,7 +2075,7 @@ thunar_details_view_set_fixed_columns (ThunarDetailsView *details_view,
+ 
+       /* for fixed columns mode, we can enable the fixed height
+        * mode to improve the performance of the GtkTreeVeiw. */
+-      if (fixed_columns)
++      if (fixed_columns && !thunar_details_view_is_date_grouped (details_view, NULL))
+         gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (gtk_bin_get_child (GTK_BIN (details_view))), TRUE);
+ 
+       if (fixed_columns == FALSE)
+diff --git a/thunar/thunar-icon-renderer.c b/thunar/thunar-icon-renderer.c
+index 2221682..d3a5353 100644
+--- a/thunar/thunar-icon-renderer.c
++++ b/thunar/thunar-icon-renderer.c
+@@ -44,6 +44,7 @@ enum
+   PROP_HIGHLIGHTING_ENABLED,
+   PROP_IMAGE_PREVIEW_ENABLED,
+   PROP_USE_SYMBOLIC_ICONS,
++  PROP_GROUP_HEADER_HEIGHT,
+ };
+ 
+ 
+@@ -230,6 +231,14 @@ thunar_icon_renderer_class_init (ThunarIconRendererClass *klass)
+                                                          "use-symbolic-icons",
+                                                          FALSE,
+                                                          EXO_PARAM_READWRITE));
++
++  g_object_class_install_property (gobject_class,
++                                   PROP_GROUP_HEADER_HEIGHT,
++                                   g_param_spec_int ("group-header-height",
++                                                     "group-header-height",
++                                                     "Extra top height reserved for a date group header",
++                                                     0, 256, 0,
++                                                     EXO_PARAM_READWRITE));
+ }
+ 
+ 
+@@ -310,6 +319,10 @@ thunar_icon_renderer_get_property (GObject    *object,
+       g_value_set_boolean (value, icon_renderer->use_symbolic_icons);
+       break;
+ 
++    case PROP_GROUP_HEADER_HEIGHT:
++      g_value_set_int (value, icon_renderer->group_header_height);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -373,6 +386,10 @@ thunar_icon_renderer_set_property (GObject      *object,
+       icon_renderer->use_symbolic_icons = g_value_get_boolean (value);
+       break;
+ 
++    case PROP_GROUP_HEADER_HEIGHT:
++      icon_renderer->group_header_height = g_value_get_int (value);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -412,9 +429,9 @@ thunar_icon_renderer_get_preferred_height (GtkCellRenderer *renderer,
+   gtk_cell_renderer_get_padding (renderer, NULL, &ypad);
+ 
+   if (G_LIKELY (minimum))
+-    *minimum = (gint) ypad * 2 + icon_renderer->size;
++    *minimum = (gint) ypad * 2 + icon_renderer->size + icon_renderer->group_header_height;
+   if (G_LIKELY (natural))
+-    *natural = (gint) ypad * 2 + icon_renderer->size;
++    *natural = (gint) ypad * 2 + icon_renderer->size + icon_renderer->group_header_height;
+ }
+ 
+ 
+@@ -447,22 +464,17 @@ static void
+ thunar_icon_renderer_color_selected (cairo_t   *cr,
+                                      GtkWidget *widget)
+ {
++  /* Avoid darkening selected icons with CAIRO_OPERATOR_MULTIPLY on dark themes;
++   * gently lift luminance instead so selected icons stay crisp in both focused and
++   * unfocused states. */
+   cairo_pattern_t *source;
+-  GtkStateFlags    state;
+-  GdkRGBA         *color;
+-  GtkStyleContext *context = gtk_widget_get_style_context (widget);
+ 
++  (void) widget;
+   cairo_save (cr);
+-
+   source = cairo_pattern_reference (cairo_get_source (cr));
+-  state = gtk_widget_has_focus (widget) ? GTK_STATE_FLAG_SELECTED : GTK_STATE_FLAG_ACTIVE;
+-  gtk_style_context_get (context, state, GTK_STYLE_PROPERTY_BACKGROUND_COLOR, &color, NULL);
+-  gdk_cairo_set_source_rgba (cr, color);
+-  gdk_rgba_free (color);
+-  cairo_set_operator (cr, CAIRO_OPERATOR_MULTIPLY);
+-
++  cairo_set_source_rgb (cr, 0.06, 0.06, 0.06);
++  cairo_set_operator (cr, CAIRO_OPERATOR_COLOR_DODGE);
+   cairo_mask (cr, source);
+-
+   cairo_pattern_destroy (source);
+   cairo_restore (cr);
+ }
+@@ -519,6 +531,21 @@ thunar_icon_renderer_render (GtkCellRenderer     *renderer,
+   gboolean                color_lighten;
+   gboolean                is_expanded;
+ 
++  GdkRectangle            adj_cell;
++  GdkRectangle            adj_bg;
++  if (icon_renderer->group_header_height > 0)
++    {
++      adj_cell = *cell_area;
++      adj_cell.y += icon_renderer->group_header_height;
++      adj_cell.height = MAX (1, adj_cell.height - icon_renderer->group_header_height);
++      cell_area = &adj_cell;
++
++      adj_bg = *background_area;
++      adj_bg.y += icon_renderer->group_header_height;
++      adj_bg.height = MAX (1, adj_bg.height - icon_renderer->group_header_height);
++      background_area = &adj_bg;
++    }
++
+   if (G_UNLIKELY (icon_renderer->file == NULL))
+     return;
+ 
+diff --git a/thunar/thunar-icon-renderer.h b/thunar/thunar-icon-renderer.h
+index 15820a7..19afde2 100644
+--- a/thunar/thunar-icon-renderer.h
++++ b/thunar/thunar-icon-renderer.h
+@@ -54,6 +54,7 @@ struct _ThunarIconRenderer
+   gboolean       highlighting_enabled;
+   gboolean       image_preview_enabled;
+   gboolean       use_symbolic_icons;
++  gint           group_header_height;
+ };
+ 
+ GType
+diff --git a/thunar/thunar-preferences.c b/thunar/thunar-preferences.c
+index f64491f..4460472 100644
+--- a/thunar/thunar-preferences.c
++++ b/thunar/thunar-preferences.c
+@@ -220,7 +220,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+   g_param_spec_string ("default-view",
+                        "DefaultView",
+                        NULL,
+-                       "void",
++                       "ThunarDetailsView",
+                        EXO_PARAM_READWRITE);
+ 
+   /**
+@@ -532,7 +532,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+                      "LastSortColumn",
+                      NULL,
+                      THUNAR_TYPE_COLUMN,
+-                     THUNAR_COLUMN_NAME,
++                     THUNAR_COLUMN_DATE_MODIFIED,
+                      EXO_PARAM_READWRITE);
+ 
+   /**
+@@ -545,7 +545,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+                      "LastSortOrder",
+                      NULL,
+                      GTK_TYPE_SORT_TYPE,
+-                     GTK_SORT_ASCENDING,
++                     GTK_SORT_DESCENDING,
+                      EXO_PARAM_READWRITE);
+   /**
+    * ThunarPreferences:last-statusbar-visible:
+@@ -581,7 +581,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+   g_param_spec_string ("last-view",
+                        "LastView",
+                        NULL,
+-                       "ThunarIconView",
++                       "ThunarDetailsView",
+                        EXO_PARAM_READWRITE);
+ 
+   /**
+@@ -1163,7 +1163,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+                      "ShortcutsIconSize",
+                      NULL,
+                      THUNAR_TYPE_ICON_SIZE,
+-                     THUNAR_ICON_SIZE_24,
++                     THUNAR_ICON_SIZE_16,
+                      EXO_PARAM_READWRITE);
+ 
+   /**
+diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
+index d4b9100..292a2c1 100644
+--- a/thunar/thunar-shortcuts-view.c
++++ b/thunar/thunar-shortcuts-view.c
+@@ -345,7 +345,7 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+                                         "reorderable", FALSE,
+                                         "resizable", FALSE,
+                                         "expand", TRUE,
+-                                        "spacing", 2,
++                                        "spacing", 8,
+                                         NULL);
+   gtk_tree_view_append_column (GTK_TREE_VIEW (view), column);
+ 
+@@ -353,11 +353,13 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+   view->queue_resize_signal_id = g_signal_connect_swapped (G_OBJECT (view->preferences), "notify::shortcuts-icon-size",
+                                                            G_CALLBACK (gtk_tree_view_column_queue_resize), column);
+ 
+-  /* header */
++  /* header (Ferrite-Settings section label aesthetic: 11.5px medium muted slate) */
+   renderer = g_object_new (GTK_TYPE_CELL_RENDERER_TEXT,
+-                           "weight", PANGO_WEIGHT_BOLD,
+-                           "xpad", 6,
+-                           "ypad", 4,
++                           "weight", PANGO_WEIGHT_MEDIUM,
++                           "scale", 0.85,
++                           "foreground", "#646770",
++                           "xpad", 8,
++                           "ypad", 6,
+                            "ellipsize", PANGO_ELLIPSIZE_END,
+                            NULL);
+   gtk_tree_view_column_pack_end (column, renderer, FALSE);
+@@ -366,9 +368,9 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+                                        "visible", THUNAR_SHORTCUTS_MODEL_COLUMN_IS_HEADER,
+                                        NULL);
+ 
+-  /* separator for indent */
++  /* subtle left inset matching Ferrite-Settings nav rows */
+   renderer = gtk_cell_renderer_text_new ();
+-  g_object_set (G_OBJECT (renderer), "xpad", 6, NULL);
++  g_object_set (G_OBJECT (renderer), "xpad", 3, NULL);
+   gtk_tree_view_column_pack_start (column, renderer, FALSE);
+   gtk_tree_view_column_set_attributes (column, renderer,
+                                        "visible", THUNAR_SHORTCUTS_MODEL_COLUMN_IS_ITEM,
+@@ -398,6 +400,7 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+   /* allocate the text renderer (ellipsizing as required, but "File System" must fit) */
+   renderer = g_object_new (GTK_TYPE_CELL_RENDERER_TEXT,
+                            "ellipsize", PANGO_ELLIPSIZE_END,
++                           "ypad", 4,
+                            NULL);
+   g_signal_connect (G_OBJECT (renderer), "edited", G_CALLBACK (thunar_shortcuts_view_renamed), view);
+   gtk_tree_view_column_pack_start (column, renderer, TRUE);
+diff --git a/thunar/thunar-text-renderer.c b/thunar/thunar-text-renderer.c
+index 3a9d43b..ae7f793 100644
+--- a/thunar/thunar-text-renderer.c
++++ b/thunar/thunar-text-renderer.c
+@@ -32,6 +32,7 @@ enum
+   PROP_HIGHLIGHT_COLOR,
+   PROP_ROUNDED_CORNERS,
+   PROP_HIGHLIGHTING_ENABLED,
++  PROP_GROUP_HEADER_HEIGHT,
+ };
+ 
+ 
+@@ -49,6 +50,17 @@ thunar_text_renderer_set_property (GObject      *object,
+                                    const GValue *value,
+                                    GParamSpec   *pspec);
+ static void
++thunar_text_renderer_get_preferred_height (GtkCellRenderer *cell,
++                                           GtkWidget       *widget,
++                                           gint            *minimum_size,
++                                           gint            *natural_size);
++static void
++thunar_text_renderer_get_preferred_height_for_width (GtkCellRenderer *cell,
++                                                     GtkWidget       *widget,
++                                                     gint             width,
++                                                     gint            *minimum_height,
++                                                     gint            *natural_height);
++static void
+ thunar_text_renderer_render (GtkCellRenderer     *renderer,
+                              cairo_t             *cr,
+                              GtkWidget           *widget,
+@@ -77,6 +89,7 @@ struct _ThunarTextRenderer
+   gchar   *highlight_color;
+   gboolean rounded_corners;
+   gboolean highlighting_enabled;
++  gint     group_header_height;
+ };
+ 
+ 
+@@ -98,6 +111,8 @@ thunar_text_renderer_class_init (ThunarTextRendererClass *klass)
+ 
+   klass->default_render_function = cell_class->render;
+   cell_class->render = thunar_text_renderer_render;
++  cell_class->get_preferred_height = thunar_text_renderer_get_preferred_height;
++  cell_class->get_preferred_height_for_width = thunar_text_renderer_get_preferred_height_for_width;
+ 
+   /**
+    * ThunarTextRenderer:highlight-color:
+@@ -136,6 +151,12 @@ thunar_text_renderer_class_init (ThunarTextRendererClass *klass)
+                                    g_param_spec_boolean ("highlighting-enabled", "highlighting-enabled", "highlighting-enabled",
+                                                          FALSE,
+                                                          EXO_PARAM_READWRITE));
++
++  g_object_class_install_property (object_class,
++                                   PROP_GROUP_HEADER_HEIGHT,
++                                   g_param_spec_int ("group-header-height", "group-header-height", "group-header-height",
++                                                     0, 256, 0,
++                                                     EXO_PARAM_READWRITE));
+ }
+ 
+ 
+@@ -182,6 +203,10 @@ thunar_text_renderer_get_property (GObject    *object,
+       g_value_set_boolean (value, text_renderer->highlighting_enabled);
+       break;
+ 
++    case PROP_GROUP_HEADER_HEIGHT:
++      g_value_set_int (value, text_renderer->group_header_height);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -213,6 +238,10 @@ thunar_text_renderer_set_property (GObject      *object,
+       text_renderer->highlighting_enabled = g_value_get_boolean (value);
+       break;
+ 
++    case PROP_GROUP_HEADER_HEIGHT:
++      text_renderer->group_header_height = g_value_get_int (value);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -239,6 +268,47 @@ thunar_text_renderer_new (void)
+ 
+ 
+ 
++static void
++thunar_text_renderer_get_preferred_height (GtkCellRenderer *cell,
++                                           GtkWidget       *widget,
++                                           gint            *minimum_size,
++                                           gint            *natural_size)
++{
++  ThunarTextRenderer *text_renderer = THUNAR_TEXT_RENDERER (cell);
++  GTK_CELL_RENDERER_CLASS (thunar_text_renderer_parent_class)
++    ->get_preferred_height (cell, widget, minimum_size, natural_size);
++  if (text_renderer->group_header_height > 0)
++    {
++      if (minimum_size)
++        *minimum_size += text_renderer->group_header_height;
++      if (natural_size)
++        *natural_size += text_renderer->group_header_height;
++    }
++}
++
++
++
++static void
++thunar_text_renderer_get_preferred_height_for_width (GtkCellRenderer *cell,
++                                                     GtkWidget       *widget,
++                                                     gint             width,
++                                                     gint            *minimum_height,
++                                                     gint            *natural_height)
++{
++  ThunarTextRenderer *text_renderer = THUNAR_TEXT_RENDERER (cell);
++  GTK_CELL_RENDERER_CLASS (thunar_text_renderer_parent_class)
++    ->get_preferred_height_for_width (cell, widget, width, minimum_height, natural_height);
++  if (text_renderer->group_header_height > 0)
++    {
++      if (minimum_height)
++        *minimum_height += text_renderer->group_header_height;
++      if (natural_height)
++        *natural_height += text_renderer->group_header_height;
++    }
++}
++
++
++
+ static void
+ thunar_text_renderer_render (GtkCellRenderer     *cell,
+                              cairo_t             *cr,
+@@ -247,11 +317,28 @@ thunar_text_renderer_render (GtkCellRenderer     *cell,
+                              const GdkRectangle  *cell_area,
+                              GtkCellRendererState flags)
+ {
+-  if (THUNAR_TEXT_RENDERER (cell)->highlighting_enabled)
++  ThunarTextRenderer *text_renderer = THUNAR_TEXT_RENDERER (cell);
++  GdkRectangle        adj_bg;
++  GdkRectangle        adj_cell;
++
++  if (text_renderer->group_header_height > 0)
++    {
++      adj_bg = *background_area;
++      adj_bg.y += text_renderer->group_header_height;
++      adj_bg.height = MAX (1, adj_bg.height - text_renderer->group_header_height);
++      background_area = &adj_bg;
++
++      adj_cell = *cell_area;
++      adj_cell.y += text_renderer->group_header_height;
++      adj_cell.height = MAX (1, adj_cell.height - text_renderer->group_header_height);
++      cell_area = &adj_cell;
++    }
++
++  if (text_renderer->highlighting_enabled)
+     thunar_util_clip_view_background (cell, cr, background_area, widget, flags);
+ 
+   /* we only needed to manipulate the background_area, otherwise everything remains the same.
+      Hence, we are simply running the original render function now */
+-  THUNAR_TEXT_RENDERER_GET_CLASS (THUNAR_TEXT_RENDERER (cell))
++  THUNAR_TEXT_RENDERER_GET_CLASS (text_renderer)
+   ->default_render_function (cell, cr, widget, background_area, cell_area, flags);
+ }

@@ -17,7 +17,7 @@ DESTDIR ?=
 WP_DIR := /usr/share/wayland-protocols
 
 .PHONY: all build build-settings build-yapyap build-session build-bar build-shot build-shims \
-        packages packages-local pkg-wlroots pkg-labwc pkg-settings pkg-yapyap pkg-desktop \
+        packages packages-local pkg-wlroots pkg-labwc pkg-thunar pkg-settings pkg-yapyap pkg-desktop \
         install-user install-rootfs clean
 
 all: build
@@ -106,7 +106,7 @@ build-shims:
 
 # --- Arch / AUR-style PKGBUILD targets (outputs .pkg.tar.zst into dist/) ---
 
-packages: pkg-wlroots pkg-labwc packages-local
+packages: pkg-wlroots pkg-labwc pkg-thunar packages-local
 
 packages-local: pkg-settings pkg-yapyap pkg-desktop
 
@@ -125,6 +125,12 @@ pkg-labwc: pkg-wlroots
 	cd "$(ROOT)/packages/ferrite-labwc" && \
 		FERRITE_WLR_STAGE="$(BUILD)/wlr-stage" \
 		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-labwc" \
+		makepkg -fc --nodeps --skipinteg
+
+pkg-thunar:
+	@mkdir -p "$(DIST)" "$(BUILD)/pkg/ferrite-thunar"
+	cd "$(ROOT)/packages/ferrite-thunar" && \
+		PKGDEST="$(DIST)" BUILDDIR="$(BUILD)/pkg/ferrite-thunar" \
 		makepkg -fc --nodeps --skipinteg
 
 pkg-settings:
