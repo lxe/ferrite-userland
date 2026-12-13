@@ -98,6 +98,13 @@
     <keybind key="C-A-h">
       <action name="Execute" command="/etc/xdg/labwc/ferrite-bar toggle"/>
     </keybind>
+    <!-- Mission Control (Window Overview) -->
+    <keybind key="W-o">
+      <action name="ToggleOverview"/>
+    </keybind>
+    <keybind key="F3">
+      <action name="ToggleOverview"/>
+    </keybind>
     <!-- Window switching -->
     <keybind key="A-Tab">
       <action name="NextWindow"/>
@@ -170,6 +177,9 @@
     <context name="Root">
       <mousebind button="Left" action="Press">
         <action name="None"/>
+      </mousebind>
+      <mousebind button="Left" action="Click">
+        <action name="ToggleOverview"/>
       </mousebind>
       <mousebind button="Middle" action="Press">
         <action name="None"/>

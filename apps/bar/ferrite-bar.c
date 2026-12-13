@@ -51,6 +51,8 @@ typedef struct {
     bool pending_activated;
     bool pending_minimized;
     double x, y, w, h;
+    int32_t rect_x, rect_y, rect_w, rect_h;
+    bool rect_sent;
 } WindowItem;
 
 typedef enum {
@@ -1257,6 +1259,21 @@ static void render(void) {
             win->y = py;
             win->w = item_w;
             win->h = ph;
+            int32_t pill_x = (int32_t)llround(win->x);
+            int32_t pill_y = (int32_t)llround(win->y);
+            int32_t pill_w = (int32_t)llround(win->w);
+            int32_t pill_h = (int32_t)llround(win->h);
+            if (win->handle && surface && pill_w > 0 && pill_h > 0 &&
+                (!win->rect_sent || win->rect_x != pill_x || win->rect_y != pill_y ||
+                 win->rect_w != pill_w || win->rect_h != pill_h)) {
+                zwlr_foreign_toplevel_handle_v1_set_rectangle(
+                    win->handle, surface, pill_x, pill_y, pill_w, pill_h);
+                win->rect_x = pill_x;
+                win->rect_y = pill_y;
+                win->rect_w = pill_w;
+                win->rect_h = pill_h;
+                win->rect_sent = true;
+            }
             bool hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, win->x, win->y, win->w, win->h);
 
             squircle_path(cr, win->x + 0.5, win->y + 0.5, win->w - 1.0, win->h - 1.0, 8.0);

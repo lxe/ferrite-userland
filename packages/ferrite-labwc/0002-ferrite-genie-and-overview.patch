@@ -1,0 +1,2303 @@
+diff --git a/include/anim.h b/include/anim.h
+new file mode 100644
+index 0000000..38ac818
+--- /dev/null
++++ b/include/anim.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_ANIM_H
++#define LABWC_ANIM_H
++
++#include <stdbool.h>
++#include <wlr/util/box.h>
++
++struct output;
++struct view;
++struct wlr_buffer;
++
++void anim_init(void);
++void anim_finish(void);
++
++/* Capture / release a GPU texture snapshot of a view (shared with overview). */
++bool anim_capture_view_snapshot(struct view *view);
++void anim_free_view_snapshot(struct view *view);
++
++/* Compute the logical destination pill rect for a view (bar pill or fallback). */
++struct wlr_box anim_get_minimize_target(struct view *view);
++
++/* Start a Genie furl (minimizing=true) or unfurl (minimizing=false) animation. */
++void anim_start_minimize(struct view *view, bool minimizing);
++
++/* Clean up any running animation and cached snapshot when a view is destroyed. */
++void anim_on_view_destroy(struct view *view);
++
++/* Query whether any animation needs frames on the given output (or globally). */
++bool anim_is_active_any(void);
++bool anim_needs_frame(struct output *output);
++
++/* Render active Genie animations onto output_buffer and report extra damage. */
++void anim_draw(struct output *output, struct wlr_buffer *output_buffer,
++	struct wlr_box *damage);
++
++#endif /* LABWC_ANIM_H */
+diff --git a/include/foreign-toplevel/wlr-foreign.h b/include/foreign-toplevel/wlr-foreign.h
+index 2da4475..009cee0 100644
+--- a/include/foreign-toplevel/wlr-foreign.h
++++ b/include/foreign-toplevel/wlr-foreign.h
+@@ -15,6 +15,7 @@ struct wlr_foreign_toplevel {
+ 		struct wl_listener request_fullscreen;
+ 		struct wl_listener request_activate;
+ 		struct wl_listener request_close;
++		struct wl_listener set_rectangle;
+ 		struct wl_listener handle_destroy;
+ 	} on;
+ 
+diff --git a/include/labwc.h b/include/labwc.h
+index 87a4219..1711f8b 100644
+--- a/include/labwc.h
++++ b/include/labwc.h
+@@ -20,6 +20,7 @@ enum input_mode {
+ 	LAB_INPUT_STATE_RESIZE,
+ 	LAB_INPUT_STATE_MENU,
+ 	LAB_INPUT_STATE_CYCLE, /* a.k.a. window switching */
++	LAB_INPUT_STATE_OVERVIEW, /* Mission Control window overview */
+ };
+ 
+ struct seat {
+diff --git a/include/overview.h b/include/overview.h
+new file mode 100644
+index 0000000..4e117da
+--- /dev/null
++++ b/include/overview.h
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_OVERVIEW_H
++#define LABWC_OVERVIEW_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <wlr/util/box.h>
++#include <xkbcommon/xkbcommon.h>
++
++struct output;
++struct view;
++struct wlr_buffer;
++
++void overview_init(void);
++void overview_finish(void);
++
++/* Toggle Mission Control window overview on/off. */
++void overview_toggle(void);
++void overview_begin(void);
++void overview_cancel(void);
++
++/* Query state for visibility, rendering, and direct-scanout control. */
++bool overview_is_active(void);
++bool overview_hides_views(void);
++bool overview_needs_frame(struct output *output);
++
++/* Render Mission Control overlay onto output_buffer and report extra damage. */
++void overview_draw(struct output *output, struct wlr_buffer *output_buffer,
++	struct wlr_box *damage);
++
++/* Input handlers called while server.input_mode == LAB_INPUT_STATE_OVERVIEW. */
++void overview_on_cursor_motion(double lx, double ly);
++void overview_on_cursor_button(uint32_t button, bool pressed);
++bool overview_on_key(xkb_keysym_t sym);
++
++/* Handle view lifecycle while Mission Control is open. */
++void overview_on_view_destroy(struct view *view);
++
++#endif /* LABWC_OVERVIEW_H */
+diff --git a/include/ssd.h b/include/ssd.h
+index bd80fe1..8b75eae 100644
+--- a/include/ssd.h
++++ b/include/ssd.h
+@@ -70,6 +70,7 @@ enum lab_ssd_mode ssd_mode_parse(const char *mode);
+ /* TODO: clean up / update */
+ struct border ssd_thickness(struct view *view);
+ struct wlr_box ssd_max_extents(struct view *view);
++struct wlr_scene_node *ssd_get_shadow_node(const struct ssd *ssd);
+ 
+ /* SSD debug helpers */
+ bool ssd_debug_is_root_node(const struct ssd *ssd, struct wlr_scene_node *node);
+diff --git a/include/view.h b/include/view.h
+index c084e98..d15e5ef 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -278,6 +278,14 @@ struct view {
+ 		struct wl_array buffers; /* struct lab_data_buffer * */
+ 	} icon;
+ 
++	/* Taskbar pill rectangle (from wlr-foreign-toplevel set_rectangle) & GPU snapshot */
++	struct wlr_box minimize_target;
++	bool has_minimize_target;
++	bool anim_hidden;
++	struct wlr_buffer *snapshot_buf;
++	struct wlr_texture *snapshot_tex;
++	struct wlr_box snapshot_geo;
++
+ 	struct {
+ 		struct wl_signal new_app_id;
+ 		struct wl_signal new_title;
+diff --git a/src/action.c b/src/action.c
+index 4a1bd11..4acfb2a 100644
+--- a/src/action.c
++++ b/src/action.c
+@@ -28,6 +28,7 @@
+ #include "menu/menu.h"
+ #include "output.h"
+ #include "output-virtual.h"
++#include "overview.h"
+ #include "regions.h"
+ #include "show-desktop.h"
+ #include "ssd.h"
+@@ -138,6 +139,7 @@ struct action_arg_list {
+ 	X(ZOOM_IN, "ZoomIn") \
+ 	X(ZOOM_OUT, "ZoomOut") \
+ 	X(TOGGLE_SHOW_DESKTOP, "ToggleShowDesktop") \
++	X(TOGGLE_OVERVIEW, "ToggleOverview") \
+ 	X(WARP_CURSOR, "WarpCursor") \
+ 	X(HIDE_CURSOR, "HideCursor") \
+ 	X(DEBUG_TOGGLE_KEY_STATE_INDICATOR, "DebugToggleKeyStateIndicator")
+@@ -1596,6 +1598,9 @@ run_action(struct view *view, struct action *action,
+ 	case ACTION_TYPE_TOGGLE_SHOW_DESKTOP:
+ 		show_desktop_toggle();
+ 		break;
++	case ACTION_TYPE_TOGGLE_OVERVIEW:
++		overview_toggle();
++		break;
+ 	case ACTION_TYPE_WARP_CURSOR: {
+ 		const char *to = action_get_str(action, "to", "output");
+ 		const char *x = action_get_str(action, "x", "center");
+diff --git a/src/anim.c b/src/anim.c
+new file mode 100644
+index 0000000..6258b6f
+--- /dev/null
++++ b/src/anim.c
+@@ -0,0 +1,524 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "anim.h"
++#include <drm_fourcc.h>
++#include <math.h>
++#include <stdlib.h>
++#include <time.h>
++#include <wlr/render/allocator.h>
++#include <wlr/render/drm_format_set.h>
++#include <wlr/render/pass.h>
++#include <wlr/render/swapchain.h>
++#include <wlr/render/wlr_renderer.h>
++#include <wlr/render/wlr_texture.h>
++#include <wlr/types/wlr_buffer.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/types/wlr_scene.h>
++#include <wlr/util/log.h>
++#include <wlr/util/transform.h>
++#include "common/mem.h"
++#include "labwc.h"
++#include "output.h"
++#include "overview.h"
++#include "ssd.h"
++#include "view.h"
++
++#define GENIE_FURL_DURATION_NS   (310ULL * 1000ULL * 1000ULL)
++#define GENIE_UNFURL_DURATION_NS (270ULL * 1000ULL * 1000ULL)
++#define MAX_SNAPSHOT_DIM         4096
++
++struct genie_anim {
++	struct wl_list link;
++	struct view *view;
++	struct output *output;
++	bool minimizing;
++	struct wlr_box src_logical;
++	struct wlr_box dst_logical;
++	uint64_t start_ns;
++	uint64_t duration_ns;
++	float start_progress;
++	struct wlr_box last_damage;
++};
++
++static struct wl_list active_anims;
++static bool anims_initialized;
++
++static uint64_t
++monotonic_ns(void)
++{
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
++}
++
++static void
++update_direct_scanout(void)
++{
++	if (!server.scene) {
++		return;
++	}
++	bool busy = !wl_list_empty(&active_anims) || overview_is_active();
++	server.scene->WLR_PRIVATE.direct_scanout = busy ? false : server.direct_scanout_enabled;
++}
++
++static struct wlr_box
++logical_to_physical(struct wlr_box box, struct output *output)
++{
++	double lx = box.x;
++	double ly = box.y;
++	wlr_output_layout_output_coords(server.output_layout,
++		output->wlr_output, &lx, &ly);
++
++	float scale = output->wlr_output->scale;
++	struct wlr_box phys = {
++		.x = (int)floor(lx * scale + 0.5),
++		.y = (int)floor(ly * scale + 0.5),
++		.width = (int)floor(box.width * scale + 0.5),
++		.height = (int)floor(box.height * scale + 0.5),
++	};
++
++	int ow = output->wlr_output->width;
++	int oh = output->wlr_output->height;
++	wlr_output_transform_coords(output->wlr_output->transform, &ow, &oh);
++	wlr_box_transform(&phys, &phys,
++		wlr_output_transform_invert(output->wlr_output->transform), ow, oh);
++	return phys;
++}
++
++static struct wlr_box
++box_union(struct wlr_box a, struct wlr_box b)
++{
++	if (wlr_box_empty(&a)) {
++		return b;
++	}
++	if (wlr_box_empty(&b)) {
++		return a;
++	}
++	int x1 = a.x < b.x ? a.x : b.x;
++	int y1 = a.y < b.y ? a.y : b.y;
++	int x2 = (a.x + a.width) > (b.x + b.width) ? (a.x + a.width) : (b.x + b.width);
++	int y2 = (a.y + a.height) > (b.y + b.height) ? (a.y + a.height) : (b.y + b.height);
++	return (struct wlr_box){
++		.x = x1,
++		.y = y1,
++		.width = x2 - x1,
++		.height = y2 - y1,
++	};
++}
++
++void
++anim_init(void)
++{
++	wl_list_init(&active_anims);
++	anims_initialized = true;
++}
++
++void
++anim_finish(void)
++{
++	if (!anims_initialized) {
++		return;
++	}
++	struct genie_anim *a, *tmp;
++	wl_list_for_each_safe(a, tmp, &active_anims, link) {
++		wl_list_remove(&a->link);
++		free(a);
++	}
++	anims_initialized = false;
++}
++
++void
++anim_free_view_snapshot(struct view *view)
++{
++	if (!view) {
++		return;
++	}
++	if (view->snapshot_tex) {
++		wlr_texture_destroy(view->snapshot_tex);
++		view->snapshot_tex = NULL;
++	}
++	if (view->snapshot_buf) {
++		wlr_buffer_drop(view->snapshot_buf);
++		view->snapshot_buf = NULL;
++	}
++	view->snapshot_geo = (struct wlr_box){0};
++}
++
++bool
++anim_capture_view_snapshot(struct view *view)
++{
++	if (!view || !view->scene_tree || !output_is_usable(view->output)) {
++		return false;
++	}
++	struct output *output = view->output;
++	if (!output->wlr_output->swapchain) {
++		return false;
++	}
++
++	struct wlr_box extents = ssd_max_extents(view);
++	if (extents.width <= 0 || extents.height <= 0) {
++		return false;
++	}
++
++	float scale = output->wlr_output->scale;
++	if (scale < 0.5f) {
++		scale = 1.0f;
++	}
++
++	int pw = (int)lroundf((float)extents.width * scale);
++	int ph = (int)lroundf((float)extents.height * scale);
++	if (pw > MAX_SNAPSHOT_DIM) {
++		ph = (int)lroundf((float)ph * ((float)MAX_SNAPSHOT_DIM / (float)pw));
++		pw = MAX_SNAPSHOT_DIM;
++	}
++	if (ph > MAX_SNAPSHOT_DIM) {
++		pw = (int)lroundf((float)pw * ((float)MAX_SNAPSHOT_DIM / (float)ph));
++		ph = MAX_SNAPSHOT_DIM;
++	}
++	if (pw < 1) {
++		pw = 1;
++	}
++	if (ph < 1) {
++		ph = 1;
++	}
++
++	const struct wlr_drm_format_set *rformats =
++		wlr_renderer_get_texture_formats(server.renderer, server.allocator->buffer_caps);
++	const struct wlr_drm_format *argb = rformats ?
++		wlr_drm_format_set_get(rformats, DRM_FORMAT_ARGB8888) : NULL;
++	const struct wlr_drm_format *fmt = argb ?
++		argb : &output->wlr_output->swapchain->format;
++
++	struct wlr_buffer *buf = wlr_allocator_create_buffer(
++		server.allocator, pw, ph, fmt);
++	if (!buf && fmt != &output->wlr_output->swapchain->format) {
++		buf = wlr_allocator_create_buffer(
++			server.allocator, pw, ph, &output->wlr_output->swapchain->format);
++	}
++	if (!buf) {
++		wlr_log(WLR_ERROR, "anim: failed to allocate snapshot buffer %dx%d", pw, ph);
++		return false;
++	}
++
++	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(
++		server.renderer, buf, NULL);
++	if (!pass) {
++		wlr_buffer_drop(buf);
++		return false;
++	}
++
++	/* Clear transparent so squircle corners composite cleanly */
++	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++		.box = { .x = 0, .y = 0, .width = pw, .height = ph },
++		.color = { 0.0f, 0.0f, 0.0f, 0.0f },
++		.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
++	});
++
++	float corner_r = 0.0f;
++	uint8_t corner_mask = WLR_CORNER_NONE;
++	if (!view->fullscreen && view->maximized != VIEW_AXIS_BOTH) {
++		float eff_scale = (float)pw / (float)extents.width;
++		corner_r = (float)ssd_get_squircle_radius() * eff_scale;
++		if (corner_r > 0.0f) {
++			corner_mask = WLR_CORNER_ALL;
++		}
++	}
++
++	wlr_scene_node_render_subtree(
++		&view->scene_tree->node,
++		ssd_get_shadow_node(view->ssd),
++		server.renderer,
++		pass,
++		extents,
++		(struct wlr_box){ .x = 0, .y = 0, .width = pw, .height = ph },
++		1.0f,
++		corner_r,
++		corner_mask);
++
++	if (!wlr_render_pass_submit(pass)) {
++		wlr_buffer_drop(buf);
++		return false;
++	}
++
++	struct wlr_texture *tex = wlr_texture_from_buffer(server.renderer, buf);
++	if (!tex) {
++		wlr_buffer_drop(buf);
++		return false;
++	}
++
++	anim_free_view_snapshot(view);
++	view->snapshot_buf = buf;
++	view->snapshot_tex = tex;
++	view->snapshot_geo = extents;
++	return true;
++}
++
++struct wlr_box
++anim_get_minimize_target(struct view *view)
++{
++	if (view && view->has_minimize_target &&
++			view->minimize_target.width > 0 &&
++			view->minimize_target.height > 0) {
++		return view->minimize_target;
++	}
++	if (view && output_is_usable(view->output)) {
++		struct wlr_box usable = output_usable_area_in_layout_coords(view->output);
++		struct wlr_box full = {0};
++		wlr_output_layout_get_box(server.output_layout,
++			view->output->wlr_output, &full);
++		int pill_w = 140;
++		int pill_h = 28;
++		int pill_y = usable.y + usable.height;
++		if (pill_y >= full.y + full.height - 4) {
++			pill_y = full.y + full.height - pill_h;
++		}
++		return (struct wlr_box){
++			.x = usable.x + (usable.width - pill_w) / 2,
++			.y = pill_y,
++			.width = pill_w,
++			.height = pill_h,
++		};
++	}
++	return (struct wlr_box){ .x = 100, .y = 900, .width = 140, .height = 28 };
++}
++
++static float
++anim_current_progress(const struct genie_anim *a, uint64_t now_ns)
++{
++	float frac = 1.0f;
++	if (a->duration_ns > 0 && now_ns > a->start_ns) {
++		frac = (float)(now_ns - a->start_ns) / (float)a->duration_ns;
++	} else if (now_ns <= a->start_ns) {
++		frac = 0.0f;
++	}
++	if (frac > 1.0f) {
++		frac = 1.0f;
++	}
++	float target = a->minimizing ? 1.0f : 0.0f;
++	return a->start_progress + (target - a->start_progress) * frac;
++}
++
++static struct genie_anim *
++find_anim_for_view(struct view *view)
++{
++	struct genie_anim *a;
++	wl_list_for_each(a, &active_anims, link) {
++		if (a->view == view) {
++			return a;
++		}
++	}
++	return NULL;
++}
++
++void
++anim_start_minimize(struct view *view, bool minimizing)
++{
++	if (!anims_initialized || !view || !view->mapped || !output_is_usable(view->output)) {
++		return;
++	}
++	if (overview_is_active()) {
++		/* Overview handles its own transitions; just keep snapshot fresh on minimize */
++		if (minimizing) {
++			anim_capture_view_snapshot(view);
++		} else {
++			anim_free_view_snapshot(view);
++		}
++		return;
++	}
++
++	uint64_t now = monotonic_ns();
++	struct genie_anim *existing = find_anim_for_view(view);
++	if (existing) {
++		float cur = anim_current_progress(existing, now);
++		existing->minimizing = minimizing;
++		existing->start_progress = cur;
++		existing->start_ns = now;
++		float rem = minimizing ? (1.0f - cur) : cur;
++		uint64_t base_dur = minimizing ? GENIE_FURL_DURATION_NS : GENIE_UNFURL_DURATION_NS;
++		existing->duration_ns = (uint64_t)(base_dur * fmaxf(rem, 0.15f));
++		existing->dst_logical = anim_get_minimize_target(view);
++		view->anim_hidden = !minimizing;
++		if (output_is_usable(existing->output)) {
++			wlr_output_schedule_frame(existing->output->wlr_output);
++		}
++		return;
++	}
++
++	if (minimizing) {
++		if (!anim_capture_view_snapshot(view)) {
++			return;
++		}
++	} else {
++		if (!view->snapshot_tex) {
++			if (!anim_capture_view_snapshot(view)) {
++				return;
++			}
++		}
++		view->anim_hidden = true;
++	}
++
++	struct genie_anim *a = znew(*a);
++	a->view = view;
++	a->output = view->output;
++	a->minimizing = minimizing;
++	a->src_logical = ssd_max_extents(view);
++	if (wlr_box_empty(&a->src_logical)) {
++		a->src_logical = view->snapshot_geo;
++	}
++	a->dst_logical = anim_get_minimize_target(view);
++	a->start_ns = now;
++	a->duration_ns = minimizing ? GENIE_FURL_DURATION_NS : GENIE_UNFURL_DURATION_NS;
++	a->start_progress = minimizing ? 0.0f : 1.0f;
++
++	wl_list_insert(active_anims.prev, &a->link);
++	update_direct_scanout();
++	wlr_output_schedule_frame(a->output->wlr_output);
++}
++
++void
++anim_on_view_destroy(struct view *view)
++{
++	if (!view) {
++		return;
++	}
++	if (anims_initialized) {
++		struct genie_anim *a = find_anim_for_view(view);
++		if (a) {
++			if (output_is_usable(a->output)) {
++				wlr_output_schedule_frame(a->output->wlr_output);
++			}
++			wl_list_remove(&a->link);
++			free(a);
++			update_direct_scanout();
++		}
++	}
++	view->anim_hidden = false;
++	anim_free_view_snapshot(view);
++}
++
++bool
++anim_is_active_any(void)
++{
++	return anims_initialized && !wl_list_empty(&active_anims);
++}
++
++bool
++anim_needs_frame(struct output *output)
++{
++	if (!anims_initialized || !output) {
++		return false;
++	}
++	struct genie_anim *a;
++	wl_list_for_each(a, &active_anims, link) {
++		if (a->output == output) {
++			return true;
++		}
++	}
++	return false;
++}
++
++void
++anim_draw(struct output *output, struct wlr_buffer *output_buffer,
++		struct wlr_box *damage)
++{
++	if (!anims_initialized || !output || !output_buffer || wl_list_empty(&active_anims)) {
++		return;
++	}
++
++	uint64_t now = monotonic_ns();
++	struct wlr_box out_box = {
++		.width = output_buffer->width,
++		.height = output_buffer->height,
++	};
++
++	struct wlr_render_pass *pass = NULL;
++	struct wlr_box total_damage = {0};
++	bool any_left_on_output = false;
++	struct view *unfurl_done[16];
++	int n_unfurl_done = 0;
++
++	struct genie_anim *a, *tmp;
++	wl_list_for_each_safe(a, tmp, &active_anims, link) {
++		if (a->output != output) {
++			continue;
++		}
++
++		float progress = anim_current_progress(a, now);
++		bool done = a->minimizing ? (progress >= 0.999f) : (progress <= 0.001f);
++
++		struct wlr_box src_phys = logical_to_physical(a->src_logical, output);
++		struct wlr_box dst_phys = logical_to_physical(a->dst_logical, output);
++		struct wlr_box bounds = box_union(src_phys, dst_phys);
++		/* Pad by 4px for analytic edge anti-aliasing */
++		bounds.x -= 4;
++		bounds.y -= 4;
++		bounds.width += 8;
++		bounds.height += 8;
++		wlr_box_intersection(&bounds, &bounds, &out_box);
++
++		total_damage = box_union(total_damage, a->last_damage);
++		total_damage = box_union(total_damage, bounds);
++		a->last_damage = bounds;
++
++		if ((!done || !a->minimizing) && a->view && a->view->snapshot_tex) {
++			if (!pass) {
++				pass = wlr_renderer_begin_buffer_pass(
++					server.renderer, output_buffer, NULL);
++			}
++			if (pass) {
++				struct wlr_render_genie genie = {
++					.src_window = src_phys,
++					.dst_pill = dst_phys,
++					.progress = done ? 0.0f : progress,
++					.corner_radius = (float)ssd_get_squircle_radius() *
++						output->wlr_output->scale,
++				};
++				float alpha = 1.0f;
++				wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
++					.texture = a->view->snapshot_tex,
++					.dst_box = src_phys,
++					.alpha = &alpha,
++					.filter_mode = WLR_SCALE_FILTER_BILINEAR,
++					.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++					.genie = &genie,
++				});
++			}
++		}
++
++		if (!done) {
++			any_left_on_output = true;
++		} else {
++			struct view *v = a->view;
++			bool was_unfurl = !a->minimizing;
++			wl_list_remove(&a->link);
++			free(a);
++			if (v && was_unfurl && n_unfurl_done < 16) {
++				unfurl_done[n_unfurl_done++] = v;
++			}
++			/* Schedule one final commit so the swapchain damage cleans up */
++			any_left_on_output = true;
++		}
++	}
++
++	if (pass) {
++		wlr_render_pass_submit(pass);
++	}
++
++	for (int i = 0; i < n_unfurl_done; i++) {
++		struct view *v = unfurl_done[i];
++		v->anim_hidden = false;
++		view_update_visibility(v);
++		anim_free_view_snapshot(v);
++	}
++	if (n_unfurl_done > 0 || wl_list_empty(&active_anims)) {
++		update_direct_scanout();
++	}
++
++	if (damage) {
++		*damage = box_union(*damage, total_damage);
++	}
++
++	if (any_left_on_output) {
++		wlr_output_schedule_frame(output->wlr_output);
++	}
++}
+diff --git a/src/common/scene-helpers.c b/src/common/scene-helpers.c
+index e9c80bb..e6314f3 100644
+--- a/src/common/scene-helpers.c
++++ b/src/common/scene-helpers.c
+@@ -5,9 +5,11 @@
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/types/wlr_scene.h>
+ #include <wlr/util/log.h>
++#include "anim.h"
+ #include "common/mem.h"
+ #include "magnifier.h"
+ #include "output.h"
++#include "overview.h"
+ 
+ struct wlr_surface *
+ lab_wlr_surface_from_node(struct wlr_scene_node *node)
+@@ -104,6 +106,8 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	struct wlr_output *wlr_output = scene_output->output;
+ 	struct output *output = wlr_output->data;
+ 	bool wants_magnification = output_wants_magnification(output);
++	bool wants_anim = anim_needs_frame(output);
++	bool wants_overview = overview_needs_frame(output);
+ 
+ 	/*
+ 	 * FIXME: Regardless of wants_magnification, we are currently adding
+@@ -111,7 +115,8 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	 * rendering on every output commit and overloads CPU.
+ 	 * We also need to verify the necessity of wants_magnification.
+ 	 */
+-	if (!wlr_scene_output_needs_frame(scene_output) && !wants_magnification) {
++	if (!wlr_scene_output_needs_frame(scene_output) && !wants_magnification
++			&& !wants_anim && !wants_overview) {
+ 		return true;
+ 	}
+ 
+@@ -128,6 +133,12 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	}
+ 
+ 	struct wlr_box additional_damage = {0};
++	if (state->buffer && anim_is_active_any()) {
++		anim_draw(output, state->buffer, &additional_damage);
++	}
++	if (state->buffer && overview_is_active()) {
++		overview_draw(output, state->buffer, &additional_damage);
++	}
+ 	if (state->buffer && magnifier_is_enabled()) {
+ 		magnifier_draw(output, state->buffer, &additional_damage);
+ 	}
+diff --git a/src/desktop.c b/src/desktop.c
+index 57ef9e3..26fa0ba 100644
+--- a/src/desktop.c
++++ b/src/desktop.c
+@@ -121,8 +121,9 @@ desktop_focus_view_internal(struct view *view, bool raise, bool allow_delay)
+ 		return;
+ 	}
+ 
+-	if (server.input_mode == LAB_INPUT_STATE_CYCLE) {
+-		wlr_log(WLR_DEBUG, "not focusing window while window switching");
++	if (server.input_mode == LAB_INPUT_STATE_CYCLE
++			|| server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		wlr_log(WLR_DEBUG, "not focusing window while window switching/overview");
+ 		return;
+ 	}
+ 
+diff --git a/src/foreign-toplevel/wlr-foreign.c b/src/foreign-toplevel/wlr-foreign.c
+index 3e589ef..a5e11a3 100644
+--- a/src/foreign-toplevel/wlr-foreign.c
++++ b/src/foreign-toplevel/wlr-foreign.c
+@@ -2,8 +2,11 @@
+ #include "foreign-toplevel/wlr-foreign.h"
+ #include <assert.h>
+ #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
++#include <wlr/types/wlr_layer_shell_v1.h>
++#include <wlr/types/wlr_scene.h>
+ #include "common/macros.h"
+ #include "labwc.h"
++#include "layers.h"
+ #include "output.h"
+ #include "view.h"
+ 
+@@ -59,6 +62,38 @@ handle_request_close(struct wl_listener *listener, void *data)
+ 	view_close(wlr_toplevel->view);
+ }
+ 
++static void
++handle_set_rectangle(struct wl_listener *listener, void *data)
++{
++	struct wlr_foreign_toplevel *wlr_toplevel =
++		wl_container_of(listener, wlr_toplevel, on.set_rectangle);
++	struct wlr_foreign_toplevel_handle_v1_set_rectangle_event *event = data;
++	struct view *view = wlr_toplevel->view;
++
++	if (!event->surface || event->width <= 0 || event->height <= 0) {
++		view->has_minimize_target = false;
++		return;
++	}
++
++	int sx = 0, sy = 0;
++	struct wlr_layer_surface_v1 *layer =
++		wlr_layer_surface_v1_try_from_wlr_surface(event->surface);
++	if (layer && layer->data) {
++		struct lab_layer_surface *ls = layer->data;
++		if (ls->scene_layer_surface && ls->scene_layer_surface->tree) {
++			wlr_scene_node_coords(&ls->scene_layer_surface->tree->node, &sx, &sy);
++		}
++	}
++
++	view->minimize_target = (struct wlr_box){
++		.x = sx + event->x,
++		.y = sy + event->y,
++		.width = event->width,
++		.height = event->height,
++	};
++	view->has_minimize_target = true;
++}
++
+ static void
+ handle_handle_destroy(struct wl_listener *listener, void *data)
+ {
+@@ -71,6 +106,7 @@ handle_handle_destroy(struct wl_listener *listener, void *data)
+ 	wl_list_remove(&wlr_toplevel->on.request_fullscreen.link);
+ 	wl_list_remove(&wlr_toplevel->on.request_activate.link);
+ 	wl_list_remove(&wlr_toplevel->on.request_close.link);
++	wl_list_remove(&wlr_toplevel->on.set_rectangle.link);
+ 	wl_list_remove(&wlr_toplevel->on.handle_destroy.link);
+ 
+ 	/* Compositor side state changes */
+@@ -211,6 +247,7 @@ wlr_foreign_toplevel_init(struct wlr_foreign_toplevel *wlr_toplevel,
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_fullscreen);
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_activate);
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_close);
++	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, set_rectangle);
+ 	wlr_toplevel->on.handle_destroy.notify = handle_handle_destroy;
+ 	wl_signal_add(&wlr_toplevel->handle->events.destroy, &wlr_toplevel->on.handle_destroy);
+ 
+diff --git a/src/input/cursor.c b/src/input/cursor.c
+index 5a169bd..f96fa1b 100644
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -32,6 +32,7 @@
+ #include "layers.h"
+ #include "menu/menu.h"
+ #include "output.h"
++#include "overview.h"
+ #include "resistance.h"
+ #include "resize-outlines.h"
+ #include "ssd.h"
+@@ -633,6 +634,10 @@ cursor_process_motion(uint32_t time, double *sx, double *sy)
+ 	} else if (server.input_mode == LAB_INPUT_STATE_RESIZE) {
+ 		process_cursor_resize(time);
+ 		return false;
++	} else if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		overview_on_cursor_motion(server.seat.cursor->x, server.seat.cursor->y);
++		cursor_set(&server.seat, LAB_CURSOR_DEFAULT);
++		return false;
+ 	}
+ 
+ 	/* Otherwise, find view under the pointer and send the event along */
+@@ -1024,7 +1029,8 @@ handle_motion_absolute(struct wl_listener *listener, void *data)
+ static void
+ process_release_mousebinding(struct cursor_context *ctx, uint32_t button)
+ {
+-	if (server.input_mode == LAB_INPUT_STATE_CYCLE) {
++	if (server.input_mode == LAB_INPUT_STATE_CYCLE
++			|| server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
+ 		return;
+ 	}
+ 
+@@ -1094,7 +1100,8 @@ static bool
+ process_press_mousebinding(struct cursor_context *ctx,
+ 		uint32_t button)
+ {
+-	if (server.input_mode == LAB_INPUT_STATE_CYCLE) {
++	if (server.input_mode == LAB_INPUT_STATE_CYCLE
++			|| server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
+ 		return false;
+ 	}
+ 
+@@ -1182,6 +1189,12 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
+ 		interactive_set_grab_context(&ctx);
+ 	}
+ 
++	if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		overview_on_cursor_button(button, true);
++		lab_set_add(&seat->bound_buttons, button);
++		return false;
++	}
++
+ 	if (server.input_mode == LAB_INPUT_STATE_MENU) {
+ 		/*
+ 		 * If menu was already opened on press, set a very small value
+@@ -1250,6 +1263,12 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
+ 
+ 	cursor_context_save(&seat->pressed, NULL);
+ 
++	if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		overview_on_cursor_button(button, true);
++		lab_set_add(&seat->bound_buttons, button);
++		return false;
++	}
++
+ 	if (server.input_mode == LAB_INPUT_STATE_MENU) {
+ 		/* TODO: take into account overflow of time_msec */
+ 		if (time_msec - press_msec > rc.menu_ignore_button_release_period) {
+@@ -1262,6 +1281,10 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
+ 		}
+ 		return notify;
+ 	}
++	if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		overview_on_cursor_button(button, false);
++		return notify;
++	}
+ 	if (server.input_mode == LAB_INPUT_STATE_CYCLE) {
+ 		if (ctx.type == LAB_NODE_CYCLE_OSD_ITEM) {
+ 			cycle_on_cursor_release(ctx.node);
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+index 78dfbb4..42d6b7f 100644
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -17,6 +17,7 @@
+ #include "input/key-state.h"
+ #include "labwc.h"
+ #include "menu/menu.h"
++#include "overview.h"
+ #include "session-lock.h"
+ #include "view.h"
+ #include "workspaces.h"
+@@ -537,6 +538,15 @@ handle_compositor_keybindings(struct keyboard *keyboard,
+ 			key_state_store_pressed_key_as_bound(event->keycode);
+ 			handle_menu_keys(&keyinfo.translated);
+ 			return LAB_KEY_HANDLED_TRUE;
++		} else if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++			for (int i = 0; i < keyinfo.translated.nr_syms; i++) {
++				if (overview_on_key(keyinfo.translated.syms[i])) {
++					key_state_store_pressed_key_as_bound(event->keycode);
++					return LAB_KEY_HANDLED_TRUE;
++				}
++			}
++			key_state_store_pressed_key_as_bound(event->keycode);
++			return LAB_KEY_HANDLED_TRUE;
+ 		} else if (server.input_mode == LAB_INPUT_STATE_CYCLE) {
+ 			if (handle_cycle_view_key(&keyinfo)) {
+ 				key_state_store_pressed_key_as_bound(event->keycode);
+diff --git a/src/meson.build b/src/meson.build
+index 05163cf..f68ff4d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -1,5 +1,6 @@
+ labwc_sources = files(
+   'action.c',
++  'anim.c',
+   'buffer.c',
+   'debug.c',
+   'desktop.c',
+@@ -15,6 +16,7 @@ labwc_sources = files(
+   'output-state.c',
+   'output-virtual.c',
+   'overlay.c',
++  'overview.c',
+   'placement.c',
+   'regions.c',
+   'resistance.c',
+diff --git a/src/overview.c b/src/overview.c
+new file mode 100644
+index 0000000..8e0fa85
+--- /dev/null
++++ b/src/overview.c
+@@ -0,0 +1,1233 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "overview.h"
++#include <cairo.h>
++#include <linux/input-event-codes.h>
++#include <math.h>
++#include <pango/pangocairo.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <wlr/render/pass.h>
++#include <wlr/render/wlr_renderer.h>
++#include <wlr/render/wlr_texture.h>
++#include <wlr/types/wlr_buffer.h>
++#include <wlr/types/wlr_cursor.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/types/wlr_scene.h>
++#include <wlr/util/log.h>
++#include <wlr/util/transform.h>
++#include "anim.h"
++#include "buffer.h"
++#include "common/mem.h"
++#include "config/rcxml.h"
++#include "input/cursor.h"
++#include "labwc.h"
++#include "output.h"
++#include "ssd.h"
++#include "view.h"
++#include "workspaces.h"
++
++#define OVERVIEW_ENTER_DURATION_NS (220ULL * 1000ULL * 1000ULL)
++#define OVERVIEW_EXIT_DURATION_NS  (185ULL * 1000ULL * 1000ULL)
++#define OVERVIEW_MAX_ITEMS         64
++
++enum overview_phase {
++	OVERVIEW_INACTIVE = 0,
++	OVERVIEW_ENTERING,
++	OVERVIEW_OPEN,
++	OVERVIEW_EXITING,
++};
++
++struct overview_item {
++	struct view *view;
++	struct output *output;
++	struct wlr_box start_logical;
++	struct wlr_box target_logical;
++	struct wlr_box close_logical;
++	int row;
++	int col;
++	struct wlr_texture *label_tex;
++	int label_logical_w;
++	int label_logical_h;
++};
++
++static struct {
++	enum overview_phase phase;
++	uint64_t start_ns;
++	uint64_t duration_ns;
++	float start_progress;
++	bool dirty;
++
++	struct overview_item items[OVERVIEW_MAX_ITEMS];
++	int n_items;
++	int hovered_idx;
++	bool hovered_close;
++	int selected_idx;
++
++	/* View to activate/unminimize once exit animation completes (NULL = cancel) */
++	struct view *pending_focus;
++	bool pending_switch;
++
++	/* Cached '×' close icon texture (rendered once per scale) */
++	struct wlr_texture *close_tex;
++	float close_tex_scale;
++} ov;
++
++static uint64_t
++monotonic_ns(void)
++{
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
++}
++
++static inline float
++clampf(float v, float lo, float hi)
++{
++	return v < lo ? lo : (v > hi ? hi : v);
++}
++
++static inline float
++ease_out_cubic(float t)
++{
++	t = clampf(t, 0.0f, 1.0f);
++	float inv = 1.0f - t;
++	return 1.0f - inv * inv * inv;
++}
++
++static inline float
++ease_in_out_cubic(float t)
++{
++	t = clampf(t, 0.0f, 1.0f);
++	if (t < 0.5f) {
++		return 4.0f * t * t * t;
++	}
++	float k = -2.0f * t + 2.0f;
++	return 1.0f - (k * k * k) * 0.5f;
++}
++
++static float
++overview_raw_progress(uint64_t now_ns)
++{
++	if (ov.phase == OVERVIEW_INACTIVE) {
++		return 0.0f;
++	}
++	if (ov.phase == OVERVIEW_OPEN) {
++		return 1.0f;
++	}
++	float frac = 1.0f;
++	if (ov.duration_ns > 0 && now_ns > ov.start_ns) {
++		frac = (float)(now_ns - ov.start_ns) / (float)ov.duration_ns;
++	} else if (now_ns <= ov.start_ns) {
++		frac = 0.0f;
++	}
++	frac = clampf(frac, 0.0f, 1.0f);
++	if (ov.phase == OVERVIEW_ENTERING) {
++		float e = ease_out_cubic(frac);
++		return ov.start_progress + (1.0f - ov.start_progress) * e;
++	}
++	float e = ease_in_out_cubic(frac);
++	return ov.start_progress * (1.0f - e);
++}
++
++static struct wlr_box
++logical_to_physical(struct wlr_box box, struct output *output)
++{
++	double lx = box.x;
++	double ly = box.y;
++	wlr_output_layout_output_coords(server.output_layout,
++		output->wlr_output, &lx, &ly);
++
++	float scale = output->wlr_output->scale;
++	struct wlr_box phys = {
++		.x = (int)floor(lx * scale + 0.5),
++		.y = (int)floor(ly * scale + 0.5),
++		.width = (int)floor(box.width * scale + 0.5),
++		.height = (int)floor(box.height * scale + 0.5),
++	};
++
++	int ow = output->wlr_output->width;
++	int oh = output->wlr_output->height;
++	wlr_output_transform_coords(output->wlr_output->transform, &ow, &oh);
++	wlr_box_transform(&phys, &phys,
++		wlr_output_transform_invert(output->wlr_output->transform), ow, oh);
++	return phys;
++}
++
++static void
++schedule_all_outputs(void)
++{
++	struct output *output;
++	wl_list_for_each(output, &server.outputs, link) {
++		if (output_is_usable(output)) {
++			wlr_output_schedule_frame(output->wlr_output);
++		}
++	}
++}
++
++static void
++refresh_all_view_visibility(void)
++{
++	struct view *view;
++	wl_list_for_each(view, &server.views, link) {
++		view_update_visibility(view);
++	}
++}
++
++static void
++update_direct_scanout(void)
++{
++	if (!server.scene) {
++		return;
++	}
++	bool busy = (ov.phase != OVERVIEW_INACTIVE) || anim_is_active_any();
++	server.scene->WLR_PRIVATE.direct_scanout = busy ? false : server.direct_scanout_enabled;
++}
++
++static void
++clear_item_textures(void)
++{
++	for (int i = 0; i < ov.n_items; i++) {
++		if (ov.items[i].label_tex) {
++			wlr_texture_destroy(ov.items[i].label_tex);
++			ov.items[i].label_tex = NULL;
++		}
++	}
++}
++
++static void
++ensure_close_icon_texture(float scale)
++{
++	if (scale < 0.5f) {
++		scale = 1.0f;
++	}
++	if (ov.close_tex && fabsf(ov.close_tex_scale - scale) < 0.01f) {
++		return;
++	}
++	if (ov.close_tex) {
++		wlr_texture_destroy(ov.close_tex);
++		ov.close_tex = NULL;
++	}
++
++	const int sz = 24;
++	struct lab_data_buffer *buf = buffer_create_cairo(sz, sz, scale);
++	if (!buf) {
++		return;
++	}
++	cairo_t *cr = cairo_create(buf->surface);
++	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
++	cairo_paint(cr);
++	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++
++	cairo_set_source_rgba(cr, 0.933, 0.941, 0.961, 0.95);
++	cairo_set_line_width(cr, 1.85);
++	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
++	double m = 7.5;
++	cairo_move_to(cr, m, m);
++	cairo_line_to(cr, sz - m, sz - m);
++	cairo_move_to(cr, sz - m, m);
++	cairo_line_to(cr, m, sz - m);
++	cairo_stroke(cr);
++	cairo_destroy(cr);
++
++	ov.close_tex = wlr_texture_from_buffer(server.renderer, &buf->base);
++	ov.close_tex_scale = scale;
++	wlr_buffer_drop(&buf->base);
++}
++
++static void
++build_item_label_texture(struct overview_item *it)
++{
++	if (it->label_tex) {
++		wlr_texture_destroy(it->label_tex);
++		it->label_tex = NULL;
++	}
++	if (!it->view || !output_is_usable(it->output)) {
++		return;
++	}
++
++	float scale = it->output->wlr_output->scale;
++	if (scale < 0.5f) {
++		scale = 1.0f;
++	}
++
++	const char *title = (it->view->title && it->view->title[0]) ?
++		it->view->title : (it->view->app_id && it->view->app_id[0] ?
++		it->view->app_id : "Window");
++
++	char label[160];
++	if (it->view->minimized) {
++		snprintf(label, sizeof(label), "%s  (minimized)", title);
++	} else {
++		snprintf(label, sizeof(label), "%s", title);
++	}
++
++	int max_w = it->target_logical.width - 12;
++	if (max_w < 120) {
++		max_w = 120;
++	}
++	if (max_w > 340) {
++		max_w = 340;
++	}
++
++	/* Measure text with Pango */
++	cairo_surface_t *tmp_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
++	cairo_t *tmp_cr = cairo_create(tmp_surf);
++	PangoLayout *layout = pango_cairo_create_layout(tmp_cr);
++	PangoFontDescription *desc = pango_font_description_from_string("Inter Medium 10");
++	pango_layout_set_font_description(layout, desc);
++	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
++	pango_layout_set_width(layout, (max_w - 22) * PANGO_SCALE);
++	pango_layout_set_text(layout, label, -1);
++
++	int tw = 0, th = 0;
++	pango_layout_get_pixel_size(layout, &tw, &th);
++	g_object_unref(layout);
++	cairo_destroy(tmp_cr);
++	cairo_surface_destroy(tmp_surf);
++
++	int lw = tw + 22;
++	if (lw > max_w) {
++		lw = max_w;
++	}
++	if (lw < 48) {
++		lw = 48;
++	}
++	int lh = th + 10;
++	if (lh < 24) {
++		lh = 24;
++	}
++
++	struct lab_data_buffer *buf = buffer_create_cairo(lw, lh, scale);
++	if (!buf) {
++		pango_font_description_free(desc);
++		return;
++	}
++	cairo_t *cr = cairo_create(buf->surface);
++	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
++	cairo_paint(cr);
++	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++
++	layout = pango_cairo_create_layout(cr);
++	pango_layout_set_font_description(layout, desc);
++	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
++	pango_layout_set_width(layout, (lw - 22) * PANGO_SCALE);
++	pango_layout_set_text(layout, label, -1);
++
++	int tx = (lw - tw) / 2;
++	if (tx < 11) {
++		tx = 11;
++	}
++	int ty = (lh - th) / 2;
++	cairo_move_to(cr, tx, ty);
++	cairo_set_source_rgba(cr, 0.933, 0.941, 0.961, it->view->minimized ? 0.72 : 0.95);
++	pango_cairo_show_layout(cr, layout);
++
++	g_object_unref(layout);
++	pango_font_description_free(desc);
++	cairo_destroy(cr);
++
++	it->label_tex = wlr_texture_from_buffer(server.renderer, &buf->base);
++	it->label_logical_w = lw;
++	it->label_logical_h = lh;
++	wlr_buffer_drop(&buf->base);
++}
++
++/*
++ * Aspect-ratio-preserving Mission Control grid layout per output.
++ * Evaluates all row counts 1..count and selects the grid maximizing total
++ * rendered window area while capping per-window scale <= 0.88.
++ */
++static void
++layout_output_items(struct output *output, int *indices, int count)
++{
++	if (count <= 0 || !output_is_usable(output)) {
++		return;
++	}
++
++	struct wlr_box usable = output_usable_area_in_layout_coords(output);
++	int pad_x = 56;
++	int pad_top = 42;
++	int pad_bot = 52;
++	int gap_x = 30;
++	int gap_y = 46; /* extra room for crisp title pill under each card */
++
++	int avail_w = usable.width - pad_x * 2;
++	int avail_h = usable.height - pad_top - pad_bot;
++	if (avail_w < 160) {
++		avail_w = usable.width;
++		pad_x = 8;
++	}
++	if (avail_h < 120) {
++		avail_h = usable.height;
++		pad_top = 8;
++		pad_bot = 8;
++	}
++
++	int best_rows = 1;
++	double best_area = -1.0;
++
++	for (int rows = 1; rows <= count; rows++) {
++		int cols = (count + rows - 1) / rows;
++		double cell_w = (double)(avail_w - gap_x * (cols - 1)) / (double)cols;
++		double cell_h = (double)(avail_h - gap_y * (rows - 1)) / (double)rows;
++		if (cell_w < 40.0 || cell_h < 40.0) {
++			continue;
++		}
++		double total_area = 0.0;
++		for (int k = 0; k < count; k++) {
++			struct overview_item *it = &ov.items[indices[k]];
++			struct wlr_box ext = it->view->minimized && !wlr_box_empty(&it->view->snapshot_geo)
++				? it->view->snapshot_geo : ssd_max_extents(it->view);
++			double vw = ext.width > 0 ? (double)ext.width : 640.0;
++			double vh = ext.height > 0 ? (double)ext.height : 480.0;
++			double sc = fmin(cell_w / vw, cell_h / vh);
++			if (sc > 0.88) {
++				sc = 0.88;
++			}
++			total_area += (vw * sc) * (vh * sc);
++		}
++		if (total_area > best_area) {
++			best_area = total_area;
++			best_rows = rows;
++		}
++	}
++
++	int rows = best_rows;
++	int cols = (count + rows - 1) / rows;
++	double cell_w = (double)(avail_w - gap_x * (cols - 1)) / (double)cols;
++	double cell_h = (double)(avail_h - gap_y * (rows - 1)) / (double)rows;
++
++	int grid_h = (int)llround(rows * cell_h + (rows - 1) * gap_y);
++	int origin_y = usable.y + pad_top + (avail_h - grid_h) / 2;
++
++	int idx = 0;
++	for (int r = 0; r < rows && idx < count; r++) {
++		int remaining = count - idx;
++		int row_cols = remaining < cols ? remaining : cols;
++		double row_w = row_cols * cell_w + (row_cols - 1) * gap_x;
++		double row_x0 = (double)(usable.x + pad_x) + ((double)avail_w - row_w) * 0.5;
++		double cell_y = (double)origin_y + r * (cell_h + gap_y);
++
++		for (int c = 0; c < row_cols; c++, idx++) {
++			struct overview_item *it = &ov.items[indices[idx]];
++			struct wlr_box ext = it->view->minimized && !wlr_box_empty(&it->view->snapshot_geo)
++				? it->view->snapshot_geo : ssd_max_extents(it->view);
++			double vw = ext.width > 0 ? (double)ext.width : 640.0;
++			double vh = ext.height > 0 ? (double)ext.height : 480.0;
++			double sc = fmin(cell_w / vw, cell_h / vh);
++			if (sc > 0.88) {
++				sc = 0.88;
++			}
++			int cw = (int)llround(vw * sc);
++			int ch = (int)llround(vh * sc);
++			if (cw < 80) {
++				cw = 80;
++			}
++			if (ch < 60) {
++				ch = 60;
++			}
++			double cx = row_x0 + c * (cell_w + gap_x) + (cell_w - cw) * 0.5;
++			double cy = cell_y + (cell_h - ch) * 0.5;
++
++			it->row = r;
++			it->col = c;
++			it->target_logical = (struct wlr_box){
++				.x = (int)llround(cx),
++				.y = (int)llround(cy),
++				.width = cw,
++				.height = ch,
++			};
++			it->close_logical = (struct wlr_box){
++				.x = it->target_logical.x + it->target_logical.width - 14,
++				.y = it->target_logical.y - 10,
++				.width = 24,
++				.height = 24,
++			};
++			build_item_label_texture(it);
++		}
++	}
++}
++
++static bool
++collect_and_layout_items(void)
++{
++	clear_item_textures();
++	ov.n_items = 0;
++
++	struct view *view;
++	wl_list_for_each(view, &server.views, link) {
++		if (ov.n_items >= OVERVIEW_MAX_ITEMS) {
++			break;
++		}
++		if (!view->mapped || !output_is_usable(view->output)) {
++			continue;
++		}
++		if (!view->visible_on_all_workspaces
++				&& view->workspace != server.workspaces.current) {
++			continue;
++		}
++		if (!view_is_focusable(view)) {
++			continue;
++		}
++
++		struct overview_item *it = &ov.items[ov.n_items++];
++		memset(it, 0, sizeof(*it));
++		it->view = view;
++		it->output = view->output;
++		if (view->minimized) {
++			it->start_logical = anim_get_minimize_target(view);
++		} else {
++			it->start_logical = ssd_max_extents(view);
++		}
++	}
++
++	if (ov.n_items == 0) {
++		return false;
++	}
++
++	struct output *output;
++	wl_list_for_each(output, &server.outputs, link) {
++		if (!output_is_usable(output)) {
++			continue;
++		}
++		int indices[OVERVIEW_MAX_ITEMS];
++		int count = 0;
++		for (int i = 0; i < ov.n_items; i++) {
++			if (ov.items[i].output == output) {
++				indices[count++] = i;
++			}
++		}
++		if (count > 0) {
++			layout_output_items(output, indices, count);
++		}
++	}
++
++	return true;
++}
++
++static void
++update_hover_from_cursor(double lx, double ly)
++{
++	int new_hov = -1;
++	bool new_close = false;
++	int ix = (int)floor(lx);
++	int iy = (int)floor(ly);
++
++	/* Check close button on currently hovered card first (extends slightly outside card) */
++	if (ov.hovered_idx >= 0 && ov.hovered_idx < ov.n_items) {
++		if (wlr_box_contains_point(&ov.items[ov.hovered_idx].close_logical, ix, iy)) {
++			new_hov = ov.hovered_idx;
++			new_close = true;
++		}
++	}
++
++	if (new_hov < 0) {
++		for (int i = 0; i < ov.n_items; i++) {
++			if (wlr_box_contains_point(&ov.items[i].close_logical, ix, iy)) {
++				new_hov = i;
++				new_close = true;
++				break;
++			}
++			if (wlr_box_contains_point(&ov.items[i].target_logical, ix, iy)) {
++				new_hov = i;
++				new_close = false;
++				break;
++			}
++		}
++	}
++
++	if (new_hov != ov.hovered_idx || new_close != ov.hovered_close) {
++		ov.hovered_idx = new_hov;
++		ov.hovered_close = new_close;
++		if (new_hov >= 0) {
++			ov.selected_idx = new_hov;
++		}
++		ov.dirty = true;
++		schedule_all_outputs();
++	}
++}
++
++static void
++start_exit(struct view *focus_view, bool switch_focus)
++{
++	if (ov.phase == OVERVIEW_INACTIVE || ov.phase == OVERVIEW_EXITING) {
++		return;
++	}
++	uint64_t now = monotonic_ns();
++	float cur = overview_raw_progress(now);
++
++	/* If user picked a minimized window, animate it straight to its open desktop rect */
++	if (switch_focus && focus_view && focus_view->minimized) {
++		for (int i = 0; i < ov.n_items; i++) {
++			if (ov.items[i].view == focus_view) {
++				struct wlr_box open_geo = !wlr_box_empty(&focus_view->snapshot_geo)
++					? focus_view->snapshot_geo : ssd_max_extents(focus_view);
++				if (!wlr_box_empty(&open_geo)) {
++					ov.items[i].start_logical = open_geo;
++				}
++				break;
++			}
++		}
++	}
++
++	ov.phase = OVERVIEW_EXITING;
++	ov.start_progress = cur;
++	ov.start_ns = now;
++	ov.duration_ns = (uint64_t)(OVERVIEW_EXIT_DURATION_NS * fmaxf(cur, 0.15f));
++	ov.pending_focus = focus_view;
++	ov.pending_switch = switch_focus;
++	ov.dirty = true;
++	schedule_all_outputs();
++}
++
++static void
++finish_exit(void)
++{
++	struct view *target = ov.pending_focus;
++	bool do_switch = ov.pending_switch;
++
++	ov.phase = OVERVIEW_INACTIVE;
++	ov.pending_focus = NULL;
++	ov.pending_switch = false;
++	ov.hovered_idx = -1;
++	ov.hovered_close = false;
++	ov.selected_idx = -1;
++	ov.dirty = false;
++	clear_item_textures();
++	ov.n_items = 0;
++
++	if (server.input_mode == LAB_INPUT_STATE_OVERVIEW) {
++		seat_focus_override_end(&server.seat, /*restore_focus*/ !do_switch);
++	}
++
++	refresh_all_view_visibility();
++	update_direct_scanout();
++	cursor_update_focus();
++
++	if (do_switch && target) {
++		if (target->minimized) {
++			/* Window already smoothly animated to its open rect; unminimize directly */
++			target->minimized = false;
++			if (target->impl->minimize) {
++				target->impl->minimize(target, false);
++			}
++			wl_signal_emit_mutable(&target->events.minimized, NULL);
++			target->anim_hidden = false;
++			view_update_visibility(target);
++			anim_free_view_snapshot(target);
++		}
++		desktop_focus_view(target, /*raise*/ true);
++	}
++
++	schedule_all_outputs();
++}
++
++void
++overview_init(void)
++{
++	memset(&ov, 0, sizeof(ov));
++	ov.hovered_idx = -1;
++	ov.selected_idx = -1;
++}
++
++void
++overview_finish(void)
++{
++	clear_item_textures();
++	if (ov.close_tex) {
++		wlr_texture_destroy(ov.close_tex);
++		ov.close_tex = NULL;
++	}
++	ov.phase = OVERVIEW_INACTIVE;
++	ov.n_items = 0;
++}
++
++void
++overview_begin(void)
++{
++	if (ov.phase != OVERVIEW_INACTIVE) {
++		return;
++	}
++	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
++		return;
++	}
++	if (!collect_and_layout_items()) {
++		return;
++	}
++
++	ov.phase = OVERVIEW_ENTERING;
++	ov.start_progress = 0.0f;
++	ov.start_ns = monotonic_ns();
++	ov.duration_ns = OVERVIEW_ENTER_DURATION_NS;
++	ov.dirty = true;
++	ov.hovered_idx = -1;
++	ov.hovered_close = false;
++	ov.selected_idx = 0;
++	for (int i = 0; i < ov.n_items; i++) {
++		if (ov.items[i].view == server.active_view) {
++			ov.selected_idx = i;
++			break;
++		}
++	}
++
++	seat_focus_override_begin(&server.seat,
++		LAB_INPUT_STATE_OVERVIEW, LAB_CURSOR_DEFAULT);
++	refresh_all_view_visibility();
++	update_direct_scanout();
++	update_hover_from_cursor(server.seat.cursor->x, server.seat.cursor->y);
++	schedule_all_outputs();
++}
++
++void
++overview_cancel(void)
++{
++	if (ov.phase == OVERVIEW_INACTIVE) {
++		return;
++	}
++	start_exit(NULL, false);
++}
++
++void
++overview_toggle(void)
++{
++	if (ov.phase == OVERVIEW_INACTIVE) {
++		overview_begin();
++	} else if (ov.phase == OVERVIEW_ENTERING || ov.phase == OVERVIEW_OPEN) {
++		overview_cancel();
++	}
++}
++
++bool
++overview_is_active(void)
++{
++	return ov.phase != OVERVIEW_INACTIVE;
++}
++
++bool
++overview_hides_views(void)
++{
++	return ov.phase != OVERVIEW_INACTIVE;
++}
++
++bool
++overview_needs_frame(struct output *output)
++{
++	(void)output;
++	if (ov.phase == OVERVIEW_INACTIVE) {
++		return false;
++	}
++	if (ov.phase == OVERVIEW_ENTERING || ov.phase == OVERVIEW_EXITING) {
++		return true;
++	}
++	return ov.dirty;
++}
++
++void
++overview_on_cursor_motion(double lx, double ly)
++{
++	if (ov.phase != OVERVIEW_ENTERING && ov.phase != OVERVIEW_OPEN) {
++		return;
++	}
++	update_hover_from_cursor(lx, ly);
++}
++
++void
++overview_on_cursor_button(uint32_t button, bool pressed)
++{
++	if (ov.phase != OVERVIEW_ENTERING && ov.phase != OVERVIEW_OPEN) {
++		return;
++	}
++	if (pressed) {
++		return;
++	}
++
++	update_hover_from_cursor(server.seat.cursor->x, server.seat.cursor->y);
++
++	if (button == BTN_RIGHT) {
++		overview_cancel();
++		return;
++	}
++
++	if (button == BTN_MIDDLE) {
++		if (ov.hovered_idx >= 0 && ov.hovered_idx < ov.n_items) {
++			view_close(ov.items[ov.hovered_idx].view);
++		}
++		return;
++	}
++
++	if (button == BTN_LEFT) {
++		if (ov.hovered_idx >= 0 && ov.hovered_idx < ov.n_items) {
++			struct view *v = ov.items[ov.hovered_idx].view;
++			if (ov.hovered_close) {
++				view_close(v);
++			} else {
++				start_exit(v, true);
++			}
++		} else {
++			overview_cancel();
++		}
++	}
++}
++
++bool
++overview_on_key(xkb_keysym_t sym)
++{
++	if (ov.phase != OVERVIEW_ENTERING && ov.phase != OVERVIEW_OPEN) {
++		return false;
++	}
++
++	switch (sym) {
++	case XKB_KEY_Escape:
++		overview_cancel();
++		return true;
++	case XKB_KEY_Return:
++	case XKB_KEY_KP_Enter:
++	case XKB_KEY_space:
++		if (ov.selected_idx >= 0 && ov.selected_idx < ov.n_items) {
++			start_exit(ov.items[ov.selected_idx].view, true);
++		} else {
++			overview_cancel();
++		}
++		return true;
++	case XKB_KEY_Right:
++	case XKB_KEY_Tab:
++		if (ov.n_items > 0) {
++			ov.selected_idx = (ov.selected_idx + 1) % ov.n_items;
++			ov.hovered_idx = ov.selected_idx;
++			ov.hovered_close = false;
++			ov.dirty = true;
++			schedule_all_outputs();
++		}
++		return true;
++	case XKB_KEY_Left:
++	case XKB_KEY_ISO_Left_Tab:
++		if (ov.n_items > 0) {
++			ov.selected_idx = (ov.selected_idx - 1 + ov.n_items) % ov.n_items;
++			ov.hovered_idx = ov.selected_idx;
++			ov.hovered_close = false;
++			ov.dirty = true;
++			schedule_all_outputs();
++		}
++		return true;
++	case XKB_KEY_Down:
++	case XKB_KEY_Up:
++		if (ov.n_items > 1 && ov.selected_idx >= 0) {
++			int cur = ov.selected_idx;
++			int dir = (sym == XKB_KEY_Down) ? 1 : -1;
++			int target_row = ov.items[cur].row + dir;
++			int best = -1;
++			int best_dist = 999999;
++			int cx = ov.items[cur].target_logical.x + ov.items[cur].target_logical.width / 2;
++			for (int i = 0; i < ov.n_items; i++) {
++				if (ov.items[i].row == target_row) {
++					int icx = ov.items[i].target_logical.x + ov.items[i].target_logical.width / 2;
++					int d = abs(icx - cx);
++					if (d < best_dist) {
++						best_dist = d;
++						best = i;
++					}
++				}
++			}
++			if (best >= 0) {
++				ov.selected_idx = best;
++				ov.hovered_idx = best;
++				ov.hovered_close = false;
++				ov.dirty = true;
++				schedule_all_outputs();
++			}
++		}
++		return true;
++	default:
++		return true;
++	}
++}
++
++void
++overview_on_view_destroy(struct view *view)
++{
++	if (!view || ov.phase == OVERVIEW_INACTIVE) {
++		return;
++	}
++	if (ov.pending_focus == view) {
++		ov.pending_focus = NULL;
++		ov.pending_switch = false;
++	}
++
++	bool found = false;
++	for (int i = 0; i < ov.n_items; i++) {
++		if (ov.items[i].view == view) {
++			found = true;
++			break;
++		}
++	}
++	if (!found) {
++		return;
++	}
++
++	if (!collect_and_layout_items()) {
++		finish_exit();
++		return;
++	}
++	if (ov.selected_idx >= ov.n_items) {
++		ov.selected_idx = ov.n_items - 1;
++	}
++	if (ov.hovered_idx >= ov.n_items) {
++		ov.hovered_idx = -1;
++	}
++	ov.hovered_close = false;
++	ov.dirty = true;
++	update_hover_from_cursor(server.seat.cursor->x, server.seat.cursor->y);
++	schedule_all_outputs();
++}
++
++static struct wlr_box
++lerp_box(struct wlr_box a, struct wlr_box b, float t)
++{
++	return (struct wlr_box){
++		.x = (int)llroundf(a.x + (b.x - a.x) * t),
++		.y = (int)llroundf(a.y + (b.y - a.y) * t),
++		.width = (int)llroundf(a.width + (b.width - a.width) * t),
++		.height = (int)llroundf(a.height + (b.height - a.height) * t),
++	};
++}
++
++static void
++draw_card(struct wlr_render_pass *pass, struct output *output,
++		const struct overview_item *it, int idx, float progress,
++		const pixman_region32_t *clip)
++{
++	float scale = output->wlr_output->scale;
++	if (scale < 0.5f) {
++		scale = 1.0f;
++	}
++
++	bool is_active_card = (idx == ov.hovered_idx || idx == ov.selected_idx);
++	struct wlr_box logical = lerp_box(it->start_logical, it->target_logical, progress);
++
++	/* Subtle hover lift when settled in grid */
++	if (is_active_card && progress > 0.7f) {
++		float lift = (progress - 0.7f) / 0.3f;
++		int pad = (int)llroundf(4.0f * lift);
++		logical.x -= pad;
++		logical.y -= pad;
++		logical.width += pad * 2;
++		logical.height += pad * 2;
++	}
++
++	if (logical.width < 4 || logical.height < 4) {
++		return;
++	}
++
++	struct wlr_box phys = logical_to_physical(logical, output);
++	float cr = 12.0f * scale;
++	if (cr > phys.width * 0.4f) {
++		cr = phys.width * 0.4f;
++	}
++	if (cr > phys.height * 0.4f) {
++		cr = phys.height * 0.4f;
++	}
++
++	/* Soft two-layer Obsidian drop shadow */
++	float shadow_p = progress;
++	if (shadow_p > 0.05f) {
++		int s1_pad = (int)llroundf(14.0f * scale);
++		int s1_dy = (int)llroundf(10.0f * scale);
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = {
++				.x = phys.x - s1_pad,
++				.y = phys.y - s1_pad / 2 + s1_dy,
++				.width = phys.width + s1_pad * 2,
++				.height = phys.height + s1_pad,
++			},
++			.color = { 0.0f, 0.0f, 0.0f, 0.20f * shadow_p },
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr + 8.0f * scale,
++			.corner_mask = WLR_CORNER_ALL,
++		});
++
++		int s2_pad = (int)llroundf(6.0f * scale);
++		int s2_dy = (int)llroundf(4.0f * scale);
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = {
++				.x = phys.x - s2_pad,
++				.y = phys.y - s2_pad / 2 + s2_dy,
++				.width = phys.width + s2_pad * 2,
++				.height = phys.height + s2_pad,
++			},
++			.color = { 0.0f, 0.0f, 0.0f, 0.28f * shadow_p },
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr + 3.0f * scale,
++			.corner_mask = WLR_CORNER_ALL,
++		});
++	}
++
++	/* Window live content (or cached GPU snapshot for minimized windows) */
++	float card_alpha = it->view->minimized ? (0.45f + 0.50f * progress) : 1.0f;
++	if (it->view->minimized && it->view->snapshot_tex) {
++		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
++			.texture = it->view->snapshot_tex,
++			.dst_box = phys,
++			.clip = clip,
++			.alpha = &card_alpha,
++			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr,
++			.corner_mask = WLR_CORNER_ALL,
++			.corner_box = phys,
++		});
++	} else if (!it->view->minimized && it->view->scene_tree) {
++		struct wlr_box extents = ssd_max_extents(it->view);
++		wlr_scene_node_render_subtree(
++			&it->view->scene_tree->node,
++			ssd_get_shadow_node(it->view->ssd),
++			server.renderer,
++			pass,
++			extents,
++			phys,
++			card_alpha,
++			cr,
++			WLR_CORNER_ALL);
++	} else {
++		/* Fallback Obsidian card if minimized before first capture */
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = phys,
++			.color = {
++				0.082f * card_alpha,
++				0.090f * card_alpha,
++				0.118f * card_alpha,
++				0.92f * card_alpha,
++			},
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr,
++			.corner_mask = WLR_CORNER_ALL,
++		});
++	}
++
++	/* Crisp hairline border (Iris #8b88f9 ring on hover/selected card) */
++	float ring_alpha = is_active_card ? (0.96f * progress) : (0.50f * progress);
++	if (ring_alpha > 0.02f) {
++		float bw = is_active_card ? fmaxf(2.0f, 2.25f * scale) : fmaxf(1.0f, 1.0f * scale);
++		struct wlr_render_color col = is_active_card
++			? (struct wlr_render_color){
++				0.545f * ring_alpha,
++				0.533f * ring_alpha,
++				0.976f * ring_alpha,
++				ring_alpha,
++			}
++			: (struct wlr_render_color){
++				0.34f * ring_alpha,
++				0.36f * ring_alpha,
++				0.44f * ring_alpha,
++				ring_alpha,
++			};
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = phys,
++			.color = col,
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr,
++			.corner_mask = WLR_CORNER_ALL,
++			.border_width = bw,
++		});
++	}
++
++	/* Title pill below card (fades in during second half of enter animation) */
++	float label_alpha = clampf((progress - 0.45f) / 0.55f, 0.0f, 1.0f);
++	if (label_alpha > 0.02f && it->label_tex) {
++		struct wlr_box pill_log = {
++			.x = logical.x + (logical.width - it->label_logical_w) / 2,
++			.y = logical.y + logical.height + 10,
++			.width = it->label_logical_w,
++			.height = it->label_logical_h,
++		};
++		struct wlr_box pill_phys = logical_to_physical(pill_log, output);
++		float pcr = 9.0f * scale;
++
++		/* Obsidian pill background */
++		float bg_a = (is_active_card ? 0.92f : 0.78f) * label_alpha;
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = pill_phys,
++			.color = {
++				(is_active_card ? 0.125f : 0.082f) * bg_a,
++				(is_active_card ? 0.137f : 0.090f) * bg_a,
++				(is_active_card ? 0.184f : 0.118f) * bg_a,
++				bg_a,
++			},
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = pcr,
++			.corner_mask = WLR_CORNER_ALL,
++		});
++
++		/* Subtle pill rim */
++		float rim_a = (is_active_card ? 0.65f : 0.25f) * label_alpha;
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = pill_phys,
++			.color = is_active_card
++				? (struct wlr_render_color){ 0.545f * rim_a, 0.533f * rim_a, 0.976f * rim_a, rim_a }
++				: (struct wlr_render_color){ 0.45f * rim_a, 0.48f * rim_a, 0.56f * rim_a, rim_a },
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = pcr,
++			.corner_mask = WLR_CORNER_ALL,
++			.border_width = fmaxf(1.0f, 1.0f * scale),
++		});
++
++		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
++			.texture = it->label_tex,
++			.dst_box = pill_phys,
++			.clip = clip,
++			.alpha = &label_alpha,
++			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++		});
++	}
++
++	/* Close '×' badge on hovered card (Rose #f56982 on hover) */
++	if (idx == ov.hovered_idx && progress > 0.70f) {
++		float ca = clampf((progress - 0.70f) / 0.30f, 0.0f, 1.0f);
++		ensure_close_icon_texture(scale);
++		struct wlr_box cb_phys = logical_to_physical(it->close_logical, output);
++		float cb_r = cb_phys.width * 0.5f;
++
++		struct wlr_render_color cbg = ov.hovered_close
++			? (struct wlr_render_color){ 0.961f * ca, 0.412f * ca, 0.510f * ca, ca }
++			: (struct wlr_render_color){ 0.114f * 0.94f * ca, 0.125f * 0.94f * ca, 0.161f * 0.94f * ca, 0.94f * ca };
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = cb_phys,
++			.color = cbg,
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cb_r,
++			.corner_mask = WLR_CORNER_ALL,
++		});
++
++		float cb_rim_a = 0.45f * ca;
++		wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++			.box = cb_phys,
++			.color = { 0.85f * cb_rim_a, 0.87f * cb_rim_a, 0.94f * cb_rim_a, cb_rim_a },
++			.clip = clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cb_r,
++			.corner_mask = WLR_CORNER_ALL,
++			.border_width = fmaxf(1.0f, 1.0f * scale),
++		});
++
++		if (ov.close_tex) {
++			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
++				.texture = ov.close_tex,
++				.dst_box = cb_phys,
++				.clip = clip,
++				.alpha = &ca,
++				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
++				.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			});
++		}
++	}
++}
++
++void
++overview_draw(struct output *output, struct wlr_buffer *output_buffer,
++		struct wlr_box *damage)
++{
++	if (ov.phase == OVERVIEW_INACTIVE || !output || !output_buffer) {
++		return;
++	}
++
++	uint64_t now = monotonic_ns();
++	float progress = overview_raw_progress(now);
++
++	bool animating = (ov.phase == OVERVIEW_ENTERING || ov.phase == OVERVIEW_EXITING);
++	bool finish_enter = (ov.phase == OVERVIEW_ENTERING && progress >= 0.999f);
++	bool finish_exit_now = (ov.phase == OVERVIEW_EXITING && progress <= 0.001f);
++
++	struct wlr_box usable_log = output_usable_area_in_layout_coords(output);
++	struct wlr_box usable_phys = logical_to_physical(usable_log, output);
++	struct wlr_box out_box = {
++		.width = output_buffer->width,
++		.height = output_buffer->height,
++	};
++	wlr_box_intersection(&usable_phys, &usable_phys, &out_box);
++
++	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(
++		server.renderer, output_buffer, NULL);
++	if (pass) {
++		pixman_region32_t clip;
++		pixman_region32_init_rect(&clip,
++			usable_phys.x, usable_phys.y, usable_phys.width, usable_phys.height);
++
++		/* Smooth Obsidian veil over wallpaper (leaving ferrite-bar untouched!) */
++		float dim_a = 0.56f * progress;
++		if (dim_a > 0.005f) {
++			wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++				.box = usable_phys,
++				.color = {
++					0.035f * dim_a,
++					0.040f * dim_a,
++					0.058f * dim_a,
++					dim_a,
++				},
++				.clip = &clip,
++				.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			});
++		}
++
++		/* Draw non-focused cards first, then hovered/selected card on top */
++		int top_idx = -1;
++		if (ov.phase == OVERVIEW_EXITING && ov.pending_focus) {
++			for (int i = 0; i < ov.n_items; i++) {
++				if (ov.items[i].view == ov.pending_focus) {
++					top_idx = i;
++					break;
++				}
++			}
++		} else if (ov.hovered_idx >= 0 && ov.hovered_idx < ov.n_items) {
++			top_idx = ov.hovered_idx;
++		} else if (ov.selected_idx >= 0 && ov.selected_idx < ov.n_items) {
++			top_idx = ov.selected_idx;
++		}
++
++		for (int i = 0; i < ov.n_items; i++) {
++			if (i == top_idx || ov.items[i].output != output) {
++				continue;
++			}
++			draw_card(pass, output, &ov.items[i], i, progress, &clip);
++		}
++		if (top_idx >= 0 && ov.items[top_idx].output == output) {
++			draw_card(pass, output, &ov.items[top_idx], top_idx, progress, &clip);
++		}
++
++		pixman_region32_fini(&clip);
++		wlr_render_pass_submit(pass);
++	}
++
++	if (damage) {
++		if (wlr_box_empty(damage)) {
++			*damage = usable_phys;
++		} else {
++			int x1 = damage->x < usable_phys.x ? damage->x : usable_phys.x;
++			int y1 = damage->y < usable_phys.y ? damage->y : usable_phys.y;
++			int x2 = (damage->x + damage->width) > (usable_phys.x + usable_phys.width)
++				? (damage->x + damage->width) : (usable_phys.x + usable_phys.width);
++			int y2 = (damage->y + damage->height) > (usable_phys.y + usable_phys.height)
++				? (damage->y + damage->height) : (usable_phys.y + usable_phys.height);
++			*damage = (struct wlr_box){ x1, y1, x2 - x1, y2 - y1 };
++		}
++	}
++
++	ov.dirty = false;
++
++	if (finish_enter) {
++		ov.phase = OVERVIEW_OPEN;
++	} else if (finish_exit_now) {
++		finish_exit();
++	} else if (animating) {
++		wlr_output_schedule_frame(output->wlr_output);
++	}
++}
+diff --git a/src/server.c b/src/server.c
+index e1a91ec..c25edd7 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -64,7 +64,9 @@
+ #include "input/keyboard.h"
+ #include "labwc.h"
+ #include "layers.h"
++#include "anim.h"
+ #include "magnifier.h"
++#include "overview.h"
+ #include "menu/menu.h"
+ #include "output.h"
+ #include "output-virtual.h"
+@@ -692,6 +694,8 @@ server_init(void)
+ 	server.cycle_preview_tree = lab_wlr_scene_tree_create(&server.scene->tree);
+ 
+ 	workspaces_init();
++	anim_init();
++	overview_init();
+ 
+ 	output_init();
+ 
+@@ -890,6 +894,8 @@ server_finish(void)
+ 	wl_display_destroy_clients(server.wl_display);
+ 
+ 	nag_finish();
++	overview_finish();
++	anim_finish();
+ 	seat_finish();
+ 	output_finish();
+ 	xdg_shell_finish();
+diff --git a/src/ssd/ssd.c b/src/ssd/ssd.c
+index 292a77e..24b6087 100644
+--- a/src/ssd/ssd.c
++++ b/src/ssd/ssd.c
+@@ -80,6 +80,15 @@ ssd_max_extents(struct view *view)
+ 	};
+ }
+ 
++struct wlr_scene_node *
++ssd_get_shadow_node(const struct ssd *ssd)
++{
++	if (!ssd || !ssd->shadow.tree) {
++		return NULL;
++	}
++	return &ssd->shadow.tree->node;
++}
++
+ /*
+  * Resizing and mouse contexts like 'Left', 'TLCorner', etc. in the vicinity of
+  * SSD borders, titlebars and extents can have effective "corner regions" that
+diff --git a/src/view.c b/src/view.c
+index cbdca49..05d3d4e 100644
+--- a/src/view.c
++++ b/src/view.c
+@@ -10,6 +10,7 @@
+ #include <wlr/types/wlr_security_context_v1.h>
+ #include <wlr/types/wlr_xdg_shell.h>
+ #include "action.h"
++#include "anim.h"
+ #include "buffer.h"
+ #include "common/box.h"
+ #include "common/list.h"
+@@ -23,6 +24,7 @@
+ #include "labwc.h"
+ #include "menu/menu.h"
+ #include "output.h"
++#include "overview.h"
+ #include "placement.h"
+ #include "regions.h"
+ #include "resize-indicator.h"
+@@ -815,6 +817,8 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
+ 		view->impl->minimize(view, minimized);
+ 	}
+ 
++	anim_start_minimize(view, minimized);
++
+ 	view->minimized = minimized;
+ 	wl_signal_emit_mutable(&view->events.minimized, NULL);
+ 	view_update_visibility(view);
+@@ -2472,7 +2476,8 @@ mappable_disconnect(struct mappable *mappable)
+ void
+ view_update_visibility(struct view *view)
+ {
+-	bool visible = view->mapped && !view->minimized;
++	bool visible = view->mapped && !view->minimized && !view->anim_hidden
++		&& !overview_hides_views();
+ 	if (visible == view->scene_tree->node.enabled) {
+ 		return;
+ 	}
+@@ -2592,6 +2597,8 @@ view_destroy(struct view *view)
+ 	assert(view);
+ 
+ 	wl_signal_emit_mutable(&view->events.destroy, NULL);
++	anim_on_view_destroy(view);
++	overview_on_view_destroy(view);
+ 	snap_constraints_invalidate(view);
+ 
+ 	if (view->mappable.connected) {

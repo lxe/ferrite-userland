@@ -1,0 +1,805 @@
+diff --git a/include/render/gles2.h b/include/render/gles2.h
+index e05882a..14d936e 100644
+--- a/include/render/gles2.h
++++ b/include/render/gles2.h
+@@ -41,6 +41,17 @@ struct wlr_gles2_tex_shader {
+ 	GLint pos_attrib;
+ };
+ 
++struct wlr_gles2_genie_shader {
++	GLuint program;
++	GLint proj;
++	GLint tex_proj;
++	GLint tex;
++	GLint alpha;
++	GLint pos_attrib;
++	GLint uv_attrib;
++	GLint strip_w_attrib;
++};
++
+ struct wlr_gles2_renderer {
+ 	struct wlr_renderer wlr_renderer;
+ 
+@@ -91,6 +102,9 @@ struct wlr_gles2_renderer {
+ 		struct wlr_gles2_tex_shader tex_rgba;
+ 		struct wlr_gles2_tex_shader tex_rgbx;
+ 		struct wlr_gles2_tex_shader tex_ext;
++		struct wlr_gles2_genie_shader genie_rgba;
++		struct wlr_gles2_genie_shader genie_rgbx;
++		struct wlr_gles2_genie_shader genie_ext;
+ 	} shaders;
+ 
+ 	struct wl_list buffers; // wlr_gles2_buffer.link
+diff --git a/include/wlr/render/pass.h b/include/wlr/render/pass.h
+index d152625..898ea5c 100644
+--- a/include/wlr/render/pass.h
++++ b/include/wlr/render/pass.h
+@@ -98,6 +98,20 @@ enum wlr_corner_location {
+ 	WLR_CORNER_ALL = WLR_CORNER_TOP | WLR_CORNER_BOTTOM,
+ };
+ 
++/**
++ * Optional macOS-style Genie (furl/unfurl) warp parameters in output buffer pixels.
++ */
++struct wlr_render_genie {
++	/* Full-open window rect in output buffer pixels */
++	struct wlr_box src_window;
++	/* Target dock / bar pill rect in output buffer pixels */
++	struct wlr_box dst_pill;
++	/* Animation progress in [0.0, 1.0]: 0.0 = full window, 1.0 = tucked into pill */
++	float progress;
++	/* Corner radius in output buffer pixels */
++	float corner_radius;
++};
++
+ struct wlr_render_texture_options {
+ 	/* Source texture */
+ 	struct wlr_texture *texture;
+@@ -142,6 +156,8 @@ struct wlr_render_texture_options {
+ 	uint8_t corner_mask;
+ 	/* Envelope box in output buffer coordinates; empty defaults to dst_box */
+ 	struct wlr_box corner_box;
++	/* Optional macOS-style genie furl/unfurl warp; NULL for normal quad rendering */
++	const struct wlr_render_genie *genie;
+ };
+ 
+ /**
+diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
+index ca70127..91223fc 100644
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -351,6 +351,21 @@ bool wlr_scene_node_coords(struct wlr_scene_node *node, int *lx, int *ly);
+  */
+ void wlr_scene_node_for_each_buffer(struct wlr_scene_node *node,
+ 	wlr_scene_buffer_iterator_func_t iterator, void *user_data);
++/**
++ * Render a scene-graph subtree (for example a window's scene_tree) directly
++ * into an arbitrary render pass, mapping logical coordinates `src_logical`
++ * into physical destination box `dst_phys`. `exclude` (if non-NULL) skips that
++ * node and its descendants.
++ */
++void wlr_scene_node_render_subtree(struct wlr_scene_node *root,
++	struct wlr_scene_node *exclude,
++	struct wlr_renderer *renderer,
++	struct wlr_render_pass *pass,
++	struct wlr_box src_logical,
++	struct wlr_box dst_phys,
++	float alpha,
++	float corner_radius_phys,
++	uint8_t corner_mask);
+ /**
+  * Find the topmost node in this scene-graph that contains the point at the
+  * given layout-local coordinates. (For surface nodes, this means accepting
+diff --git a/render/gles2/pass.c b/render/gles2/pass.c
+index 092b4ca..e5efe88 100644
+--- a/render/gles2/pass.c
++++ b/render/gles2/pass.c
+@@ -1,5 +1,6 @@
+ #include <stdlib.h>
+ #include <assert.h>
++#include <math.h>
+ #include <pixman.h>
+ #include <time.h>
+ #include <unistd.h>
+@@ -164,6 +165,179 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
+ 	}
+ }
+ 
++static inline float genie_clampf(float v, float lo, float hi) {
++	return v < lo ? lo : (v > hi ? hi : v);
++}
++
++static inline float genie_smootherstep(float x) {
++	x = genie_clampf(x, 0.0f, 1.0f);
++	return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
++}
++
++static inline float genie_ease_in_out_cubic(float x) {
++	x = genie_clampf(x, 0.0f, 1.0f);
++	if (x < 0.5f) {
++		return 4.0f * x * x * x;
++	}
++	float k = -2.0f * x + 2.0f;
++	return 1.0f - (k * k * k) * 0.5f;
++}
++
++static void render_genie_texture(struct wlr_gles2_render_pass *pass,
++		struct wlr_gles2_texture *texture,
++		const struct wlr_render_texture_options *options,
++		const struct wlr_fbox *src_fbox, float alpha) {
++	struct wlr_gles2_renderer *renderer = pass->buffer->renderer;
++	const struct wlr_render_genie *g = options->genie;
++
++	struct wlr_gles2_genie_shader *shader = NULL;
++	switch (texture->target) {
++	case GL_TEXTURE_2D:
++		shader = texture->has_alpha ?
++			&renderer->shaders.genie_rgba : &renderer->shaders.genie_rgbx;
++		break;
++	case GL_TEXTURE_EXTERNAL_OES:
++		assert(renderer->exts.OES_egl_image_external);
++		shader = &renderer->shaders.genie_ext;
++		break;
++	default:
++		return;
++	}
++
++	float wx = (float)g->src_window.x;
++	float wy = (float)g->src_window.y;
++	float ww = (float)g->src_window.width;
++	float wh = (float)g->src_window.height;
++	float dx = (float)g->dst_pill.x;
++	float dy = (float)g->dst_pill.y;
++	float dw = (float)g->dst_pill.width;
++	float dh = (float)g->dst_pill.height;
++	if (ww < 1.0f || wh < 1.0f) {
++		return;
++	}
++	if (dw < 4.0f) {
++		dw = 4.0f;
++	}
++
++	float t = genie_clampf(g->progress, 0.0f, 1.0f);
++	float p_pinch = genie_smootherstep(t / 0.46f);
++	float p_slide = genie_ease_in_out_cubic((t - 0.14f) / 0.86f);
++	float p_near = genie_ease_in_out_cubic(t / 0.68f);
++
++	bool to_bottom = (dy + dh * 0.5f) >= (wy + wh * 0.5f);
++
++	enum { GENIE_STRIPS = 36 };
++	struct genie_vert {
++		float x, y;
++		float u, v;
++		float strip_w;
++	} verts[(GENIE_STRIPS + 1) * 2];
++
++	float y_vis_top, y_vis_bot, v_start, v_end;
++	float y_corridor_start, y_corridor_end;
++
++	if (to_bottom) {
++		float y_dock = dy;
++		float y_top = wy + (y_dock - wy) * p_slide;
++		float y_bot_raw = (wy + wh) + ((y_dock + wh * 0.45f) - (wy + wh)) * p_near;
++		float y_bot = y_bot_raw < y_dock ? y_bot_raw : y_dock;
++		if (y_bot <= y_top + 0.5f) {
++			return;
++		}
++		float span_raw = y_bot_raw - y_top;
++		if (span_raw < 1.0f) {
++			span_raw = 1.0f;
++		}
++		y_vis_top = y_top;
++		y_vis_bot = y_bot;
++		v_start = 0.0f;
++		v_end = genie_clampf((y_bot - y_top) / span_raw, 0.0f, 1.0f);
++		y_corridor_start = wy;
++		y_corridor_end = y_dock;
++	} else {
++		float y_dock = dy + dh;
++		float y_bot = (wy + wh) + (y_dock - (wy + wh)) * p_slide;
++		float y_top_raw = wy + ((y_dock - wh * 0.45f) - wy) * p_near;
++		float y_top = y_top_raw > y_dock ? y_top_raw : y_dock;
++		if (y_bot <= y_top + 0.5f) {
++			return;
++		}
++		float span_raw = y_bot - y_top_raw;
++		if (span_raw < 1.0f) {
++			span_raw = 1.0f;
++		}
++		y_vis_top = y_top;
++		y_vis_bot = y_bot;
++		v_start = genie_clampf((y_top - y_top_raw) / span_raw, 0.0f, 1.0f);
++		v_end = 1.0f;
++		y_corridor_start = wy + wh;
++		y_corridor_end = y_dock;
++	}
++
++	float corridor = y_corridor_end - y_corridor_start;
++	if (fabsf(corridor) < 1.0f) {
++		corridor = to_bottom ? 1.0f : -1.0f;
++	}
++
++	const float pi = 3.14159265358979323846f;
++	for (int i = 0; i <= GENIE_STRIPS; i++) {
++		float f = (float)i / (float)GENIE_STRIPS;
++		float y = y_vis_top + (y_vis_bot - y_vis_top) * f;
++		float v = v_start + (v_end - v_start) * f;
++
++		float u = genie_clampf((y - y_corridor_start) / corridor, 0.0f, 1.0f);
++		float s = 0.5f - 0.5f * cosf(pi * u);
++		float k = s * p_pinch;
++
++		float xl = wx + (dx - wx) * k;
++		float xr = (wx + ww) + ((dx + dw) - (wx + ww)) * k;
++		float sw = xr - xl;
++		if (sw < 1.0f) {
++			sw = 1.0f;
++		}
++
++		verts[i * 2 + 0] = (struct genie_vert){ xl, y, 0.0f, v, sw };
++		verts[i * 2 + 1] = (struct genie_vert){ xr, y, 1.0f, v, sw };
++	}
++
++	float tail_fade = (t > 0.86f) ? (1.0f - (t - 0.86f) / 0.14f) : 1.0f;
++	float final_alpha = alpha * genie_clampf(tail_fade, 0.0f, 1.0f);
++	if (final_alpha <= 0.001f) {
++		return;
++	}
++
++	setup_blending(WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
++	glUseProgram(shader->program);
++
++	glActiveTexture(GL_TEXTURE0);
++	glBindTexture(texture->target, texture->tex);
++	glTexParameteri(texture->target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++	glTexParameteri(texture->target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++
++	glUniform1i(shader->tex, 0);
++	glUniform1f(shader->alpha, final_alpha);
++	glUniformMatrix3fv(shader->proj, 1, GL_FALSE, pass->projection_matrix);
++	set_tex_matrix(shader->tex_proj, options->transform, src_fbox);
++
++	glEnableVertexAttribArray(shader->pos_attrib);
++	glEnableVertexAttribArray(shader->uv_attrib);
++	glEnableVertexAttribArray(shader->strip_w_attrib);
++
++	glVertexAttribPointer(shader->pos_attrib, 2, GL_FLOAT, GL_FALSE,
++		sizeof(struct genie_vert), &verts[0].x);
++	glVertexAttribPointer(shader->uv_attrib, 2, GL_FLOAT, GL_FALSE,
++		sizeof(struct genie_vert), &verts[0].u);
++	glVertexAttribPointer(shader->strip_w_attrib, 1, GL_FLOAT, GL_FALSE,
++		sizeof(struct genie_vert), &verts[0].strip_w);
++
++	glDrawArrays(GL_TRIANGLE_STRIP, 0, (GENIE_STRIPS + 1) * 2);
++
++	glDisableVertexAttribArray(shader->strip_w_attrib);
++	glDisableVertexAttribArray(shader->uv_attrib);
++	glDisableVertexAttribArray(shader->pos_attrib);
++	glBindTexture(texture->target, 0);
++}
++
+ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 		const struct wlr_render_texture_options *options) {
+ 	struct wlr_gles2_render_pass *pass = get_render_pass(wlr_pass);
+@@ -223,6 +397,12 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 		}
+ 	}
+ 
++	if (options->genie != NULL) {
++		render_genie_texture(pass, texture, options, &src_fbox, alpha);
++		pop_gles2_debug(renderer);
++		return;
++	}
++
+ 	bool has_corners = options->corner_radius > 0.0f &&
+ 		options->corner_mask != WLR_CORNER_NONE;
+ 
+@@ -285,10 +465,13 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 
+ 	push_gles2_debug(renderer);
+ 	bool has_border = options->border_width > 0.0f;
+-	enum wlr_render_blend_mode blend_mode = has_border
++	bool has_corners = options->corner_radius > 0.0f &&
++		options->corner_mask != WLR_CORNER_NONE;
++	bool has_shape = has_border || has_corners;
++	enum wlr_render_blend_mode blend_mode = has_shape
+ 		? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
+ 		: (color->a == 1.0 ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
+-	if (!has_border && blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
++	if (!has_shape && blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
+ 			options->clip == NULL &&
+ 			box.x == 0 && box.y == 0 &&
+ 			box.width == wlr_buffer->width &&
+@@ -300,16 +483,19 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 		glUseProgram(renderer->shaders.quad.program);
+ 		set_proj_matrix(renderer->shaders.quad.proj, pass->projection_matrix, &box);
+ 		glUniform4f(renderer->shaders.quad.color, color->r, color->g, color->b, color->a);
+-		if (has_border) {
++		if (has_shape) {
+ 			glUniform2f(renderer->shaders.quad.rect_size, (float)box.width, (float)box.height);
+-			glUniform1f(renderer->shaders.quad.corner_radius, options->corner_radius);
++			glUniform1f(renderer->shaders.quad.corner_radius,
++				has_corners ? options->corner_radius : 0.0f);
+ 			glUniform4f(renderer->shaders.quad.corner_enable,
+ 				(options->corner_mask & WLR_CORNER_TOP_LEFT) ? 1.0f : 0.0f,
+ 				(options->corner_mask & WLR_CORNER_TOP_RIGHT) ? 1.0f : 0.0f,
+ 				(options->corner_mask & WLR_CORNER_BOTTOM_LEFT) ? 1.0f : 0.0f,
+ 				(options->corner_mask & WLR_CORNER_BOTTOM_RIGHT) ? 1.0f : 0.0f);
+-			glUniform1f(renderer->shaders.quad.border_width, options->border_width);
++			glUniform1f(renderer->shaders.quad.border_width,
++				has_border ? options->border_width : 0.0f);
+ 		} else {
++			glUniform1f(renderer->shaders.quad.corner_radius, 0.0f);
+ 			glUniform1f(renderer->shaders.quad.border_width, 0.0f);
+ 		}
+ 		render(&box, options->clip, renderer->shaders.quad.pos_attrib);
+diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
+index b81eb4e..c849aec 100644
+--- a/render/gles2/renderer.c
++++ b/render/gles2/renderer.c
+@@ -25,6 +25,10 @@
+ #include "tex_rgba_frag_src.h"
+ #include "tex_rgbx_frag_src.h"
+ #include "tex_external_frag_src.h"
++#include "genie_vert_src.h"
++#include "genie_rgba_frag_src.h"
++#include "genie_rgbx_frag_src.h"
++#include "genie_external_frag_src.h"
+ 
+ static const struct wlr_renderer_impl renderer_impl;
+ static const struct wlr_render_timer_impl render_timer_impl;
+@@ -219,6 +223,9 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
+ 	glDeleteProgram(renderer->shaders.tex_rgba.program);
+ 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
+ 	glDeleteProgram(renderer->shaders.tex_ext.program);
++	glDeleteProgram(renderer->shaders.genie_rgba.program);
++	glDeleteProgram(renderer->shaders.genie_rgbx.program);
++	glDeleteProgram(renderer->shaders.genie_ext.program);
+ 	pop_gles2_debug(renderer);
+ 
+ 	if (renderer->exts.KHR_debug) {
+@@ -693,6 +700,47 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+ 		renderer->shaders.tex_ext.pos_attrib = glGetAttribLocation(prog, "pos");
+ 	}
+ 
++	renderer->shaders.genie_rgba.program = prog =
++		link_program(renderer, genie_vert_src, genie_rgba_frag_src);
++	if (!renderer->shaders.genie_rgba.program) {
++		goto error;
++	}
++	renderer->shaders.genie_rgba.proj = glGetUniformLocation(prog, "proj");
++	renderer->shaders.genie_rgba.tex_proj = glGetUniformLocation(prog, "tex_proj");
++	renderer->shaders.genie_rgba.tex = glGetUniformLocation(prog, "tex");
++	renderer->shaders.genie_rgba.alpha = glGetUniformLocation(prog, "alpha");
++	renderer->shaders.genie_rgba.pos_attrib = glGetAttribLocation(prog, "pos");
++	renderer->shaders.genie_rgba.uv_attrib = glGetAttribLocation(prog, "uv");
++	renderer->shaders.genie_rgba.strip_w_attrib = glGetAttribLocation(prog, "strip_w");
++
++	renderer->shaders.genie_rgbx.program = prog =
++		link_program(renderer, genie_vert_src, genie_rgbx_frag_src);
++	if (!renderer->shaders.genie_rgbx.program) {
++		goto error;
++	}
++	renderer->shaders.genie_rgbx.proj = glGetUniformLocation(prog, "proj");
++	renderer->shaders.genie_rgbx.tex_proj = glGetUniformLocation(prog, "tex_proj");
++	renderer->shaders.genie_rgbx.tex = glGetUniformLocation(prog, "tex");
++	renderer->shaders.genie_rgbx.alpha = glGetUniformLocation(prog, "alpha");
++	renderer->shaders.genie_rgbx.pos_attrib = glGetAttribLocation(prog, "pos");
++	renderer->shaders.genie_rgbx.uv_attrib = glGetAttribLocation(prog, "uv");
++	renderer->shaders.genie_rgbx.strip_w_attrib = glGetAttribLocation(prog, "strip_w");
++
++	if (renderer->exts.OES_egl_image_external) {
++		renderer->shaders.genie_ext.program = prog =
++			link_program(renderer, genie_vert_src, genie_external_frag_src);
++		if (!renderer->shaders.genie_ext.program) {
++			goto error;
++		}
++		renderer->shaders.genie_ext.proj = glGetUniformLocation(prog, "proj");
++		renderer->shaders.genie_ext.tex_proj = glGetUniformLocation(prog, "tex_proj");
++		renderer->shaders.genie_ext.tex = glGetUniformLocation(prog, "texture0");
++		renderer->shaders.genie_ext.alpha = glGetUniformLocation(prog, "alpha");
++		renderer->shaders.genie_ext.pos_attrib = glGetAttribLocation(prog, "pos");
++		renderer->shaders.genie_ext.uv_attrib = glGetAttribLocation(prog, "uv");
++		renderer->shaders.genie_ext.strip_w_attrib = glGetAttribLocation(prog, "strip_w");
++	}
++
+ 	pop_gles2_debug(renderer);
+ 
+ 	wlr_egl_unset_current(renderer->egl);
+@@ -713,6 +761,9 @@ error:
+ 	glDeleteProgram(renderer->shaders.tex_rgba.program);
+ 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
+ 	glDeleteProgram(renderer->shaders.tex_ext.program);
++	glDeleteProgram(renderer->shaders.genie_rgba.program);
++	glDeleteProgram(renderer->shaders.genie_rgbx.program);
++	glDeleteProgram(renderer->shaders.genie_ext.program);
+ 
+ 	pop_gles2_debug(renderer);
+ 
+diff --git a/render/gles2/shaders/genie.vert b/render/gles2/shaders/genie.vert
+new file mode 100644
+index 0000000..4dcd6a1
+--- /dev/null
++++ b/render/gles2/shaders/genie.vert
+@@ -0,0 +1,16 @@
++uniform mat3 proj;
++uniform mat3 tex_proj;
++attribute vec2 pos;
++attribute vec2 uv;
++attribute float strip_w;
++varying vec2 v_texcoord;
++varying vec2 v_uv;
++varying float v_strip_w;
++
++void main() {
++	vec3 pos3 = vec3(pos, 1.0);
++	gl_Position = vec4(pos3 * proj, 1.0);
++	v_texcoord = (vec3(uv, 1.0) * tex_proj).xy;
++	v_uv = uv;
++	v_strip_w = strip_w;
++}
+diff --git a/render/gles2/shaders/genie_external.frag b/render/gles2/shaders/genie_external.frag
+new file mode 100644
+index 0000000..e27665f
+--- /dev/null
++++ b/render/gles2/shaders/genie_external.frag
+@@ -0,0 +1,19 @@
++#extension GL_OES_EGL_image_external : require
++
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++precision highp float;
++#else
++precision mediump float;
++#endif
++
++varying vec2 v_texcoord;
++varying vec2 v_uv;
++varying float v_strip_w;
++uniform samplerExternalOES texture0;
++uniform float alpha;
++
++void main() {
++	float dist_x = min(v_uv.x, 1.0 - v_uv.x) * v_strip_w;
++	float edge_aa = clamp(dist_x + 0.5, 0.0, 1.0);
++	gl_FragColor = texture2D(texture0, v_texcoord) * (alpha * edge_aa);
++}
+diff --git a/render/gles2/shaders/genie_rgba.frag b/render/gles2/shaders/genie_rgba.frag
+new file mode 100644
+index 0000000..0a03396
+--- /dev/null
++++ b/render/gles2/shaders/genie_rgba.frag
+@@ -0,0 +1,17 @@
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++precision highp float;
++#else
++precision mediump float;
++#endif
++
++varying vec2 v_texcoord;
++varying vec2 v_uv;
++varying float v_strip_w;
++uniform sampler2D tex;
++uniform float alpha;
++
++void main() {
++	float dist_x = min(v_uv.x, 1.0 - v_uv.x) * v_strip_w;
++	float edge_aa = clamp(dist_x + 0.5, 0.0, 1.0);
++	gl_FragColor = texture2D(tex, v_texcoord) * (alpha * edge_aa);
++}
+diff --git a/render/gles2/shaders/genie_rgbx.frag b/render/gles2/shaders/genie_rgbx.frag
+new file mode 100644
+index 0000000..ead04ed
+--- /dev/null
++++ b/render/gles2/shaders/genie_rgbx.frag
+@@ -0,0 +1,17 @@
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++precision highp float;
++#else
++precision mediump float;
++#endif
++
++varying vec2 v_texcoord;
++varying vec2 v_uv;
++varying float v_strip_w;
++uniform sampler2D tex;
++uniform float alpha;
++
++void main() {
++	float dist_x = min(v_uv.x, 1.0 - v_uv.x) * v_strip_w;
++	float edge_aa = clamp(dist_x + 0.5, 0.0, 1.0);
++	gl_FragColor = vec4(texture2D(tex, v_texcoord).rgb, 1.0) * (alpha * edge_aa);
++}
+diff --git a/render/gles2/shaders/meson.build b/render/gles2/shaders/meson.build
+index 1e649f7..aa9847b 100644
+--- a/render/gles2/shaders/meson.build
++++ b/render/gles2/shaders/meson.build
+@@ -7,6 +7,10 @@ shaders = [
+ 	'tex_rgba.frag',
+ 	'tex_rgbx.frag',
+ 	'tex_external.frag',
++	'genie.vert',
++	'genie_rgba.frag',
++	'genie_rgbx.frag',
++	'genie_external.frag',
+ ]
+ 
+ foreach name : shaders
+diff --git a/render/gles2/shaders/quad.frag b/render/gles2/shaders/quad.frag
+index 8c25e93..81afbdf 100644
+--- a/render/gles2/shaders/quad.frag
++++ b/render/gles2/shaders/quad.frag
+@@ -14,7 +14,7 @@ uniform vec4 corner_enable;
+ uniform float border_width;
+ 
+ void main() {
+-	if (border_width <= 0.0) {
++	if (border_width <= 0.0 && corner_radius <= 0.0) {
+ 		gl_FragColor = color;
+ 		return;
+ 	}
+@@ -46,6 +46,10 @@ void main() {
+ 		}
+ 	}
+ 	float outer_cov = clamp(0.5 - d_outer, 0.0, 1.0);
+-	float inner_cov = clamp(d_outer + border_width + 0.5, 0.0, 1.0);
+-	gl_FragColor = color * (outer_cov * inner_cov);
++	if (border_width <= 0.0) {
++		gl_FragColor = color * outer_cov;
++	} else {
++		float inner_cov = clamp(d_outer + border_width + 0.5, 0.0, 1.0);
++		gl_FragColor = color * (outer_cov * inner_cov);
++	}
+ }
+diff --git a/render/pixman/pass.c b/render/pixman/pass.c
+index 26c43db..d02bcf0 100644
+--- a/render/pixman/pass.c
++++ b/render/pixman/pass.c
+@@ -153,8 +153,27 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_box dst_box;
+ 	wlr_render_texture_options_get_dst_box(options, &dst_box);
+ 
+-	pixman_image_t *mask = NULL;
+ 	float alpha = wlr_render_texture_options_get_alpha(options);
++	if (options->genie != NULL) {
++		const struct wlr_render_genie *g = options->genie;
++		float t = g->progress < 0.0f ? 0.0f : (g->progress > 1.0f ? 1.0f : g->progress);
++		float s = t * t * (3.0f - 2.0f * t);
++		dst_box.x = (int)lroundf(g->src_window.x + (g->dst_pill.x - g->src_window.x) * s);
++		dst_box.y = (int)lroundf(g->src_window.y + (g->dst_pill.y - g->src_window.y) * s);
++		dst_box.width = (int)lroundf(g->src_window.width + (g->dst_pill.width - g->src_window.width) * s);
++		dst_box.height = (int)lroundf(g->src_window.height + (g->dst_pill.height - g->src_window.height) * s);
++		if (dst_box.width < 1 || dst_box.height < 1) {
++			if (texture->buffer != NULL) {
++				wlr_buffer_end_data_ptr_access(texture->buffer);
++			}
++			return;
++		}
++		if (t > 0.85f) {
++			alpha *= (1.0f - (t - 0.85f) / 0.15f);
++		}
++	}
++
++	pixman_image_t *mask = NULL;
+ 	if (alpha != 1) {
+ 		mask = pixman_image_create_solid_fill(&(struct pixman_color){
+ 			.alpha = 0xFFFF * alpha,
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 4707ff5..d0a530a 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1461,6 +1461,215 @@ void wlr_scene_node_for_each_buffer(struct wlr_scene_node *node,
+ 	scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
+ }
+ 
++struct subtree_render_ctx {
++	struct wlr_scene_node *exclude;
++	struct wlr_renderer *renderer;
++	struct wlr_render_pass *pass;
++	struct wlr_box src_logical;
++	struct wlr_box dst_phys;
++	double sx, sy;
++	float alpha;
++	float outer_corner_radius;
++	uint8_t outer_corner_mask;
++	pixman_region32_t clip;
++};
++
++static struct wlr_box subtree_map_box(const struct subtree_render_ctx *ctx,
++		int lx, int ly, int lw, int lh) {
++	int x0 = ctx->dst_phys.x + (int)floor(((double)lx - ctx->src_logical.x) * ctx->sx + 0.5);
++	int y0 = ctx->dst_phys.y + (int)floor(((double)ly - ctx->src_logical.y) * ctx->sy + 0.5);
++	int x1 = ctx->dst_phys.x + (int)floor(((double)(lx + lw) - ctx->src_logical.x) * ctx->sx + 0.5);
++	int y1 = ctx->dst_phys.y + (int)floor(((double)(ly + lh) - ctx->src_logical.y) * ctx->sy + 0.5);
++	return (struct wlr_box){
++		.x = x0,
++		.y = y0,
++		.width = x1 - x0,
++		.height = y1 - y0,
++	};
++}
++
++static void render_subtree_node(struct wlr_scene_node *node, int parent_lx, int parent_ly,
++		bool is_root, const struct subtree_render_ctx *ctx) {
++	if (node == ctx->exclude) {
++		return;
++	}
++	if (!is_root && !node->enabled) {
++		return;
++	}
++
++	int lx = is_root ? parent_lx : parent_lx + node->x;
++	int ly = is_root ? parent_ly : parent_ly + node->y;
++
++	switch (node->type) {
++	case WLR_SCENE_NODE_TREE: {
++		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
++		struct wlr_scene_node *child;
++		wl_list_for_each(child, &tree->children, link) {
++			render_subtree_node(child, lx, ly, false, ctx);
++		}
++		break;
++	}
++	case WLR_SCENE_NODE_RECT: {
++		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
++		struct wlr_box dst = subtree_map_box(ctx, lx, ly, rect->width, rect->height);
++		if (dst.width <= 0 || dst.height <= 0) {
++			break;
++		}
++		float bw = rect->border_width > 0.0f ?
++			fmaxf(1.0f, rect->border_width * (float)ctx->sx) : 0.0f;
++		float cr = rect->corner_radius > 0.0f ?
++			rect->corner_radius * (float)ctx->sx : 0.0f;
++		uint8_t cm = rect->corner_mask;
++		if (bw <= 0.0f && ctx->outer_corner_radius > 0.0f &&
++				ctx->outer_corner_mask != WLR_CORNER_NONE &&
++				dst.x == ctx->dst_phys.x && dst.y == ctx->dst_phys.y &&
++				dst.width == ctx->dst_phys.width && dst.height == ctx->dst_phys.height) {
++			cr = ctx->outer_corner_radius;
++			cm = ctx->outer_corner_mask;
++		}
++		wlr_render_pass_add_rect(ctx->pass, &(struct wlr_render_rect_options){
++			.box = dst,
++			.color = {
++				.r = rect->color[0] * ctx->alpha,
++				.g = rect->color[1] * ctx->alpha,
++				.b = rect->color[2] * ctx->alpha,
++				.a = rect->color[3] * ctx->alpha,
++			},
++			.clip = &ctx->clip,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.corner_radius = cr,
++			.corner_mask = cm,
++			.border_width = bw,
++		});
++		break;
++	}
++	case WLR_SCENE_NODE_BUFFER: {
++		struct wlr_scene_buffer *sb = wlr_scene_buffer_from_node(node);
++		int lw = 0, lh = 0;
++		scene_node_get_size(node, &lw, &lh);
++		if (lw <= 0 || lh <= 0) {
++			break;
++		}
++		struct wlr_box dst = subtree_map_box(ctx, lx, ly, lw, lh);
++		if (dst.width <= 0 || dst.height <= 0) {
++			break;
++		}
++
++		float eff_alpha = sb->opacity * ctx->alpha;
++		if (eff_alpha <= 0.001f) {
++			break;
++		}
++
++		if (sb->is_single_pixel_buffer &&
++				ctx->outer_corner_radius <= 0.0f &&
++				sb->corner_radius <= 0.0f) {
++			float a = (float)sb->single_pixel_buffer_color[3] / (float)UINT32_MAX * eff_alpha;
++			wlr_render_pass_add_rect(ctx->pass, &(struct wlr_render_rect_options){
++				.box = dst,
++				.color = {
++					.r = (float)sb->single_pixel_buffer_color[0] / (float)UINT32_MAX * eff_alpha,
++					.g = (float)sb->single_pixel_buffer_color[1] / (float)UINT32_MAX * eff_alpha,
++					.b = (float)sb->single_pixel_buffer_color[2] / (float)UINT32_MAX * eff_alpha,
++					.a = a,
++				},
++				.clip = &ctx->clip,
++				.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			});
++			break;
++		}
++
++		struct wlr_texture *texture = scene_buffer_get_texture(sb, ctx->renderer);
++		if (texture == NULL) {
++			break;
++		}
++
++		float cr = 0.0f;
++		uint8_t cm = WLR_CORNER_NONE;
++		struct wlr_box cbox = {0};
++		if (ctx->outer_corner_radius > 0.0f && ctx->outer_corner_mask != WLR_CORNER_NONE) {
++			cr = ctx->outer_corner_radius;
++			cm = ctx->outer_corner_mask;
++			cbox = ctx->dst_phys;
++		} else if (sb->corner_radius > 0.0f && sb->corner_mask != WLR_CORNER_NONE) {
++			cr = sb->corner_radius * (float)ctx->sx;
++			cm = sb->corner_mask;
++			if (!wlr_box_empty(&sb->corner_box)) {
++				cbox = subtree_map_box(ctx,
++					lx + sb->corner_box.x, ly + sb->corner_box.y,
++					sb->corner_box.width, sb->corner_box.height);
++			} else {
++				cbox = dst;
++			}
++		}
++
++		enum wl_output_transform transform = wlr_output_transform_invert(sb->transform);
++		enum wlr_scale_filter_mode filter = WLR_SCALE_FILTER_BILINEAR;
++		if (transform == WL_OUTPUT_TRANSFORM_NORMAL && wlr_fbox_empty(&sb->src_box) &&
++				(uint32_t)dst.width == texture->width &&
++				(uint32_t)dst.height == texture->height) {
++			filter = WLR_SCALE_FILTER_NEAREST;
++		}
++
++		wlr_render_pass_add_texture(ctx->pass, &(struct wlr_render_texture_options){
++			.texture = texture,
++			.src_box = sb->src_box,
++			.dst_box = dst,
++			.transform = transform,
++			.clip = &ctx->clip,
++			.alpha = &eff_alpha,
++			.filter_mode = filter,
++			.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++			.wait_timeline = sb->wait_timeline,
++			.wait_point = sb->wait_point,
++			.corner_radius = cr,
++			.corner_mask = cm,
++			.corner_box = cbox,
++		});
++		break;
++	}
++	}
++}
++
++void wlr_scene_node_render_subtree(struct wlr_scene_node *root,
++		struct wlr_scene_node *exclude,
++		struct wlr_renderer *renderer,
++		struct wlr_render_pass *pass,
++		struct wlr_box src_logical,
++		struct wlr_box dst_phys,
++		float alpha,
++		float corner_radius_phys,
++		uint8_t corner_mask) {
++	if (!root || !renderer || !pass) {
++		return;
++	}
++	if (src_logical.width <= 0 || src_logical.height <= 0 ||
++			dst_phys.width <= 0 || dst_phys.height <= 0 || alpha <= 0.001f) {
++		return;
++	}
++
++	int root_lx = 0, root_ly = 0;
++	wlr_scene_node_coords(root, &root_lx, &root_ly);
++
++	struct subtree_render_ctx ctx = {
++		.exclude = exclude,
++		.renderer = renderer,
++		.pass = pass,
++		.src_logical = src_logical,
++		.dst_phys = dst_phys,
++		.sx = (double)dst_phys.width / (double)src_logical.width,
++		.sy = (double)dst_phys.height / (double)src_logical.height,
++		.alpha = alpha,
++		.outer_corner_radius = corner_radius_phys,
++		.outer_corner_mask = corner_mask,
++	};
++	pixman_region32_init_rect(&ctx.clip,
++		dst_phys.x, dst_phys.y, dst_phys.width, dst_phys.height);
++
++	render_subtree_node(root, root_lx, root_ly, true, &ctx);
++
++	pixman_region32_fini(&ctx.clip);
++}
++
+ struct node_at_data {
+ 	double lx, ly;
+ 	double rx, ry;
