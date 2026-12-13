@@ -762,6 +762,7 @@ static void draw_sliders_icon(cairo_t *cr, double cx, double cy) {
 
 static double measure_text(PangoLayout *layout, PangoFontDescription *font, const char *s) {
     pango_layout_set_font_description(layout, font);
+    pango_layout_set_single_paragraph_mode(layout, TRUE);
     pango_layout_set_width(layout, -1);
     pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_NONE);
     pango_layout_set_text(layout, s, -1);
@@ -774,6 +775,7 @@ static void draw_text_ellip(cairo_t *cr, PangoLayout *layout, PangoFontDescripti
                             const char *s, double x, double cy, double max_w,
                             double r, double g, double b, double a) {
     pango_layout_set_font_description(layout, font);
+    pango_layout_set_single_paragraph_mode(layout, TRUE);
     if (max_w > 0) {
         pango_layout_set_width(layout, (int)(max_w * PANGO_SCALE));
         pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
@@ -1489,13 +1491,17 @@ static void popup_render(void) {
     double W = (double)popup_w;
     double H = (double)popup_h;
 
-    // Obsidian squircle surface + crisp 1px border
+    // Obsidian squircle surface + crisp 1px border (clip contents strictly inside popup bounds)
     squircle_path(cr, 0.5, 0.5, W - 1.0, H - 1.0, 10.0);
     cairo_set_source_rgba(cr, 0.078, 0.090, 0.122, 0.98);
     cairo_fill_preserve(cr);
     cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.11);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
+
+    cairo_save(cr);
+    squircle_path(cr, 1.0, 1.0, W - 2.0, H - 2.0, 9.5);
+    cairo_clip(cr);
 
     bool has_back = (active_menu.stack_depth > 0);
     double y = 6.0;
@@ -1579,6 +1585,8 @@ static void popup_render(void) {
         }
         y += 28.0;
     }
+
+    cairo_restore(cr);
 
     pango_font_description_free(f_item);
     pango_font_description_free(f_hdr);
@@ -1669,7 +1677,7 @@ static void on_sni_menu_ready(const SniMenu *menu) {
     cairo_destroy(tcr);
     cairo_surface_destroy(tmp);
 
-    if (max_w > 280.0) max_w = 280.0;
+    if (max_w > 360.0) max_w = 360.0;
     if (total_h > 480.0) total_h = 480.0;
     popup_w = (uint32_t)ceil(max_w);
     popup_h = (uint32_t)ceil(total_h);

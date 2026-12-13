@@ -806,6 +806,16 @@ static void strip_mnemonics(const char *src, char *dst, size_t dst_sz) {
             }
             continue;
         }
+        if (src[i] == '\r' || src[i] == '\n') {
+            while (src[i + 1] == '\r' || src[i + 1] == '\n') i++;
+            if (di > 0 && src[i + 1] && di + 5 < dst_sz) {
+                dst[di++] = ' ';
+                dst[di++] = (char)0xC2;
+                dst[di++] = (char)0xB7;
+                dst[di++] = ' ';
+            }
+            continue;
+        }
         dst[di++] = src[i];
     }
     dst[di] = '\0';

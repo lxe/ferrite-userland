@@ -37,10 +37,24 @@ fi
 echo "$$" > "$PIDFILE"
 trap 'rm -f "$PIDFILE"' EXIT INT TERM
 
-# Wait briefly for kernel DHCP / interface readiness on cold boot
+# Wait for kernel DHCP to assign a real global IPv4 address, default route, and DNS
+# before starting tailscaled; otherwise netmon starts in an offline state.
 _w=0
-while [ "$_w" -lt 20 ]; do
+while [ "$_w" -lt 120 ]; do
+  _has_dns=0
+  _has_route=0
   if [ -r /proc/net/pnp ] && grep -q '^nameserver ' /proc/net/pnp 2>/dev/null; then
+    _has_dns=1
+  fi
+  if command -v ip >/dev/null 2>&1; then
+    if ip -4 route show default 2>/dev/null | grep -q '^default ' && \
+       ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
+      _has_route=1
+    fi
+  else
+    _has_route=$_has_dns
+  fi
+  if [ "$_has_dns" -eq 1 ] && [ "$_has_route" -eq 1 ]; then
     break
   fi
   sleep 0.25

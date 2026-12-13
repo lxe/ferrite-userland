@@ -1,5 +1,5 @@
 diff --git a/thunar/thunar-details-view.c b/thunar/thunar-details-view.c
-index 9103845..c72166a 100644
+index 9103845..bfb207c 100644
 --- a/thunar/thunar-details-view.c
 +++ b/thunar/thunar-details-view.c
 @@ -31,6 +31,9 @@
@@ -64,7 +64,36 @@ index 9103845..c72166a 100644
    gtk_container_add (GTK_CONTAINER (details_view), GTK_WIDGET (details_view->tree_view));
    gtk_widget_show (GTK_WIDGET (details_view->tree_view));
  
-@@ -383,6 +417,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+@@ -338,7 +372,7 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+                           G_CALLBACK (thunar_details_view_row_changed), details_view);
+ 
+   /* allocate the shared right-aligned text renderer */
+-  right_aligned_renderer = g_object_new (thunar_text_renderer_get_type (), "xalign", 1.0f, NULL);
++  right_aligned_renderer = g_object_new (thunar_text_renderer_get_type (), "xalign", 1.0f, "xpad", 12, "ypad", 3, NULL);
+ 
+   /* this is required in order to disable foreground & background colors on text renderers when the feature is disabled */
+   g_object_bind_property (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences), "misc-highlighting-enabled",
+@@ -350,7 +384,7 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+   g_object_ref_sink (G_OBJECT (right_aligned_renderer));
+ 
+   /* allocate the shared left-aligned text renderer */
+-  left_aligned_renderer = g_object_new (thunar_text_renderer_get_type (), "xalign", 0.0f, NULL);
++  left_aligned_renderer = g_object_new (thunar_text_renderer_get_type (), "xalign", 0.0f, "xpad", 12, "ypad", 3, NULL);
+ 
+   /* this is required in order to disable foreground & background colors on text renderers when the feature is disabled */
+   g_object_bind_property (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences), "misc-highlighting-enabled",
+@@ -378,11 +412,22 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+       /* name column gets special renderers */
+       if (G_UNLIKELY (column == THUNAR_COLUMN_NAME))
+         {
++          GtkCellRenderer *lead_spacer = gtk_cell_renderer_text_new ();
++          g_object_set (G_OBJECT (lead_spacer), "width", 6, "xpad", 0, "ypad", 0, NULL);
++          gtk_tree_view_column_set_spacing (details_view->columns[column], 8);
++          gtk_tree_view_column_pack_start (details_view->columns[column], lead_spacer, FALSE);
++          g_object_set (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->icon_renderer), "xpad", 0, "ypad", 3, NULL);
++
+           /* add the icon renderer */
+           gtk_tree_view_column_pack_start (details_view->columns[column], THUNAR_STANDARD_VIEW (details_view)->icon_renderer, FALSE);
            gtk_tree_view_column_set_attributes (details_view->columns[column], THUNAR_STANDARD_VIEW (details_view)->icon_renderer,
                                                 "file", THUNAR_COLUMN_FILE,
                                                 NULL);
@@ -76,7 +105,7 @@ index 9103845..c72166a 100644
  
            /* add the name renderer */
            g_object_set (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->name_renderer),
-@@ -391,6 +430,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+@@ -391,6 +436,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
            gtk_tree_view_column_set_attributes (details_view->columns[column], THUNAR_STANDARD_VIEW (details_view)->name_renderer,
                                                 "text", THUNAR_COLUMN_NAME,
                                                 NULL);
@@ -88,7 +117,7 @@ index 9103845..c72166a 100644
          }
        else
          {
-@@ -401,6 +445,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+@@ -401,6 +451,11 @@ thunar_details_view_init (ThunarDetailsView *details_view)
            /* add the renderer */
            gtk_tree_view_column_pack_start (details_view->columns[column], renderer, TRUE);
            gtk_tree_view_column_set_attributes (details_view->columns[column], renderer, "text", column, NULL);
@@ -100,7 +129,7 @@ index 9103845..c72166a 100644
          }
  
        /* append the tree view column to the tree view */
-@@ -439,6 +488,8 @@ thunar_details_view_init (ThunarDetailsView *details_view)
+@@ -439,6 +494,8 @@ thunar_details_view_init (ThunarDetailsView *details_view)
  
    g_signal_connect_swapped (THUNAR_STANDARD_VIEW (details_view)->preferences, "notify::misc-highlighting-enabled",
                              G_CALLBACK (thunar_details_view_highlight_option_changed), details_view);
@@ -109,7 +138,7 @@ index 9103845..c72166a 100644
    thunar_details_view_highlight_option_changed (details_view);
  
    /* release the shared text renderers */
-@@ -517,8 +568,34 @@ thunar_details_view_finalize (GObject *object)
+@@ -517,8 +574,34 @@ thunar_details_view_finalize (GObject *object)
    if (details_view->idle_id)
      g_source_remove (details_view->idle_id);
  
@@ -144,7 +173,7 @@ index 9103845..c72166a 100644
  
    (*G_OBJECT_CLASS (thunar_details_view_parent_class)->finalize) (object);
  }
-@@ -736,15 +813,439 @@ thunar_details_view_highlight_path (ThunarStandardView *standard_view,
+@@ -736,15 +819,450 @@ thunar_details_view_highlight_path (ThunarStandardView *standard_view,
  
  
  
@@ -366,8 +395,16 @@ index 9103845..c72166a 100644
 +{
 +  ThunarDetailsView *details_view = THUNAR_DETAILS_VIEW (data);
 +  gboolean           has_header;
++  gboolean           show_highlight = FALSE;
 +
-+  (void) tree_column;
++  if (tree_column != details_view->columns[THUNAR_COLUMN_NAME])
++    {
++      g_object_get (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences),
++                    "misc-highlighting-enabled", &show_highlight, NULL);
++      if (show_highlight && THUNAR_STANDARD_VIEW_GET_CLASS (details_view)->cell_layout_data_func != NULL)
++        THUNAR_STANDARD_VIEW_GET_CLASS (details_view)->cell_layout_data_func (
++          GTK_CELL_LAYOUT (tree_column), cell, model, iter, THUNAR_STANDARD_VIEW (details_view));
++    }
 +
 +  has_header = thunar_details_view_row_has_group_header (details_view, model, iter, NULL, 0);
 +  g_object_set (cell, "group-header-height", has_header ? FERRITE_GROUP_HEADER_HEIGHT : 0, NULL);
@@ -508,8 +545,8 @@ index 9103845..c72166a 100644
 +            {
 +              cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.06);
 +              cairo_set_line_width (cr, 1.0);
-+              cairo_move_to (cr, 12.0, wy + 4.5);
-+              cairo_line_to (cr, MAX (12.0, alloc.width - 12.0), wy + 4.5);
++              cairo_move_to (cr, 14.0, wy + 4.5);
++              cairo_line_to (cr, MAX (14.0, alloc.width - 14.0), wy + 4.5);
 +              cairo_stroke (cr);
 +            }
 +
@@ -552,12 +589,15 @@ index 9103845..c72166a 100644
 +            g_signal_handler_disconnect (details_view->grouped_model, details_view->sort_changed_id);
 +          if (details_view->rows_reordered_id != 0)
 +            g_signal_handler_disconnect (details_view->grouped_model, details_view->rows_reordered_id);
++          if (details_view->row_inserted_id != 0)
++            g_signal_handler_disconnect (details_view->grouped_model, details_view->row_inserted_id);
 +          if (details_view->row_deleted_id != 0)
 +            g_signal_handler_disconnect (details_view->grouped_model, details_view->row_deleted_id);
 +          g_object_unref (details_view->grouped_model);
 +          details_view->grouped_model = NULL;
 +          details_view->sort_changed_id = 0;
 +          details_view->rows_reordered_id = 0;
++          details_view->row_inserted_id = 0;
 +          details_view->row_deleted_id = 0;
 +        }
 +
@@ -584,7 +624,7 @@ index 9103845..c72166a 100644
  }
  
  
-@@ -829,6 +1330,27 @@ thunar_details_view_button_press_event (GtkTreeView       *tree_view,
+@@ -829,6 +1347,27 @@ thunar_details_view_button_press_event (GtkTreeView       *tree_view,
    /* get the column showing the filenames */
    name_column = details_view->columns[THUNAR_COLUMN_NAME];
  
@@ -612,7 +652,7 @@ index 9103845..c72166a 100644
    /* unselect all selected items if the user clicks on an empty area
     * of the treeview and no modifier key is active */
    if ((event->state & gtk_accelerator_get_default_mod_mask ()) == 0
-@@ -1378,7 +1900,8 @@ thunar_details_view_zoom_level_changed_reload_fixed_height (gpointer data)
+@@ -1378,7 +1917,8 @@ thunar_details_view_zoom_level_changed_reload_fixed_height (gpointer data)
    ThunarDetailsView *details_view = data;
    _thunar_return_val_if_fail (THUNAR_IS_DETAILS_VIEW (details_view), FALSE);
  
@@ -622,7 +662,7 @@ index 9103845..c72166a 100644
  
    details_view->idle_id = 0;
    return FALSE;
-@@ -1552,7 +2075,7 @@ thunar_details_view_set_fixed_columns (ThunarDetailsView *details_view,
+@@ -1552,7 +2092,7 @@ thunar_details_view_set_fixed_columns (ThunarDetailsView *details_view,
  
        /* for fixed columns mode, we can enable the fixed height
         * mode to improve the performance of the GtkTreeVeiw. */
@@ -631,6 +671,35 @@ index 9103845..c72166a 100644
          gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (gtk_bin_get_child (GTK_BIN (details_view))), TRUE);
  
        if (fixed_columns == FALSE)
+@@ -1635,23 +2175,18 @@ thunar_details_view_set_location_column_visible (ThunarDetailsView *details_view
+ static void
+ thunar_details_view_highlight_option_changed (ThunarDetailsView *details_view)
+ {
+-  GtkTreeCellDataFunc function = NULL;
+-  gboolean            show_highlight;
+-  gint                column;
+-
+-  g_object_get (G_OBJECT (THUNAR_STANDARD_VIEW (details_view)->preferences), "misc-highlighting-enabled", &show_highlight, NULL);
+-
+-  if (show_highlight)
+-    function = (GtkTreeCellDataFunc) THUNAR_STANDARD_VIEW_GET_CLASS (details_view)->cell_layout_data_func;
++  gint column;
+ 
+-  /* set the data functions for the respective renderers */
++  /* Always keep our date-group cell data func active on every non-Name column;
++   * it forwards to cell_layout_data_func whenever misc-highlighting-enabled is true. */
+   for (column = 0; column < THUNAR_N_VISIBLE_COLUMNS; column++)
+     {
+       if (column == THUNAR_COLUMN_NAME)
+         continue;
+       gtk_tree_view_column_set_cell_data_func (GTK_TREE_VIEW_COLUMN (details_view->columns[column]),
+                                                GTK_CELL_RENDERER (details_view->renderers[column]),
+-                                               function, THUNAR_STANDARD_VIEW (details_view), NULL);
++                                               thunar_details_view_group_cell_data_func,
++                                               details_view, NULL);
+     }
+ }
+ 
 diff --git a/thunar/thunar-icon-renderer.c b/thunar/thunar-icon-renderer.c
 index 2221682..d3a5353 100644
 --- a/thunar/thunar-icon-renderer.c
@@ -756,7 +825,7 @@ index 15820a7..19afde2 100644
  
  GType
 diff --git a/thunar/thunar-preferences.c b/thunar/thunar-preferences.c
-index f64491f..4460472 100644
+index f64491f..211f9cf 100644
 --- a/thunar/thunar-preferences.c
 +++ b/thunar/thunar-preferences.c
 @@ -220,7 +220,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
@@ -766,6 +835,15 @@ index f64491f..4460472 100644
 -                       "void",
 +                       "ThunarDetailsView",
                         EXO_PARAM_READWRITE);
+ 
+   /**
+@@ -387,7 +387,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
+                      "LastDetailsViewZoomLevel",
+                      NULL,
+                      THUNAR_TYPE_ZOOM_LEVEL,
+-                     THUNAR_ZOOM_LEVEL_38_PERCENT,
++                     THUNAR_ZOOM_LEVEL_25_PERCENT,
+                      EXO_PARAM_READWRITE);
  
    /**
 @@ -532,7 +532,7 @@ thunar_preferences_class_init (ThunarPreferencesClass *klass)
@@ -805,10 +883,111 @@ index f64491f..4460472 100644
  
    /**
 diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
-index d4b9100..292a2c1 100644
+index d4b9100..e53551a 100644
 --- a/thunar/thunar-shortcuts-view.c
 +++ b/thunar/thunar-shortcuts-view.c
-@@ -345,7 +345,7 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+@@ -319,6 +319,100 @@ thunar_shortcuts_view_navigator_init (ThunarNavigatorIface *iface)
+ 
+ 
+ 
++static gboolean
++thunar_shortcuts_view_draw_headers (GtkWidget *widget,
++                                    cairo_t   *cr,
++                                    gpointer   user_data)
++{
++  GtkTreeView          *tv = GTK_TREE_VIEW (widget);
++  GtkTreeModel         *model;
++  GtkTreePath          *start_path = NULL;
++  GtkTreePath          *end_path = NULL;
++  GtkTreeIter           iter;
++  GtkAllocation         alloc;
++  GtkStyleContext      *ctx;
++  GdkRGBA              *bg_rgba = NULL;
++  gdouble               bg_r = 0.067, bg_g = 0.075, bg_b = 0.098; /* #111319 rail */
++  PangoLayout          *layout;
++  PangoFontDescription *font_desc;
++  GtkTreePath          *path;
++
++  (void) user_data;
++
++  model = gtk_tree_view_get_model (tv);
++  if (model == NULL)
++    return FALSE;
++
++  if (!gtk_tree_view_get_visible_range (tv, &start_path, &end_path))
++    return FALSE;
++
++  gtk_widget_get_allocation (widget, &alloc);
++  ctx = gtk_widget_get_style_context (widget);
++  gtk_style_context_get (ctx, GTK_STATE_FLAG_NORMAL, GTK_STYLE_PROPERTY_BACKGROUND_COLOR, &bg_rgba, NULL);
++  if (bg_rgba != NULL)
++    {
++      if (bg_rgba->alpha > 0.5)
++        {
++          bg_r = bg_rgba->red;
++          bg_g = bg_rgba->green;
++          bg_b = bg_rgba->blue;
++        }
++      gdk_rgba_free (bg_rgba);
++    }
++
++  layout = gtk_widget_create_pango_layout (widget, NULL);
++  font_desc = pango_font_description_from_string ("Inter Medium 8.5");
++  pango_layout_set_font_description (layout, font_desc);
++  pango_font_description_free (font_desc);
++
++  path = gtk_tree_path_copy (start_path);
++  while (path != NULL && gtk_tree_path_compare (path, end_path) <= 0)
++    {
++      if (gtk_tree_model_get_iter (model, &iter, path))
++        {
++          gboolean is_header = FALSE;
++          gchar   *label = NULL;
++          gtk_tree_model_get (model, &iter,
++                              THUNAR_SHORTCUTS_MODEL_COLUMN_IS_HEADER, &is_header,
++                              THUNAR_SHORTCUTS_MODEL_COLUMN_NAME, &label,
++                              -1);
++          if (is_header)
++            {
++              GdkRectangle bg_rect;
++              gint         wy = 0;
++              gint         tw = 0, th = 0;
++
++              gtk_tree_view_get_background_area (tv, path, NULL, &bg_rect);
++              gtk_tree_view_convert_bin_window_to_widget_coords (tv, 0, bg_rect.y, NULL, &wy);
++
++              /* Mask any GTK :hover prelight pill so category labels are never highlighted */
++              cairo_set_source_rgb (cr, bg_r, bg_g, bg_b);
++              cairo_rectangle (cr, 0, wy, alloc.width, bg_rect.height);
++              cairo_fill (cr);
++
++              if (label != NULL && label[0] != '\0')
++                {
++                  pango_layout_set_text (layout, label, -1);
++                  pango_layout_get_pixel_size (layout, &tw, &th);
++                  cairo_set_source_rgba (cr, 0.420, 0.435, 0.478, 1.0); /* #6b6f7a */
++                  cairo_move_to (cr, 10.0, wy + bg_rect.height - th - 5.0);
++                  pango_cairo_show_layout (cr, layout);
++                }
++            }
++          g_free (label);
++        }
++      gtk_tree_path_next (path);
++    }
++
++  gtk_tree_path_free (path);
++  gtk_tree_path_free (start_path);
++  gtk_tree_path_free (end_path);
++  g_object_unref (layout);
++  return FALSE;
++}
++
++
++
+ static void
+ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+ {
+@@ -345,19 +439,23 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
                                          "reorderable", FALSE,
                                          "resizable", FALSE,
                                          "expand", TRUE,
@@ -816,38 +995,40 @@ index d4b9100..292a2c1 100644
 +                                        "spacing", 8,
                                          NULL);
    gtk_tree_view_append_column (GTK_TREE_VIEW (view), column);
++  g_signal_connect_after (G_OBJECT (view), "draw",
++                          G_CALLBACK (thunar_shortcuts_view_draw_headers), NULL);
  
-@@ -353,11 +353,13 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+   /* queue a resize on the column whenever the icon size is changed */
    view->queue_resize_signal_id = g_signal_connect_swapped (G_OBJECT (view->preferences), "notify::shortcuts-icon-size",
                                                             G_CALLBACK (gtk_tree_view_column_queue_resize), column);
  
 -  /* header */
-+  /* header (Ferrite-Settings section label aesthetic: 11.5px medium muted slate) */
++  /* header (height placeholder; crisp non-highlightable label is painted in draw-after) */
    renderer = g_object_new (GTK_TYPE_CELL_RENDERER_TEXT,
 -                           "weight", PANGO_WEIGHT_BOLD,
 -                           "xpad", 6,
 -                           "ypad", 4,
 +                           "weight", PANGO_WEIGHT_MEDIUM,
 +                           "scale", 0.85,
-+                           "foreground", "#646770",
-+                           "xpad", 8,
++                           "foreground", "#6b6f7a",
++                           "xpad", 10,
 +                           "ypad", 6,
                             "ellipsize", PANGO_ELLIPSIZE_END,
                             NULL);
    gtk_tree_view_column_pack_end (column, renderer, FALSE);
-@@ -366,9 +368,9 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+@@ -366,9 +464,9 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
                                         "visible", THUNAR_SHORTCUTS_MODEL_COLUMN_IS_HEADER,
                                         NULL);
  
 -  /* separator for indent */
-+  /* subtle left inset matching Ferrite-Settings nav rows */
++  /* left inset aligning sidebar item icons flush with section headers at x=10px */
    renderer = gtk_cell_renderer_text_new ();
 -  g_object_set (G_OBJECT (renderer), "xpad", 6, NULL);
-+  g_object_set (G_OBJECT (renderer), "xpad", 3, NULL);
++  g_object_set (G_OBJECT (renderer), "width", 2, "xpad", 0, "ypad", 0, NULL);
    gtk_tree_view_column_pack_start (column, renderer, FALSE);
    gtk_tree_view_column_set_attributes (column, renderer,
                                         "visible", THUNAR_SHORTCUTS_MODEL_COLUMN_IS_ITEM,
-@@ -398,6 +400,7 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
+@@ -398,6 +496,7 @@ thunar_shortcuts_view_init (ThunarShortcutsView *view)
    /* allocate the text renderer (ellipsizing as required, but "File System" must fit) */
    renderer = g_object_new (GTK_TYPE_CELL_RENDERER_TEXT,
                             "ellipsize", PANGO_ELLIPSIZE_END,

@@ -198,5 +198,8 @@
     <windowRule identifier="super-harness" type="normal">
       <action name="SetDecorations" decorations="border" forceSSD="yes"/>
     </windowRule>
+    <windowRule identifier="helium-agent" ignoreFocusRequest="yes">
+      <action name="Iconify"/>
+    </windowRule>
   </windowRules>
 </labwc_config>

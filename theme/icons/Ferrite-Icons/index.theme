@@ -2,7 +2,7 @@
 Name=Ferrite-Icons
 Comment=Ferrite OS application, file and symbolic icons
 Inherits=Adwaita,hicolor
-Directories=16x16/actions,16x16@2/actions,16x16/places,16x16@2/places,symbolic/actions,symbolic/places,symbolic/status,scalable/apps,scalable/places,scalable/mimetypes,scalable/emblems
+Directories=16x16/actions,16x16@2/actions,16x16/places,16x16@2/places,16x16/mimetypes,16x16@2/mimetypes,symbolic/actions,symbolic/places,symbolic/status,scalable/apps,scalable/places,scalable/mimetypes,scalable/emblems
 
 [symbolic/actions]
 Context=Actions
@@ -75,6 +75,22 @@ Type=Scalable
 
 [16x16@2/places]
 Context=Places
+Size=16
+MinSize=16
+MaxSize=24
+Scale=2
+Type=Scalable
+
+[16x16/mimetypes]
+Context=MimeTypes
+Size=16
+MinSize=16
+MaxSize=24
+Scale=1
+Type=Scalable
+
+[16x16@2/mimetypes]
+Context=MimeTypes
 Size=16
 MinSize=16
 MaxSize=24

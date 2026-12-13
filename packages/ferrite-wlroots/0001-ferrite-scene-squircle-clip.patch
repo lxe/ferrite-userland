@@ -255,10 +255,14 @@ index e362dae..b81eb4e 100644
  	}
  
 diff --git a/render/gles2/shaders/common.vert b/render/gles2/shaders/common.vert
-index f51548a..9585c31 100644
+index f51548a..23d5af2 100644
 --- a/render/gles2/shaders/common.vert
 +++ b/render/gles2/shaders/common.vert
-@@ -2,9 +2,11 @@ uniform mat3 proj;
+@@ -1,10 +1,15 @@
++#version 100
++precision highp float;
++
+ uniform mat3 proj;
  uniform mat3 tex_proj;
  attribute vec2 pos;
  varying vec2 v_texcoord;
@@ -271,10 +275,15 @@ index f51548a..9585c31 100644
 +	v_local_pos = pos;
  }
 diff --git a/render/gles2/shaders/quad.frag b/render/gles2/shaders/quad.frag
-index 97d3a31..8c25e93 100644
+index 97d3a31..f8a1593 100644
 --- a/render/gles2/shaders/quad.frag
 +++ b/render/gles2/shaders/quad.frag
-@@ -6,8 +6,46 @@ precision mediump float;
+@@ -1,3 +1,4 @@
++#version 100
+ #ifdef GL_FRAGMENT_PRECISION_HIGH
+ precision highp float;
+ #else
+@@ -6,8 +7,45 @@ precision mediump float;
  
  varying vec4 v_color;
  varying vec2 v_texcoord;
@@ -311,11 +320,10 @@ index 97d3a31..8c25e93 100644
 +			enabled = corner_enable.w;
 +		}
 +		if (enabled > 0.5) {
-+			vec2 u = q / r;
-+			vec2 u2 = u * u;
-+			float f = dot(u2, u2) - 1.0;
-+			float grad = (4.0 / r) * length(u2 * u);
-+			d_outer = f / max(grad, 1e-5);
++			vec2 q2 = q * q;
++			float n4 = pow(max(dot(q2, q2), 1e-12), 0.25);
++			float grad = length(q2 * q) / max(n4 * n4 * n4, 1e-5);
++			d_outer = (n4 - r) / max(grad, 1e-5);
 +		}
 +	}
 +	float outer_cov = clamp(0.5 - d_outer, 0.0, 1.0);
@@ -323,10 +331,15 @@ index 97d3a31..8c25e93 100644
 +	gl_FragColor = color * (outer_cov * inner_cov);
  }
 diff --git a/render/gles2/shaders/tex_external.frag b/render/gles2/shaders/tex_external.frag
-index 73909fe..14046ed 100644
+index 73909fe..211c34d 100644
 --- a/render/gles2/shaders/tex_external.frag
 +++ b/render/gles2/shaders/tex_external.frag
-@@ -7,9 +7,46 @@ precision mediump float;
+@@ -1,3 +1,4 @@
++#version 100
+ #extension GL_OES_EGL_image_external : require
+ 
+ #ifdef GL_FRAGMENT_PRECISION_HIGH
+@@ -7,9 +8,45 @@ precision mediump float;
  #endif
  
  varying vec2 v_texcoord;
@@ -362,11 +375,10 @@ index 73909fe..14046ed 100644
 +	if (enabled < 0.5) {
 +		return 1.0;
 +	}
-+	vec2 u = q / r;
-+	vec2 u2 = u * u;
-+	float f = dot(u2, u2) - 1.0;
-+	float grad = (4.0 / r) * length(u2 * u);
-+	float dist = f / max(grad, 1e-5);
++	vec2 q2 = q * q;
++	float n4 = pow(max(dot(q2, q2), 1e-12), 0.25);
++	float grad = length(q2 * q) / max(n4 * n4 * n4, 1e-5);
++	float dist = (n4 - r) / max(grad, 1e-5);
 +	return clamp(0.5 - dist, 0.0, 1.0);
 +}
  
@@ -375,10 +387,15 @@ index 73909fe..14046ed 100644
 +	gl_FragColor = texture2D(texture0, v_texcoord) * (alpha * squircle_alpha());
  }
 diff --git a/render/gles2/shaders/tex_rgba.frag b/render/gles2/shaders/tex_rgba.frag
-index c0a0dea..321d8f1 100644
+index c0a0dea..67f9b89 100644
 --- a/render/gles2/shaders/tex_rgba.frag
 +++ b/render/gles2/shaders/tex_rgba.frag
-@@ -5,9 +5,46 @@ precision mediump float;
+@@ -1,3 +1,4 @@
++#version 100
+ #ifdef GL_FRAGMENT_PRECISION_HIGH
+ precision highp float;
+ #else
+@@ -5,9 +6,45 @@ precision mediump float;
  #endif
  
  varying vec2 v_texcoord;
@@ -414,11 +431,10 @@ index c0a0dea..321d8f1 100644
 +	if (enabled < 0.5) {
 +		return 1.0;
 +	}
-+	vec2 u = q / r;
-+	vec2 u2 = u * u;
-+	float f = dot(u2, u2) - 1.0;
-+	float grad = (4.0 / r) * length(u2 * u);
-+	float dist = f / max(grad, 1e-5);
++	vec2 q2 = q * q;
++	float n4 = pow(max(dot(q2, q2), 1e-12), 0.25);
++	float grad = length(q2 * q) / max(n4 * n4 * n4, 1e-5);
++	float dist = (n4 - r) / max(grad, 1e-5);
 +	return clamp(0.5 - dist, 0.0, 1.0);
 +}
  
@@ -427,10 +443,15 @@ index c0a0dea..321d8f1 100644
 +	gl_FragColor = texture2D(tex, v_texcoord) * (alpha * squircle_alpha());
  }
 diff --git a/render/gles2/shaders/tex_rgbx.frag b/render/gles2/shaders/tex_rgbx.frag
-index ae40ad5..c42161e 100644
+index ae40ad5..c14a90a 100644
 --- a/render/gles2/shaders/tex_rgbx.frag
 +++ b/render/gles2/shaders/tex_rgbx.frag
-@@ -5,9 +5,46 @@ precision mediump float;
+@@ -1,3 +1,4 @@
++#version 100
+ #ifdef GL_FRAGMENT_PRECISION_HIGH
+ precision highp float;
+ #else
+@@ -5,9 +6,45 @@ precision mediump float;
  #endif
  
  varying vec2 v_texcoord;
@@ -466,11 +487,10 @@ index ae40ad5..c42161e 100644
 +	if (enabled < 0.5) {
 +		return 1.0;
 +	}
-+	vec2 u = q / r;
-+	vec2 u2 = u * u;
-+	float f = dot(u2, u2) - 1.0;
-+	float grad = (4.0 / r) * length(u2 * u);
-+	float dist = f / max(grad, 1e-5);
++	vec2 q2 = q * q;
++	float n4 = pow(max(dot(q2, q2), 1e-12), 0.25);
++	float grad = length(q2 * q) / max(n4 * n4 * n4, 1e-5);
++	float dist = (n4 - r) / max(grad, 1e-5);
 +	return clamp(0.5 - dist, 0.0, 1.0);
 +}
  
@@ -786,7 +806,7 @@ index af738bb..26c43db 100644
  
  	pixman_image_unref(fill);
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 7bc8b76..4707ff5 100644
+index 7bc8b76..2e0c9dd 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -1,4 +1,5 @@
@@ -962,7 +982,7 @@ index 7bc8b76..4707ff5 100644
 +		}
 +
 +		if (scene_rect->border_width > 0.0f) {
-+			float bw_px = fmaxf(1.0f, scene_rect->border_width * data->scale);
++			float bw_px = fmaxf(1.0f, roundf(scene_rect->border_width * data->scale));
 +			float cr_px = scene_rect->corner_radius * data->scale;
 +			int bw_pad = (int)ceilf(bw_px) + 2;
 +			int r_pad = (int)ceilf(fmaxf(cr_px, bw_px)) + 2;

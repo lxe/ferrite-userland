@@ -803,13 +803,22 @@ treeview.view {
   color: @sh_ink_primary;
 }
 
-treeview.view:hover,
+treeview.view:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-radius: 0;
+}
+
 iconview:hover {
   background-color: rgba(255, 255, 255, 0.04);
 }
 
 treeview.view:selected,
-treeview.view:selected:focus,
+treeview.view:selected:focus {
+  background-color: rgba(255, 255, 255, 0.11);
+  color: @sh_ink_primary;
+  border-radius: 0;
+}
+
 iconview:selected,
 iconview:selected:focus {
   background-color: rgba(255, 255, 255, 0.11);
@@ -819,7 +828,7 @@ iconview:selected:focus {
 
 treeview.view header button {
   min-height: 28px;
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 0;
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
@@ -829,6 +838,10 @@ treeview.view header button {
   font-size: 12px;
   font-weight: 500;
   box-shadow: none;
+}
+
+treeview.view header button:first-child {
+  padding-left: 14px;
 }
 
 treeview.view header button:hover {
@@ -931,25 +944,45 @@ placessidebar list,
 }
 
 /* Match ExoIconView (widget.view) as well as GtkIconView/GtkTreeView.
- * Pure-white RGB with translucent alpha keeps ExoIconView's pixbuf colorizer
- * from darkening selected file icons while rendering a clean frosted highlight. */
+ * Keep icon views rounded, while list/details TreeView rows use a continuous
+ * flat full-width selection highlight (no per-column rounded pills). */
 .thunar .standard-view .view:selected,
 .thunar .standard-view .view:selected:focus,
 .thunar .standard-view .view:selected:hover,
 .thunar .standard-view iconview:selected,
-.thunar .standard-view iconview:selected:focus,
-.thunar .standard-view treeview.view:selected,
-.thunar .standard-view treeview.view:selected:focus {
+.thunar .standard-view iconview:selected:focus {
   background-color: rgba(255, 255, 255, 0.13);
   border-radius: 8px;
   color: @sh_ink_primary;
 }
 
 .thunar .standard-view .view:selected:backdrop,
-.thunar .standard-view iconview:selected:backdrop,
-.thunar .standard-view treeview.view:selected:backdrop {
+.thunar .standard-view iconview:selected:backdrop {
   background-color: rgba(255, 255, 255, 0.08);
   border-radius: 8px;
+  color: @sh_ink_primary;
+}
+
+.thunar .standard-view treeview.view:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-radius: 0;
+}
+
+.thunar .standard-view treeview.view:selected,
+.thunar .standard-view treeview.view:selected:focus,
+.thunar .standard-view treeview.view:selected:hover {
+  background-color: rgba(255, 255, 255, 0.11);
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  color: @sh_ink_primary;
+}
+
+.thunar .standard-view treeview.view:selected:backdrop {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
   color: @sh_ink_primary;
 }
 
