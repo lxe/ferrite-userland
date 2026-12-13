@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Xwayland
+Comment=A rootful instance of the Xwayland X11 server
+Exec=/usr/bin/Xwayland -decorate -displayfd 1
+Icon=ferrite-xwayland
+Terminal=false
+Categories=System;
+NoDisplay=true

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill-rule="evenodd" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#212430"/><stop offset="100%" stop-color="#171922"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.095"/><stop offset="28%" stop-color="#ffffff" stop-opacity="0.055"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.032"/></linearGradient>
+    <linearGradient id="well-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity="0.30"/><stop offset="35%" stop-color="#000000" stop-opacity="0.08"/><stop offset="80%" stop-color="#ffffff" stop-opacity="0.015"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.045"/></linearGradient>
+  </defs>
+  <rect x="2" y="2.5" width="60" height="60" rx="14" fill="#000000" opacity="0.22"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#slab)"/>
+  <rect x="2.25" y="2.25" width="59.5" height="59.5" rx="13.75" fill="none" stroke="url(#rim)" stroke-width="0.5"/>
+  <g transform="translate(0 1.0)">
+    <path d="M33.33 29.80 L33.94 14.85 A1.94 1.94 0 0 0 30.06 14.85 L30.67 29.80 Z M34.07 30.65 L40.03 21.34 A1.63 1.63 0 0 0 37.22 19.71 L32.13 29.54 Z M34.57 32.05 L47.65 25.21 A1.94 1.94 0 0 0 45.71 21.84 L33.24 29.75 Z M34.20 33.12 L45.65 33.63 A1.63 1.63 0 0 0 45.65 30.37 L34.20 30.88 Z M33.24 34.25 L45.88 42.26 A1.94 1.94 0 0 0 47.82 38.89 L34.57 31.95 Z M32.13 34.46 L37.22 44.29 A1.63 1.63 0 0 0 40.03 42.66 L34.07 33.35 Z M30.67 34.20 L30.06 49.15 A1.94 1.94 0 0 0 33.94 49.15 L33.33 34.20 Z M29.93 33.35 L23.77 43.01 A1.63 1.63 0 0 0 26.58 44.63 L31.87 34.46 Z M29.43 31.95 L16.35 38.79 A1.94 1.94 0 0 0 18.29 42.16 L30.76 34.25 Z M29.80 30.88 L18.75 30.37 A1.63 1.63 0 0 0 18.75 33.63 L29.80 33.12 Z M30.76 29.75 L18.12 21.74 A1.94 1.94 0 0 0 16.18 25.11 L29.43 32.05 Z M31.87 29.54 L26.58 19.37 A1.63 1.63 0 0 0 23.77 20.99 L29.93 30.65 Z" fill="#8d919e"/>
+    <circle cx="32" cy="32" r="5.5" fill="#8d919e"/>
+  </g>
+  <path d="M33.33 29.80 L33.94 14.85 A1.94 1.94 0 0 0 30.06 14.85 L30.67 29.80 Z M34.07 30.65 L40.03 21.34 A1.63 1.63 0 0 0 37.22 19.71 L32.13 29.54 Z M34.57 32.05 L47.65 25.21 A1.94 1.94 0 0 0 45.71 21.84 L33.24 29.75 Z M34.20 33.12 L45.65 33.63 A1.63 1.63 0 0 0 45.65 30.37 L34.20 30.88 Z M33.24 34.25 L45.88 42.26 A1.94 1.94 0 0 0 47.82 38.89 L34.57 31.95 Z M32.13 34.46 L37.22 44.29 A1.63 1.63 0 0 0 40.03 42.66 L34.07 33.35 Z M30.67 34.20 L30.06 49.15 A1.94 1.94 0 0 0 33.94 49.15 L33.33 34.20 Z M29.93 33.35 L23.77 43.01 A1.63 1.63 0 0 0 26.58 44.63 L31.87 34.46 Z M29.43 31.95 L16.35 38.79 A1.94 1.94 0 0 0 18.29 42.16 L30.76 34.25 Z M29.80 30.88 L18.75 30.37 A1.63 1.63 0 0 0 18.75 33.63 L29.80 33.12 Z M30.76 29.75 L18.12 21.74 A1.94 1.94 0 0 0 16.18 25.11 L29.43 32.05 Z M31.87 29.54 L26.58 19.37 A1.63 1.63 0 0 0 23.77 20.99 L29.93 30.65 Z" fill="#eef0f6"/>
+  <circle cx="32" cy="32" r="5.5" fill="#eef0f6"/>
+</svg>

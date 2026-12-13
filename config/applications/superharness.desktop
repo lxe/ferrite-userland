@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SuperHarness
+GenericName=Agent Workspace
+Comment=Unified workspace for coding agents
+Exec=superharness-app %U
+Icon=ferrite-superharness
+Terminal=false
+StartupWMClass=super-harness
+Categories=Development;
+Keywords=ai;agent;codex;claude;antigravity;super-harness;
