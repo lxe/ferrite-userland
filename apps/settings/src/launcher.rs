@@ -29,8 +29,8 @@ window.ferrite-launcher.background {
   background: linear-gradient(180deg, rgba(30, 33, 42, 0.975), rgba(21, 23, 30, 0.985));
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  margin: 22px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.50), 0 3px 8px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  margin: 32px 44px 54px 44px;
 }
 
 .fl-search-bar {
