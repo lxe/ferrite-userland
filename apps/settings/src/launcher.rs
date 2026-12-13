@@ -697,170 +697,48 @@ pub fn run_launcher() {
 }
 
 /// Interactive GTK3 wallpaper picker (invoked from Desktop right-click menu or Settings).
-struct WallpaperPreview {
-    img: *mut c_void,
-    name_lbl: *mut c_void,
-    meta_lbl: *mut c_void,
-}
-
-extern "C" fn on_wp_update_preview(chooser: *mut c_void, data: *mut c_void) {
-    let pv = unsafe { &*(data as *const WallpaperPreview) };
-    unsafe {
-        let p = gtk_file_chooser_get_preview_filename(chooser);
-        if p.is_null() {
-            gtk_image_clear(pv.img);
-            gtk_file_chooser_set_preview_widget_active(chooser, 0);
-            return;
-        }
-        let path_str = CStr::from_ptr(p).to_string_lossy().into_owned();
-        let mut w: c_int = 0;
-        let mut h: c_int = 0;
-        let fmt = gdk_pixbuf_get_file_info(p, &mut w, &mut h);
-        let pb = if !fmt.is_null() {
-            gdk_pixbuf_new_from_file_at_scale(p, 224, 180, 1, ptr::null_mut())
-        } else {
-            ptr::null_mut()
-        };
-        g_free(p as *mut c_void);
-
-        if !pb.is_null() {
-            gtk_image_set_from_pixbuf(pv.img, pb);
-            g_object_unref(pb);
-            let fname = Path::new(&path_str)
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            set_label(pv.name_lbl, &fname);
-            set_label(pv.meta_lbl, &format!("{w} × {h}"));
-            gtk_file_chooser_set_preview_widget_active(chooser, 1);
-        } else {
-            gtk_image_clear(pv.img);
-            gtk_file_chooser_set_preview_widget_active(chooser, 0);
-        }
-    }
-}
-
 pub fn run_wallpaper_picker() {
-    unsafe {
-        let prg = cstr("ferrite-wallpaper");
-        g_set_prgname(prg.as_ptr());
-        let mut argc: c_int = 0;
-        let mut argv: *mut *mut c_char = ptr::null_mut();
-        gtk_init(&mut argc, &mut argv);
-        init_ferrite_icon_paths();
+    let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let pics = PathBuf::from(format!("{home}/Pictures"));
+    let start_dir = if pics.is_dir() {
+        Some(pics)
+    } else {
+        Some(PathBuf::from(&home))
+    };
 
-        let prov = gtk_css_provider_new();
-        let css_c = cstr(THEME_CSS);
-        gtk_css_provider_load_from_data(prov, css_c.as_ptr(), -1, ptr::null_mut());
-        gtk_style_context_add_provider_for_screen(
-            gdk_screen_get_default(),
-            prov,
-            GTK_STYLE_PROVIDER_PRIORITY_USER,
-        );
-        g_object_unref(prov);
+    let chosen = crate::picker::run_file_picker(crate::picker::PickerOptions {
+        mode: crate::picker::PickerMode::OpenFile,
+        title: "Choose Wallpaper".into(),
+        accept_label: "Set Wallpaper".into(),
+        start_dir,
+        default_name: String::new(),
+        filter_exts: vec![
+            "png".into(),
+            "jpg".into(),
+            "jpeg".into(),
+            "webp".into(),
+        ],
+        filter_label: "Images".into(),
+        show_image_preview: true,
+    });
 
-        let title = cstr("Choose Wallpaper");
-        let cancel = cstr("Cancel");
-        let open = cstr("Set Wallpaper");
-        // GTK_FILE_CHOOSER_ACTION_OPEN = 0, GTK_RESPONSE_CANCEL = -6, GTK_RESPONSE_ACCEPT = -3
-        let dlg = gtk_file_chooser_dialog_new(
-            title.as_ptr(),
-            ptr::null_mut(),
-            0,
-            cancel.as_ptr(),
-            -6 as c_int,
-            open.as_ptr(),
-            -3 as c_int,
-            ptr::null::<c_char>(),
-        );
-        gtk_window_set_default_size(dlg, 880, 560);
-
-        // Start in ~/Pictures (or ~/ if absent), never empty Recent
-        let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
-        let pics = PathBuf::from(format!("{home}/Pictures"));
-        let start_dir = if pics.is_dir() {
-            pics
-        } else {
-            PathBuf::from(&home)
-        };
-        let dir_c = cstr(&start_dir.to_string_lossy());
-        gtk_file_chooser_set_current_folder(dlg, dir_c.as_ptr());
-
-        // Live image preview sidebar
-        let pv_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-        add_class(pv_box, "fc-preview-pane");
-        gtk_widget_set_size_request(pv_box, 256, -1);
-        gtk_widget_set_valign(pv_box, GTK_ALIGN_CENTER);
-        let pv_img = gtk_image_new();
-        gtk_widget_set_halign(pv_img, GTK_ALIGN_CENTER);
-        let pv_name = make_label("", "fc-preview-title");
-        gtk_widget_set_halign(pv_name, GTK_ALIGN_CENTER);
-        gtk_label_set_ellipsize(pv_name, 3);
-        let pv_meta = make_label("", "fc-preview-meta");
-        gtk_widget_set_halign(pv_meta, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(pv_box, pv_img, 0, 0, 0);
-        gtk_box_pack_start(pv_box, pv_name, 0, 0, 0);
-        gtk_box_pack_start(pv_box, pv_meta, 0, 0, 0);
-        gtk_widget_show_all(pv_box);
-
-        let pv_state = Box::into_raw(Box::new(WallpaperPreview {
-            img: pv_img,
-            name_lbl: pv_name,
-            meta_lbl: pv_meta,
-        }));
-        gtk_file_chooser_set_use_preview_label(dlg, 0);
-        gtk_file_chooser_set_preview_widget(dlg, pv_box);
-        gtk_file_chooser_set_preview_widget_active(dlg, 0);
-        connect(
-            dlg,
-            "update-preview",
-            on_wp_update_preview as *const c_void,
-            pv_state as *mut c_void,
-        );
-
-        let flt = gtk_file_filter_new();
-        let fname = cstr("Images (PNG, JPEG, WebP)");
-        gtk_file_filter_set_name(flt, fname.as_ptr());
-        for mime in ["image/png", "image/jpeg", "image/webp"] {
-            let m = cstr(mime);
-            gtk_file_filter_add_mime_type(flt, m.as_ptr());
-        }
-        gtk_file_chooser_add_filter(dlg, flt);
-
-        let resp = gtk_dialog_run(dlg);
-        let chosen = if resp == -3 {
-            let p = gtk_file_chooser_get_filename(dlg);
-            if !p.is_null() {
-                let s = CStr::from_ptr(p).to_string_lossy().into_owned();
-                g_free(p as *mut c_void);
-                Some(s)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        gtk_widget_destroy(dlg);
-        drop(Box::from_raw(pv_state));
-
-        if let Some(src) = chosen {
-            let dir = PathBuf::from(format!("{home}/.local/share/ferrite"));
-            let _ = fs::create_dir_all(&dir);
-            let dst = dir.join("wallpaper.png");
-            if fs::copy(&src, &dst).is_ok() {
-                let _ = Command::new("pkill")
-                    .args(["-x", "swaybg"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                let _ = Command::new("swaybg")
-                    .args(["-i", &dst.to_string_lossy(), "-m", "fill"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-            }
+    if let Some(src) = chosen {
+        let dir = PathBuf::from(format!("{home}/.local/share/ferrite"));
+        let _ = fs::create_dir_all(&dir);
+        let dst = dir.join("wallpaper.png");
+        if fs::copy(&src, &dst).is_ok() {
+            let _ = Command::new("pkill")
+                .args(["-x", "swaybg"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("swaybg")
+                .args(["-i", &dst.to_string_lossy(), "-m", "fill"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
         }
     }
 }

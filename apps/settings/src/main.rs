@@ -13,6 +13,7 @@ mod input;
 mod launcher;
 mod netfs;
 mod network;
+mod picker;
 mod popover;
 mod system;
 mod time_ntp;
@@ -3497,6 +3498,14 @@ fn main() {
     let mut anchor_right: i32 = 160;
     let mut launcher_mode = false;
     let mut wallpaper_picker_mode = false;
+    let mut file_picker_mode = false;
+    let mut fp_mode = picker::PickerMode::OpenFile;
+    let mut fp_title = String::from("Open File");
+    let mut fp_accept = String::new();
+    let mut fp_dir: Option<std::path::PathBuf> = None;
+    let mut fp_default_name = String::new();
+    let mut fp_filter_exts: Vec<String> = Vec::new();
+    let mut fp_filter_label = String::from("Filtered");
     let mut toggle_icon_theme_mode = false;
     let mut ddc_probe_mode = false;
     let mut ddc_bump_arg: Option<i32> = None;
@@ -3524,6 +3533,46 @@ fn main() {
             launcher_mode = true;
         } else if a == "--wallpaper-picker" {
             wallpaper_picker_mode = true;
+        } else if a == "--file-picker" {
+            file_picker_mode = true;
+        } else if a == "--mode" {
+            if let Some(m) = args.next() {
+                fp_mode = match m.as_str() {
+                    "save" => picker::PickerMode::SaveFile,
+                    "folder" | "dir" | "directory" => picker::PickerMode::SelectFolder,
+                    _ => picker::PickerMode::OpenFile,
+                };
+            }
+        } else if a == "--title" {
+            if let Some(t) = args.next() {
+                fp_title = t;
+            }
+        } else if a == "--accept" {
+            if let Some(l) = args.next() {
+                fp_accept = l;
+            }
+        } else if a == "--dir" {
+            if let Some(d) = args.next() {
+                if !d.is_empty() {
+                    fp_dir = Some(std::path::PathBuf::from(d));
+                }
+            }
+        } else if a == "--name" {
+            if let Some(n) = args.next() {
+                fp_default_name = n;
+            }
+        } else if a == "--filter-exts" {
+            if let Some(exts) = args.next() {
+                fp_filter_exts = exts
+                    .split(',')
+                    .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
+        } else if a == "--filter-label" {
+            if let Some(l) = args.next() {
+                fp_filter_label = l;
+            }
         } else if a == "--toggle-icon-theme" {
             toggle_icon_theme_mode = true;
         } else if a == "--ddc-probe" {
@@ -3564,6 +3613,32 @@ fn main() {
     if wallpaper_picker_mode {
         launcher::run_wallpaper_picker();
         return;
+    }
+    if file_picker_mode {
+        let accept_label = if fp_accept.is_empty() {
+            match fp_mode {
+                picker::PickerMode::OpenFile => "Open".into(),
+                picker::PickerMode::SaveFile => "Save".into(),
+                picker::PickerMode::SelectFolder => "Select Folder".into(),
+            }
+        } else {
+            fp_accept
+        };
+        let chosen = picker::run_file_picker(picker::PickerOptions {
+            mode: fp_mode,
+            title: fp_title,
+            accept_label,
+            start_dir: fp_dir,
+            default_name: fp_default_name,
+            filter_exts: fp_filter_exts,
+            filter_label: fp_filter_label,
+            show_image_preview: true,
+        });
+        if let Some(p) = chosen {
+            println!("{}", p.to_string_lossy());
+            return;
+        }
+        std::process::exit(1);
     }
     if toggle_icon_theme_mode {
         launcher::toggle_icon_theme();

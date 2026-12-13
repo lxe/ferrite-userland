@@ -480,6 +480,7 @@ unsafe extern "C" {
     pub fn gtk_list_box_row_new() -> *mut c_void;
     pub fn gtk_list_box_row_set_selectable(row: *mut c_void, selectable: c_int);
     pub fn gtk_list_box_row_set_activatable(row: *mut c_void, activatable: c_int);
+    pub fn gtk_list_box_row_get_index(row: *mut c_void) -> c_int;
 
     pub fn gtk_event_box_new() -> *mut c_void;
     pub fn gtk_event_box_set_visible_window(eb: *mut c_void, vis: c_int);
@@ -1069,4 +1070,147 @@ pub fn attach_window_squircle(
     }
     let chrome = Box::into_raw(Box::new(WindowChrome { rail, footer_bar })) as *mut c_void;
     connect(window, "draw", on_window_squircle_draw as *const c_void, chrome);
+}
+
+struct ThunarChrome {
+    topbar: *mut c_void,
+    rail: *mut c_void,
+    footer_bar: *mut c_void,
+}
+
+extern "C" fn on_thunar_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_void) -> c_int {
+    unsafe {
+        let aw = gtk_widget_get_allocated_width(w) as f64;
+        let ah = gtk_widget_get_allocated_height(w) as f64;
+        let pad = WINDOW_SHADOW_PAD as f64;
+        if aw <= pad * 2.0 + 8.0 || ah <= pad * 2.0 + 8.0 {
+            return 0;
+        }
+        let chrome = &*(data as *const ThunarChrome);
+        let top_h = if !chrome.topbar.is_null() {
+            (gtk_widget_get_allocated_height(chrome.topbar) as f64).max(46.0)
+        } else {
+            46.0
+        };
+        let rail_w = if !chrome.rail.is_null() {
+            (gtk_widget_get_allocated_width(chrome.rail) as f64).max(196.0)
+        } else {
+            200.0
+        };
+        let foot_h = if !chrome.footer_bar.is_null() {
+            (gtk_widget_get_allocated_height(chrome.footer_bar) as f64).max(50.0)
+        } else {
+            50.0
+        };
+
+        cairo_save(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+        let bx = pad;
+        let by = pad;
+        let bw = aw - pad * 2.0;
+        let bh = ah - pad * 2.0;
+
+        // 1. Soft multi-pass obsidian drop shadow
+        let layers = 10;
+        for i in (1..=layers).rev() {
+            let t = i as f64 / layers as f64;
+            let spread = t * (pad - 3.0);
+            let y_off = t * 6.0;
+            let alpha = 0.10 * (1.0 - t * 0.72) * (1.0 - t * 0.72);
+            squircle_path(
+                cr,
+                bx - spread,
+                by - spread + y_off,
+                bw + spread * 2.0,
+                bh + spread * 2.0,
+                16.0 + spread * 0.65,
+            );
+            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, alpha);
+            cairo_fill(cr);
+        }
+
+        // 2. Atomic Thunar-matched obsidian chrome clipped to G2 squircle
+        cairo_save(cr);
+        squircle_path(cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, 16.0);
+        cairo_clip(cr);
+
+        // Main details canvas (#15171d)
+        cairo_set_source_rgba(cr, 0.082, 0.090, 0.114, 1.0);
+        cairo_rectangle(cr, bx, by, bw, bh);
+        cairo_fill(cr);
+
+        // Full-width top bar (#101218)
+        cairo_set_source_rgba(cr, 0.063, 0.071, 0.094, 1.0);
+        cairo_rectangle(cr, bx, by, bw, top_h);
+        cairo_fill(cr);
+
+        // Left Places / Devices / Network rail (#101218)
+        cairo_set_source_rgba(cr, 0.063, 0.071, 0.094, 1.0);
+        cairo_rectangle(cr, bx, by + top_h, rail_w, bh - top_h);
+        cairo_fill(cr);
+
+        // Topbar bottom hairline
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.06);
+        cairo_rectangle(cr, bx, by + top_h - 1.0, bw, 1.0);
+        cairo_fill(cr);
+
+        // Left rail vertical hairline
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.06);
+        cairo_rectangle(cr, bx + rail_w - 1.0, by + top_h, 1.0, bh - top_h);
+        cairo_fill(cr);
+
+        // Status/action bar top hairline
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.06);
+        cairo_rectangle(cr, bx + rail_w, by + bh - foot_h, bw - rail_w, 1.0);
+        cairo_fill(cr);
+
+        cairo_restore(cr);
+
+        // 3. Crisp 1px vertical specular squircle rim
+        squircle_path(cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, 16.0);
+        let pat = cairo_pattern_create_linear(0.0, by + 0.5, 0.0, by + bh - 0.5);
+        cairo_pattern_add_color_stop_rgba(pat, 0.0, 1.0, 1.0, 1.0, 0.16);
+        cairo_pattern_add_color_stop_rgba(pat, 0.25, 1.0, 1.0, 1.0, 0.085);
+        cairo_pattern_add_color_stop_rgba(pat, 1.0, 1.0, 1.0, 1.0, 0.06);
+        cairo_set_source(cr, pat);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        cairo_pattern_destroy(pat);
+
+        cairo_restore(cr);
+        0
+    }
+}
+
+pub fn attach_thunar_window_squircle(
+    window: *mut c_void,
+    content: *mut c_void,
+    topbar: *mut c_void,
+    rail: *mut c_void,
+    footer_bar: *mut c_void,
+) {
+    unsafe {
+        let screen = gdk_screen_get_default();
+        if !screen.is_null() {
+            let vis = gdk_screen_get_rgba_visual(screen);
+            if !vis.is_null() {
+                gtk_widget_set_visual(window, vis);
+            }
+        }
+        gtk_widget_set_app_paintable(window, 1);
+        gtk_window_set_decorated(window, 0);
+        gtk_widget_set_margin_top(content, WINDOW_SHADOW_PAD);
+        gtk_widget_set_margin_bottom(content, WINDOW_SHADOW_PAD);
+        gtk_widget_set_margin_start(content, WINDOW_SHADOW_PAD);
+        gtk_widget_set_margin_end(content, WINDOW_SHADOW_PAD);
+    }
+    let chrome = Box::into_raw(Box::new(ThunarChrome {
+        topbar,
+        rail,
+        footer_bar,
+    })) as *mut c_void;
+    connect(window, "draw", on_thunar_squircle_draw as *const c_void, chrome);
 }

@@ -127,6 +127,9 @@ build() {
     "${proto_dir}/virtual-keyboard-unstable-v1-protocol.c"
   gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-bwrap.c" \
     -o "${srcdir}/build/bwrap"
+  gcc -O2 -Wall -Wextra "${root}/apps/shims/ferrite-portal.c" \
+    $(pkg-config --cflags --libs libsystemd) \
+    -o "${srcdir}/build/ferrite-portal"
   gcc -O2 -Wall -Wextra -shared -fPIC "${root}/apps/shims/ferrite-exact-scale.c" \
     -ldl -lm -o "${srcdir}/build/libferrite-exact-scale.so"
   gcc -O2 -Wall -Wextra "${root}/apps/shims/powerctl.c" \
@@ -157,6 +160,7 @@ package() {
   ln -sf ferrite-session "${pkgdir}/usr/local/bin/ferrite-svc"
   install -Dm755 "${srcdir}/build/ferrite-netfs" "${pkgdir}/usr/local/bin/ferrite-netfs"
   install -Dm755 "${srcdir}/build/bwrap" "${pkgdir}/usr/local/bin/bwrap"
+  install -Dm755 "${srcdir}/build/ferrite-portal" "${pkgdir}/usr/local/bin/ferrite-portal"
   install -Dm755 "${srcdir}/build/libferrite-exact-scale.so" "${pkgdir}/usr/local/lib/libferrite-exact-scale.so"
   install -Dm755 "${srcdir}/build/poweroff" "${pkgdir}/usr/local/bin/poweroff"
   ln -sf poweroff "${pkgdir}/usr/local/bin/reboot"
@@ -183,6 +187,10 @@ package() {
     "${pkgdir}/etc/wireplumber/wireplumber.conf.d/10-ferrite.conf"
   install -Dm644 "${root}/config/xdg-desktop-portal/portals.conf" \
     "${pkgdir}/etc/xdg/xdg-desktop-portal/portals.conf"
+  install -Dm644 "${root}/config/xdg-desktop-portal/ferrite.portal" \
+    "${pkgdir}/usr/share/xdg-desktop-portal/portals/ferrite.portal"
+  install -Dm644 "${root}/config/xdg-desktop-portal/org.freedesktop.impl.portal.desktop.ferrite.service" \
+    "${pkgdir}/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.ferrite.service"
 
   # Terminal, shell, btop, fontconfig
   install -Dm644 "${root}/config/foot.ini" "${pkgdir}/etc/xdg/foot/foot.ini"
