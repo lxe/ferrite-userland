@@ -700,6 +700,63 @@ index 9103845..5c442d0 100644
      }
  }
  
+diff --git a/thunar/thunar-file.c b/thunar/thunar-file.c
+index 97fcd90..971ad4a 100644
+--- a/thunar/thunar-file.c
++++ b/thunar/thunar-file.c
+@@ -2954,6 +2954,24 @@ thunar_file_is_local (const ThunarFile *file)
+ 
+ 
+ 
++gboolean
++thunar_file_is_network_fuse (const ThunarFile *file)
++{
++  gchar   *path;
++  gboolean is_net;
++
++  _thunar_return_val_if_fail (THUNAR_IS_FILE (file), FALSE);
++  if (!g_file_has_uri_scheme (file->gfile, "file"))
++    return FALSE;
++
++  path = g_file_get_path (file->gfile);
++  is_net = (path != NULL && strstr (path, "/ferrite-netfs/") != NULL);
++  g_free (path);
++  return is_net;
++}
++
++
++
+ /**
+  * thunar_file_is_parent:
+  * @file  : a #ThunarFile instance.
+diff --git a/thunar/thunar-file.h b/thunar/thunar-file.h
+index 9bd52fb..e20b07d 100644
+--- a/thunar/thunar-file.h
++++ b/thunar/thunar-file.h
+@@ -268,6 +268,8 @@ thunar_file_is_mountpoint (const ThunarFile *file);
+ gboolean
+ thunar_file_is_local (const ThunarFile *file);
+ gboolean
++thunar_file_is_network_fuse (const ThunarFile *file);
++gboolean
+ thunar_file_is_parent (const ThunarFile *file,
+                        const ThunarFile *child);
+ gboolean
+diff --git a/thunar/thunar-icon-factory.c b/thunar/thunar-icon-factory.c
+index 5a5b785..267e284 100644
+--- a/thunar/thunar-icon-factory.c
++++ b/thunar/thunar-icon-factory.c
+@@ -887,7 +887,9 @@ thunar_icon_factory_get_show_thumbnail (const ThunarIconFactory *factory,
+   if (factory->thumbnail_mode == THUNAR_THUMBNAIL_MODE_ALWAYS)
+     return TRUE;
+ 
+-  if (factory->thumbnail_mode == THUNAR_THUMBNAIL_MODE_ONLY_LOCAL && thunar_file_is_local (file))
++  if (factory->thumbnail_mode == THUNAR_THUMBNAIL_MODE_ONLY_LOCAL
++      && thunar_file_is_local (file)
++      && !thunar_file_is_network_fuse (file))
+     return TRUE;
+ 
+   return FALSE;
 diff --git a/thunar/thunar-icon-renderer.c b/thunar/thunar-icon-renderer.c
 index 2221682..12d3467 100644
 --- a/thunar/thunar-icon-renderer.c
@@ -864,7 +921,7 @@ index 15820a7..19afde2 100644
  
  GType
 diff --git a/thunar/thunar-list-model.c b/thunar/thunar-list-model.c
-index 5a2e969..08a96f9 100644
+index 5a2e969..71accd8 100644
 --- a/thunar/thunar-list-model.c
 +++ b/thunar/thunar-list-model.c
 @@ -539,7 +539,7 @@ thunar_list_model_init (ThunarListModel *store)
@@ -876,6 +933,24 @@ index 5a2e969..08a96f9 100644
    store->sort_sign = 1;
    store->sort_func = thunar_file_compare_by_name;
    store->rows = g_sequence_new (g_object_unref);
+@@ -1033,7 +1033,7 @@ thunar_list_model_get_value (GtkTreeModel *model,
+            * check if the files is local or not, and act accordingly */
+           else if (THUNAR_LIST_MODEL (model)->folder_item_count == THUNAR_FOLDER_ITEM_COUNT_ONLY_LOCAL)
+             {
+-              if (thunar_file_is_local (file))
++              if (thunar_file_is_local (file) && !thunar_file_is_network_fuse (file))
+                 {
+                   item_count = thunar_file_get_file_count (file, G_CALLBACK (thunar_list_model_file_count_callback), model);
+                   if (item_count < 0)
+@@ -1041,6 +1041,8 @@ thunar_list_model_get_value (GtkTreeModel *model,
+                   else
+                     g_value_take_string (value, g_strdup_printf (ngettext ("%u item", "%u items", item_count), item_count));
+                 }
++              else if (thunar_file_is_network_fuse (file))
++                g_value_take_string (value, g_strdup ("—"));
+               else
+                 g_value_take_string (value, thunar_file_get_size_string_formatted (file, THUNAR_LIST_MODEL (model)->file_size_binary));
+             }
 diff --git a/thunar/thunar-preferences.c b/thunar/thunar-preferences.c
 index f64491f..8732dd8 100644
 --- a/thunar/thunar-preferences.c
@@ -1798,3 +1873,49 @@ index 6cedd65..22e00eb 100644
                time_str = g_date_time_format (dt_file, date_format);
              }
          }
+diff --git a/thunar/thunar-window.c b/thunar/thunar-window.c
+index 3d558e3..e1659fb 100644
+--- a/thunar/thunar-window.c
++++ b/thunar/thunar-window.c
+@@ -1082,12 +1082,11 @@ thunar_window_init (ThunarWindow *window)
+   gtk_widget_show (window->sidepane_box);
+ 
+   /* left sidepane - preview */
+-  window->sidepane_preview_image = gtk_image_new_from_file ("");
++  window->sidepane_preview_image = gtk_image_new ();
+   gtk_widget_set_margin_top (window->sidepane_preview_image, 10);
+   gtk_widget_set_margin_bottom (window->sidepane_preview_image, 10);
+   gtk_box_pack_end (GTK_BOX (window->sidepane_box), window->sidepane_preview_image, FALSE, TRUE, 0);
+-  if (last_image_preview_visible == TRUE && misc_image_preview_mode == THUNAR_IMAGE_PREVIEW_MODE_EMBEDDED)
+-    gtk_widget_show (window->sidepane_preview_image);
++  /* Only show once an actual image file is selected (avoids empty/broken placeholder). */
+ 
+   g_signal_connect (G_OBJECT (window->sidepane_box), "size-allocate", G_CALLBACK (image_preview_update), window->sidepane_preview_image);
+ 
+@@ -1119,7 +1118,7 @@ thunar_window_init (ThunarWindow *window)
+   gtk_container_add (GTK_CONTAINER (window->right_pane), window->right_pane_box);
+ 
+   /* right sidepane - preview */
+-  window->right_pane_preview_image = gtk_image_new_from_file ("");
++  window->right_pane_preview_image = gtk_image_new ();
+   gtk_widget_set_size_request (window->right_pane_preview_image, 276, -1); /* large thumbnail size + 20 */
+   gtk_box_set_center_widget (GTK_BOX (window->right_pane_box), window->right_pane_preview_image);
+ 
+@@ -4146,7 +4145,7 @@ thunar_window_action_image_preview (ThunarWindow *window)
+ 
+   if (misc_image_preview_mode == THUNAR_IMAGE_PREVIEW_MODE_EMBEDDED)
+     {
+-      gtk_widget_set_visible (window->sidepane_preview_image, !image_preview_visible);
++      gtk_widget_set_visible (window->sidepane_preview_image, !image_preview_visible && window->preview_image_pixbuf != NULL);
+       gtk_widget_set_visible (window->right_pane, FALSE);
+     }
+   else
+@@ -4179,7 +4178,7 @@ thunar_window_image_preview_mode_changed (ThunarWindow *window)
+                 "misc-image-preview-mode", &misc_image_preview_mode,
+                 NULL);
+ 
+-  gtk_widget_set_visible (window->sidepane_preview_image, last_image_preview_visible && misc_image_preview_mode == THUNAR_IMAGE_PREVIEW_MODE_EMBEDDED);
++  gtk_widget_set_visible (window->sidepane_preview_image, last_image_preview_visible && misc_image_preview_mode == THUNAR_IMAGE_PREVIEW_MODE_EMBEDDED && window->preview_image_pixbuf != NULL);
+   gtk_widget_set_visible (window->right_pane, last_image_preview_visible && misc_image_preview_mode == THUNAR_IMAGE_PREVIEW_MODE_STANDALONE);
+ 
+   /* required in case of shortcut activation, in order to signal that the accel key got handled */
