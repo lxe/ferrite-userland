@@ -66,8 +66,8 @@ window.ferrite-picker {
 }
 
 .fpk-topbar {
-  min-height: 46px;
-  padding: 0 12px 0 10px;
+  min-height: 50px;
+  padding: 0 14px;
   background-color: transparent;
 }
 
@@ -75,7 +75,7 @@ window.ferrite-picker {
   min-width: 28px;
   min-height: 28px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   border: none;
   background-color: transparent;
   background-image: none;
@@ -83,8 +83,13 @@ window.ferrite-picker {
   color: #9ba0ac;
 }
 
+.fpk-nav-btn image,
+.fpk-close-btn image {
+  margin-right: 0;
+}
+
 .fpk-nav-btn:hover {
-  background-color: rgba(255, 255, 255, 0.07);
+  background-color: rgba(255, 255, 255, 0.08);
   color: #eef0f5;
 }
 
@@ -106,7 +111,7 @@ button.fpk-col-btn:focus {
   min-width: 28px;
   min-height: 28px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   border: none;
   background-color: transparent;
   background-image: none;
@@ -120,14 +125,19 @@ button.fpk-col-btn:focus {
 }
 
 entry.fpk-path-entry {
-  min-height: 28px;
-  padding: 2px 10px;
+  min-height: 26px;
+  padding: 0 10px;
   border-radius: 8px;
   background-color: #191c25;
   border: 1px solid rgba(255, 255, 255, 0.075);
   color: #eef0f5;
-  font-size: 13px;
+  font-size: 12.5px;
   box-shadow: none;
+}
+
+entry.fpk-path-entry image {
+  margin-left: 0;
+  margin-right: 7px;
 }
 
 entry.fpk-path-entry:focus {
@@ -135,8 +145,8 @@ entry.fpk-path-entry:focus {
 }
 
 entry.fpk-search-entry {
-  min-height: 28px;
-  padding: 2px 10px;
+  min-height: 26px;
+  padding: 0 10px;
   border-radius: 8px;
   background-color: #191c25;
   border: 1px solid rgba(255, 255, 255, 0.10);
@@ -298,8 +308,8 @@ button.fpk-col-btn:hover {
 }
 
 .fpk-footer {
-  min-height: 50px;
-  padding: 0 14px;
+  min-height: 54px;
+  padding: 0 16px;
   background-color: transparent;
 }
 
@@ -330,12 +340,16 @@ button.sh-sq.suggested-action:active {
 }
 
 button.sh-sq {
-  min-height: 30px;
-  padding: 4px 13px;
+  min-height: 26px;
+  padding: 2px 13px;
   border: none;
   color: #eef0f5;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
+}
+
+button.sh-sq image {
+  margin-right: 0;
 }
 
 button.sh-sq:disabled {
@@ -1431,21 +1445,29 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         // ---- Top Bar (exact Thunar navigation + recessed pathbar + search + close) ----
         let top_ebox = gtk_event_box_new();
         gtk_widget_add_events(top_ebox, GDK_BUTTON_PRESS_MASK);
-        let topbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        let topbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         add_class(topbar, "fpk-topbar");
         gtk_container_add(top_ebox, topbar);
 
         let back_btn = gtk_button_new();
         add_class(back_btn, "fpk-nav-btn");
+        gtk_widget_set_size_request(back_btn, 28, 28);
+        gtk_widget_set_valign(back_btn, GTK_ALIGN_CENTER);
         gtk_button_set_image(back_btn, make_icon("go-previous-symbolic", 15));
         let fwd_btn = gtk_button_new();
         add_class(fwd_btn, "fpk-nav-btn");
+        gtk_widget_set_size_request(fwd_btn, 28, 28);
+        gtk_widget_set_valign(fwd_btn, GTK_ALIGN_CENTER);
         gtk_button_set_image(fwd_btn, make_icon("go-next-symbolic", 15));
         let up_btn = gtk_button_new();
         add_class(up_btn, "fpk-nav-btn");
+        gtk_widget_set_size_request(up_btn, 28, 28);
+        gtk_widget_set_valign(up_btn, GTK_ALIGN_CENTER);
         gtk_button_set_image(up_btn, make_icon("go-up-symbolic", 15));
         let home_btn = gtk_button_new();
         add_class(home_btn, "fpk-nav-btn");
+        gtk_widget_set_size_request(home_btn, 28, 28);
+        gtk_widget_set_valign(home_btn, GTK_ALIGN_CENTER);
         gtk_button_set_image(home_btn, make_icon("go-home-symbolic", 15));
 
         gtk_box_pack_start(topbar, back_btn, 0, 0, 0);
@@ -1457,7 +1479,8 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         add_class(path_entry, "fpk-path-entry");
         let pi = cstr("folder-symbolic");
         gtk_entry_set_icon_from_icon_name(path_entry, 0, pi.as_ptr());
-        gtk_widget_set_margin_start(path_entry, 16);
+        gtk_widget_set_size_request(path_entry, -1, 28);
+        gtk_widget_set_margin_start(path_entry, 14);
         gtk_widget_set_margin_end(path_entry, 12);
         gtk_widget_set_valign(path_entry, GTK_ALIGN_CENTER);
         gtk_box_pack_start(topbar, path_entry, 1, 1, 0);
@@ -1466,7 +1489,8 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         add_class(search_entry, "fpk-search-entry");
         let sph = cstr("Filter files…");
         gtk_entry_set_placeholder_text(search_entry, sph.as_ptr());
-        gtk_widget_set_size_request(search_entry, 170, -1);
+        gtk_widget_set_size_request(search_entry, 170, 28);
+        gtk_widget_set_margin_end(search_entry, 8);
         gtk_widget_set_valign(search_entry, GTK_ALIGN_CENTER);
         gtk_widget_set_no_show_all(search_entry, 1);
         gtk_widget_set_visible(search_entry, 0);
@@ -1474,9 +1498,14 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
 
         let search_btn = gtk_button_new();
         add_class(search_btn, "fpk-nav-btn");
+        gtk_widget_set_size_request(search_btn, 28, 28);
+        gtk_widget_set_valign(search_btn, GTK_ALIGN_CENTER);
         gtk_button_set_image(search_btn, make_icon("edit-find-symbolic", 15));
         let close_btn = gtk_button_new();
         add_class(close_btn, "fpk-close-btn");
+        gtk_widget_set_size_request(close_btn, 28, 28);
+        gtk_widget_set_valign(close_btn, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_start(close_btn, 4);
         gtk_button_set_image(close_btn, make_icon("window-close-symbolic", 14));
         gtk_box_pack_end(topbar, close_btn, 0, 0, 0);
         gtk_box_pack_end(topbar, search_btn, 0, 0, 0);
@@ -1517,15 +1546,19 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         let col_name_btn = gtk_button_new_with_label(cstr("Name").as_ptr());
         add_class(col_name_btn, "fpk-col-btn");
         gtk_widget_set_halign(col_name_btn, GTK_ALIGN_START);
+        gtk_widget_set_valign(col_name_btn, GTK_ALIGN_CENTER);
         let col_size_btn = gtk_button_new_with_label(cstr("Size").as_ptr());
         add_class(col_size_btn, "fpk-col-btn");
+        gtk_widget_set_valign(col_size_btn, GTK_ALIGN_CENTER);
         gtk_widget_set_size_request(col_size_btn, 76, -1);
         gtk_widget_set_margin_end(col_size_btn, 16);
         let col_type_lbl = make_label("Type", "fpk-status-lbl");
+        gtk_widget_set_valign(col_type_lbl, GTK_ALIGN_CENTER);
         gtk_widget_set_size_request(col_type_lbl, 154, -1);
         gtk_widget_set_margin_end(col_type_lbl, 12);
         let col_date_btn = gtk_button_new_with_label(cstr("Date Modified  ⌃").as_ptr());
         add_class(col_date_btn, "fpk-col-btn");
+        gtk_widget_set_valign(col_date_btn, GTK_ALIGN_CENTER);
         gtk_widget_set_size_request(col_date_btn, 128, -1);
 
         gtk_box_pack_start(col_hdr, col_name_btn, 1, 1, 0);
@@ -1577,7 +1610,7 @@ pub fn run_file_picker(opts: PickerOptions) -> Option<PathBuf> {
         add_class(save_entry, "fpk-path-entry");
         let sv_ph = cstr("File name…");
         gtk_entry_set_placeholder_text(save_entry, sv_ph.as_ptr());
-        gtk_widget_set_size_request(save_entry, 220, -1);
+        gtk_widget_set_size_request(save_entry, 220, 28);
         gtk_widget_set_valign(save_entry, GTK_ALIGN_CENTER);
         if opts.mode == PickerMode::SaveFile {
             set_entry_text(save_entry, &opts.default_name);
