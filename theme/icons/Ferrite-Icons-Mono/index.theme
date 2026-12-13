@@ -2,7 +2,35 @@
 Name=Ferrite-Icons-Mono
 Comment=Ferrite OS in slate and porcelain
 Inherits=Ferrite-Icons,Adwaita,hicolor
-Directories=scalable/apps,scalable/places,scalable/mimetypes
+Directories=16x16/actions,16x16@2/actions,16x16/places,16x16@2/places,scalable/apps,scalable/places,scalable/mimetypes
+
+[16x16/actions]
+Context=Actions
+Size=16
+Scale=1
+Type=Fixed
+
+[16x16@2/actions]
+Context=Actions
+Size=16
+Scale=2
+Type=Fixed
+
+[16x16/places]
+Context=Places
+Size=16
+MinSize=16
+MaxSize=24
+Scale=1
+Type=Scalable
+
+[16x16@2/places]
+Context=Places
+Size=16
+MinSize=16
+MaxSize=24
+Scale=2
+Type=Scalable
 
 [scalable/apps]
 Context=Applications

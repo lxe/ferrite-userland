@@ -16,11 +16,12 @@ unsafe extern "C" {
     fn vkb_disconnect(h: *mut c_void);
 }
 
-// Valid USB-HID Page 0x07 keyboard evdev keycodes (guaranteed valid DomCode in Chromium/Electron,
-// GTK, Qt, and foot) while excluding ESC (1) and all modifier/lock keys (29=LCtrl, 42=LShift,
-// 54=RShift, 56=LAlt, 58=CapsLock, 69=NumLock, 70=ScrollLock, 97=RCtrl, 100=RAlt, 125/126=Meta).
-// First 3 slots match real Space (57), Enter (28), Tab (15) to match `base` in `connect()`.
-const SAFE_EVDEV_CODES: [u32; 110] = [
+// Standard US PC-104 USB-HID Page 0x07 keyboard evdev keycodes (102 slots — covers all 97
+// printable ASCII + whitespace without any Japanese/international codes like 95=KPJPCOMMA that
+// Chromium/Electron drops as DomCode::NONE), excluding ESC (1) and all modifier/lock keys
+// (29=LCtrl, 42=LShift, 54=RShift, 56=LAlt, 58=CapsLock, 69=NumLock, 70=ScrollLock, 97=RCtrl,
+// 100=RAlt, 125/126=Meta). First 3 slots match real Space (57), Enter (28), Tab (15).
+const SAFE_EVDEV_CODES: [u32; 102] = [
     57, 28, 15, // Space, Enter, Tab
     2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
@@ -28,8 +29,8 @@ const SAFE_EVDEV_CODES: [u32; 110] = [
     43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55,
     59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
     71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
-    85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96,
-    98, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+    86, 87, 88, 96, 98,
+    102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
     183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194,
 ];
 const MAX_KEYMAP_SLOTS: usize = SAFE_EVDEV_CODES.len();
