@@ -73,25 +73,25 @@ build() {
   # 1b. Native freeze-frame Wayland screenshot tool (ferrite-shot)
   local shot_proto="${srcdir}/build/shot-proto"
   mkdir -p "${shot_proto}"
-  wayland-scanner client-header "${wp}/stable/viewporter/viewporter.xml" \
+  wayland-scanner client-header "${wp_dir}/stable/viewporter/viewporter.xml" \
     "${shot_proto}/viewporter-client-protocol.h"
-  wayland-scanner private-code  "${wp}/stable/viewporter/viewporter.xml" \
+  wayland-scanner private-code  "${wp_dir}/stable/viewporter/viewporter.xml" \
     "${shot_proto}/viewporter-protocol.c"
-  wayland-scanner client-header "${wp}/stable/xdg-shell/xdg-shell.xml" \
+  wayland-scanner client-header "${wp_dir}/stable/xdg-shell/xdg-shell.xml" \
     "${shot_proto}/xdg-shell-client-protocol.h"
-  wayland-scanner private-code  "${wp}/stable/xdg-shell/xdg-shell.xml" \
+  wayland-scanner private-code  "${wp_dir}/stable/xdg-shell/xdg-shell.xml" \
     "${shot_proto}/xdg-shell-protocol.c"
-  wayland-scanner client-header "${wp}/unstable/tablet/tablet-unstable-v2.xml" \
+  wayland-scanner client-header "${wp_dir}/unstable/tablet/tablet-unstable-v2.xml" \
     "${shot_proto}/tablet-unstable-v2-client-protocol.h"
-  wayland-scanner private-code  "${wp}/unstable/tablet/tablet-unstable-v2.xml" \
+  wayland-scanner private-code  "${wp_dir}/unstable/tablet/tablet-unstable-v2.xml" \
     "${shot_proto}/tablet-unstable-v2-protocol.c"
-  wayland-scanner client-header "${wp}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
+  wayland-scanner client-header "${wp_dir}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
     "${shot_proto}/xdg-output-unstable-v1-client-protocol.h"
-  wayland-scanner private-code  "${wp}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
+  wayland-scanner private-code  "${wp_dir}/unstable/xdg-output/xdg-output-unstable-v1.xml" \
     "${shot_proto}/xdg-output-unstable-v1-protocol.c"
-  wayland-scanner client-header "${wp}/staging/cursor-shape/cursor-shape-v1.xml" \
+  wayland-scanner client-header "${wp_dir}/staging/cursor-shape/cursor-shape-v1.xml" \
     "${shot_proto}/cursor-shape-v1-client-protocol.h"
-  wayland-scanner private-code  "${wp}/staging/cursor-shape/cursor-shape-v1.xml" \
+  wayland-scanner private-code  "${wp_dir}/staging/cursor-shape/cursor-shape-v1.xml" \
     "${shot_proto}/cursor-shape-v1-protocol.c"
   wayland-scanner client-header "${root}/apps/bar/protocols/wlr-layer-shell-unstable-v1.xml" \
     "${shot_proto}/wlr-layer-shell-unstable-v1-client-protocol.h"

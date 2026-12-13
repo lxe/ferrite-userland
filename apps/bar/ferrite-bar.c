@@ -132,8 +132,6 @@ static int cached_yy_state = 0; // 0=stopped, 1=running, 2=recording, 3=transcri
 static int inotify_fd = -1;
 static uint64_t yy_anim_start_ms = 0;
 static uint64_t last_anim_frame_ms = 0;
-static double cached_thermal_w = 0.0;
-static double cached_gpu_thermal_w = 0.0;
 static int last_hover_target = -1;
 static uint64_t last_hud_spawn_ms = 0;
 static uint64_t last_ddc_bump_ms = 0;
@@ -791,6 +789,77 @@ static void draw_text_ellip(cairo_t *cr, PangoLayout *layout, PangoFontDescripti
     pango_cairo_show_layout(cr, layout);
 }
 
+// One fixed logical slot per sensor, including the unavailable state.
+static const double thermal_width = 72.0;
+
+static void draw_thermal(cairo_t *cr, PangoLayout *layout, PangoFontDescription *font,
+                         TrayKind kind, int temp, double x, double y, double height) {
+    double cy = y + height * 0.5;
+    tray[n_tray++] = (TrayItem){ kind, "", x, y, thermal_width, height, true };
+    if (ptr_surface == surface && hit_rect(ptr_x, ptr_y, x, y, thermal_width, height)) {
+        squircle_path(cr, x, y, thermal_width, height, 8.0);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
+        cairo_fill(cr);
+    }
+
+    cairo_save(cr);
+    // Snap straight strokes to physical pixels, including at fractional scale.
+    double cx = x + 17.0, center_y = cy, scale = 1.0, dy = 0.0;
+    cairo_user_to_device(cr, &cx, &center_y);
+    cairo_user_to_device_distance(cr, &scale, &dy);
+    int stroke = (int)fmax(1.0, round(1.35 * scale));
+    double offset = (stroke & 1) ? 0.5 : 0.0;
+    cairo_identity_matrix(cr);
+    cairo_translate(cr, floor(cx) + offset, floor(center_y) + offset);
+    cairo_set_line_width(cr, stroke);
+    double unit = scale * 0.75; // 18 px chip at 4/3 scale, including stroke
+    double body = round(5 * unit), core = round(2 * unit);
+    double outer = round(8 * unit), pitch = round(3 * unit);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (temp < 0) cairo_set_source_rgb(cr, 0.557, 0.573, 0.612);
+    else if (temp >= 85) cairo_set_source_rgb(cr, 1.0, 0.36, 0.38);
+    else if (temp >= 70) cairo_set_source_rgb(cr, 0.99, 0.81, 0.22);
+    else cairo_set_source_rgb(cr, 0.204, 0.827, 0.600);
+
+    cairo_new_path(cr);
+    if (kind == TRAY_THERMAL) {
+        // CPU package, die and pins.
+        cairo_rectangle(cr, -body, -body, 2 * body, 2 * body);
+        cairo_rectangle(cr, -core, -core, 2 * core, 2 * core);
+        for (int i = 0; i < 4; ++i) {
+            for (int pin = -1; pin <= 1; ++pin) {
+                cairo_move_to(cr, pin * pitch, -body);
+                cairo_line_to(cr, pin * pitch, -outer);
+            }
+            cairo_rotate(cr, M_PI / 2);
+        }
+    } else {
+        // Graphics card with a fan, rear bracket and PCIe contacts.
+        double left = -round(7 * unit), right = round(9 * unit);
+        double edge = round(8 * unit);
+        cairo_rectangle(cr, left, -body, right - left, 2 * body);
+        cairo_move_to(cr, -right, -edge);
+        cairo_line_to(cr, left, -edge);
+        cairo_line_to(cr, left, edge);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, pitch, 0, pitch, 0, 2 * M_PI);
+        for (int i = -1; i <= 1; i += 2) {
+            cairo_move_to(cr, -body, i * core);
+            cairo_line_to(cr, -pitch, i * core);
+        }
+        cairo_move_to(cr, -pitch, edge);
+        cairo_line_to(cr, pitch, edge);
+    }
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    char value[24] = "—°C";
+    if (temp >= 0) snprintf(value, sizeof(value), "%d°C", temp);
+    double tx = x + thermal_width - 6.0 - measure_text(layout, font, value);
+    draw_text_ellip(cr, layout, font, value, tx, cy, 0, 0.82, 0.84, 0.88, 0.98);
+}
+
 static const char *window_display_name(const WindowItem *w) {
     if (w->title[0]) return w->title;
     if (w->app_id[0]) return w->app_id;
@@ -905,6 +974,9 @@ static void render(void) {
         f_win = pango_font_description_from_string("Inter Medium 9.5");
         f_tray = pango_font_description_from_string("Inter Medium 9.5");
         f_clock = pango_font_description_from_string("Inter SemiBold 9.5");
+        // Proportional minutes would move every widget anchored to the clock.
+        pango_font_description_set_features_static(f_clock, "tnum=1");
+        pango_font_description_set_features_static(f_tray, "tnum=1");
     }
     cairo_set_font_options(cr, fopt);
 
@@ -993,70 +1065,11 @@ static void render(void) {
     draw_text_ellip(cr, layout, f_clock, clk, rx + 8.0, cy, 0, 0.933, 0.941, 0.961, 0.95);
     rx -= 6.0;
 
-    // GPU Thermal pill (right of CPU thermal, left of Clock; fixed width so digits never shift neighbors)
-    if (cached_gpu_temp_c >= 0) {
-        char tb[24];
-        snprintf(tb, sizeof(tb), "%d°C", cached_gpu_temp_c);
-        double lbl_w = measure_text(layout, f_tray, "GPU");
-        if (cached_gpu_thermal_w <= 0.0) {
-            double mw = 16.0 + lbl_w + 5.0 + measure_text(layout, f_tray, "99°C") + 8.0;
-            cached_gpu_thermal_w = (mw < 78.0) ? 78.0 : ceil(mw);
-        }
-        double tw = cached_gpu_thermal_w;
-        rx -= tw;
-        bool t_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
-        tray[n_tray++] = (TrayItem){ TRAY_GPU_THERMAL, "", rx, py, tw, ph, true };
-        if (t_hov) {
-            squircle_path(cr, rx, py, tw, ph, 8.0);
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
-            cairo_fill(cr);
-        }
-        cairo_new_path(cr);
-        if (cached_gpu_temp_c >= 85) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.95);
-        else if (cached_gpu_temp_c >= 70) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.95);
-        else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.90);
-        cairo_arc(cr, rx + 9.0, cy, 2.8, 0, 2 * M_PI);
-        cairo_fill(cr);
-        draw_text_ellip(cr, layout, f_tray, "GPU", rx + 16.0, cy, 0, 0.557, 0.573, 0.612, 0.85);
-        double text_w = measure_text(layout, f_tray, tb);
-        double tx = rx + tw - 7.0 - text_w;
-        if (tx < rx + 16.0 + lbl_w + 4.0) tx = rx + 16.0 + lbl_w + 4.0;
-        draw_text_ellip(cr, layout, f_tray, tb, tx, cy, tw - 18.0, 0.776, 0.788, 0.816, 0.95);
-        rx -= 4.0;
-    }
-
-    // CPU Thermal pill (fixed width so temperature changes never shift neighbors)
-    if (cached_temp_c >= 0) {
-        char tb[24];
-        snprintf(tb, sizeof(tb), "%d°C", cached_temp_c);
-        double lbl_w = measure_text(layout, f_tray, "CPU");
-        if (cached_thermal_w <= 0.0) {
-            double mw = 16.0 + lbl_w + 5.0 + measure_text(layout, f_tray, "99°C") + 8.0;
-            cached_thermal_w = (mw < 78.0) ? 78.0 : ceil(mw);
-        }
-        double tw = cached_thermal_w;
-        rx -= tw;
-        bool t_hov = (ptr_surface == surface) && hit_rect(ptr_x, ptr_y, rx, py, tw, ph);
-        tray[n_tray++] = (TrayItem){ TRAY_THERMAL, "", rx, py, tw, ph, true };
-        if (t_hov) {
-            squircle_path(cr, rx, py, tw, ph, 8.0);
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.08);
-            cairo_fill(cr);
-        }
-        // Colored thermal dot
-        cairo_new_path(cr);
-        if (cached_temp_c >= 85) cairo_set_source_rgba(cr, 0.984, 0.443, 0.522, 0.95);
-        else if (cached_temp_c >= 70) cairo_set_source_rgba(cr, 0.984, 0.749, 0.141, 0.95);
-        else cairo_set_source_rgba(cr, 0.204, 0.827, 0.600, 0.90);
-        cairo_arc(cr, rx + 9.0, cy, 2.8, 0, 2 * M_PI);
-        cairo_fill(cr);
-        draw_text_ellip(cr, layout, f_tray, "CPU", rx + 16.0, cy, 0, 0.557, 0.573, 0.612, 0.85);
-        double text_w = measure_text(layout, f_tray, tb);
-        double tx = rx + tw - 7.0 - text_w;
-        if (tx < rx + 16.0 + lbl_w + 4.0) tx = rx + 16.0 + lbl_w + 4.0;
-        draw_text_ellip(cr, layout, f_tray, tb, tx, cy, tw - 18.0, 0.776, 0.788, 0.816, 0.95);
-        rx -= 6.0;
-    }
+    rx -= thermal_width;
+    draw_thermal(cr, layout, f_tray, TRAY_GPU_THERMAL, cached_gpu_temp_c, rx, py, ph);
+    rx -= thermal_width + 4.0;
+    draw_thermal(cr, layout, f_tray, TRAY_THERMAL, cached_temp_c, rx, py, ph);
+    rx -= 6.0;
 
     // Settings icon button (positioned to the left of the temperature monitors)
     double set_w = 30.0;

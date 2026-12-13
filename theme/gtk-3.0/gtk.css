@@ -887,10 +887,37 @@ window.thunar.csd > decoration:backdrop {
 }
 
 /* Keep Thunar's integrated title bar and footer flat. */
+/* The empty ends of the header remain available for moving the window. */
+.thunar headerbar {
+  padding: 0 14px;
+  min-height: 46px;
+}
 .thunar headerbar toolbar {
+  margin: 0 36px 0 6px;
   padding: 0;
   border: none;
   background: transparent;
+}
+.thunar headerbar toolbar button {
+  min-width: 24px;
+  min-height: 24px;
+  margin: 5px 1px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.thunar headerbar toolbar entry {
+  min-height: 22px;
+  margin: 7px 24px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background-color: @sh_surface_subtle;
+  box-shadow: none;
+}
+.thunar headerbar toolbar entry image.left {
+  margin-right: 5px;
+}
+.thunar headerbar toolbar entry:focus {
+  border-color: @sh_accent;
 }
 .thunar statusbar *,
 .thunar statusbar frame > border {

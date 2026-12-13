@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Thunar centers the full canvas on the corner of the base icon. -->
+  <circle cx="13" cy="13" r="8" fill="#252c3c" stroke="#15171e" stroke-width="1.5"/>
+  <path d="M10 16l6-6m-6 0h6v6" fill="none" stroke="#93bfff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
