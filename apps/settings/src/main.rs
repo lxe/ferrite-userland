@@ -914,6 +914,7 @@ struct App {
     time_loc_lbl: *mut c_void,
     time_detect_btn: *mut c_void,
     time_tz_combo: *mut c_void,
+    time_tz_loaded: bool,
     time_24h_sw: *mut c_void,
     time_ntp_sw: *mut c_void,
     time_ntp_entry: *mut c_void,
@@ -965,13 +966,31 @@ fn page_has_save_cta(page_id: &str) -> bool {
     matches!(page_id, "dictation" | "keyboard" | "mouse" | "fonts" | "display" | "time")
 }
 
+fn ensure_timezones_loaded(app: &mut App) {
+    if app.time_tz_loaded {
+        return;
+    }
+    app.time_tz_loaded = true;
+    let cur_tz = time_ntp::current_timezone();
+    app.updating_ui = true;
+    unsafe { gtk_combo_box_text_remove_all(app.time_tz_combo) };
+    for tz in time_ntp::list_timezones() {
+        combo_append(app.time_tz_combo, &tz, &tz);
+    }
+    set_combo_id(app.time_tz_combo, &cur_tz);
+    app.updating_ui = false;
+}
+
 fn update_footer_cta(app: &mut App, page_id: &'static str) {
     app.active_page = page_id;
     match page_id {
         "sound" => refresh_sound(app),
         "dictation" => refresh_yapyap_state(app),
         "sensors" => refresh_sensors(app),
-        "time" => refresh_time_clock(app),
+        "time" => {
+            ensure_timezones_loaded(app);
+            refresh_time_clock(app);
+        }
         "display" => {
             if app.ddc_mon.is_none() {
                 start_ddc_probe(app);
@@ -1301,6 +1320,7 @@ fn poll_ddc_and_time(app: &mut App) {
                 app.time_cfg.location_label = loc.label.clone();
                 set_label(app.time_loc_lbl, &loc.label);
                 let _ = time_ntp::set_timezone(&loc.timezone);
+                ensure_timezones_loaded(app);
                 app.updating_ui = true;
                 set_combo_id(app.time_tz_combo, &loc.timezone);
                 app.updating_ui = false;
@@ -3742,9 +3762,7 @@ fn main() {
         let time_tz_combo = gtk_combo_box_text_new();
         gtk_widget_set_size_request(time_tz_combo, 260, -1);
         let cur_tz = time_ntp::current_timezone();
-        for tz in time_ntp::list_timezones() {
-            combo_append(time_tz_combo, &tz, &tz);
-        }
+        combo_append(time_tz_combo, &cur_tz, &cur_tz);
         set_combo_id(time_tz_combo, &cur_tz);
         gtk_box_pack_start(grp_loc, make_row("Timezone", "", time_tz_combo), 0, 0, 0);
 
@@ -4022,6 +4040,7 @@ fn main() {
             time_loc_lbl,
             time_detect_btn,
             time_tz_combo,
+            time_tz_loaded: false,
             time_24h_sw,
             time_ntp_sw,
             time_ntp_entry,
