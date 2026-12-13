@@ -1,0 +1,18 @@
+[package]
+name = "ferrite-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native GTK4 file manager and XDG portal file/wallpaper picker for Ferrite OS"
+
+[[bin]]
+name = "ferrite-files"
+path = "src/main.rs"
+
+[dependencies]
+ferrite-ui = { path = "../ferrite-ui" }
+gtk4.workspace = true
+glib.workspace = true
+gio.workspace = true
+pango.workspace = true
+libc.workspace = true

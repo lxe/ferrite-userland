@@ -1,5 +1,6 @@
 /build/
 /dist/
+/apps/target/
 /apps/*/target/
 /packages/*/src/
 /packages/*/pkg/
