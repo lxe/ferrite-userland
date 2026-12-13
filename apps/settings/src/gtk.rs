@@ -279,6 +279,8 @@ unsafe extern "C" {
     pub fn gtk_container_add(c: *mut c_void, w: *mut c_void);
     pub fn gtk_container_set_border_width(c: *mut c_void, bw: c_uint);
     pub fn gtk_container_get_children(c: *mut c_void) -> *mut GList;
+    pub fn gtk_overlay_new() -> *mut c_void;
+    pub fn gtk_overlay_add_overlay(overlay: *mut c_void, widget: *mut c_void);
 
     pub fn gtk_widget_destroy(w: *mut c_void);
     pub fn gtk_widget_show(w: *mut c_void);
@@ -792,6 +794,8 @@ pub enum SquircleKind {
     Inset = 5,
     Search = 6,
     NavRow = 7,
+    Well = 8,
+    Modal = 9,
 }
 
 extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_void) -> c_int {
@@ -864,6 +868,10 @@ extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_voi
                 5 => (10.0, (0.063, 0.071, 0.094, 1.0), (1.0, 1.0, 1.0, 0.10), (1.0, 1.0, 1.0, 0.075)),
                 // Sidebar search box
                 6 => (11.0, (0.110, 0.122, 0.149, 1.0), (1.0, 1.0, 1.0, 0.10), (1.0, 1.0, 1.0, 0.06)),
+                // Recessed iOS/macOS Settings list well
+                8 => (13.0, (0.059, 0.067, 0.088, 0.94), (0.0, 0.0, 0.0, 0.44), (1.0, 1.0, 1.0, 0.068)),
+                // Elevated in-window modal sheet
+                9 => (16.0, (0.094, 0.106, 0.137, 0.99), (1.0, 1.0, 1.0, 0.18), (1.0, 1.0, 1.0, 0.10)),
                 // Navigation rail row
                 _ => {
                     if selected {

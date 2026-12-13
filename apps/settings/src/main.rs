@@ -560,6 +560,125 @@ button.sh-chord-btn.recording {
   padding: 6px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
+
+.sh-sec-hdr {
+  margin-bottom: 10px;
+}
+
+.sh-sec-title {
+  color: #9ba0ac;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.sh-sec-meta {
+  color: #676c78;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sh-well {
+  padding: 2px 0;
+}
+
+.sh-well-row {
+  padding: 12px 16px;
+}
+
+.sh-well-row-sep {
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.sh-row-badge {
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 9px;
+  background-color: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  color: #c6c9d0;
+}
+
+.sh-row-badge-active {
+  background-color: rgba(52, 211, 153, 0.11);
+  border-color: rgba(52, 211, 153, 0.22);
+  color: #6ee7b7;
+}
+
+.sh-empty-well {
+  padding: 28px 24px 26px 24px;
+}
+
+.sh-empty-ico {
+  opacity: 0.34;
+  color: #9ba0ac;
+}
+
+.sh-empty-title {
+  color: #cfd3dc;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sh-empty-sub {
+  color: #6f7480;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+button.sh-sq.sh-icon-sq {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 7px;
+}
+
+button.sh-sq.sh-compact-btn {
+  min-height: 29px;
+  padding: 3px 11px;
+  font-size: 12.5px;
+}
+
+.sh-modal-scrim {
+  background-color: rgba(7, 9, 13, 0.68);
+  border-radius: 16px;
+}
+
+.sh-modal-card {
+  padding: 0;
+}
+
+.sh-modal-hdr {
+  padding: 18px 18px 12px 22px;
+}
+
+.sh-modal-title {
+  color: #eef0f5;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sh-modal-body {
+  padding: 4px 22px 14px 22px;
+}
+
+.sh-modal-foot {
+  padding: 12px 22px 16px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sh-field-lbl {
+  color: #9ba0ac;
+  font-size: 12px;
+  font-weight: 500;
+  margin-bottom: 5px;
+}
+
+.sh-shares-wrap {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: rgba(9, 10, 15, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
 "#;
 
 #[derive(Clone, Copy)]
@@ -624,7 +743,7 @@ const PAGES: &[NavPage] = &[
     NavPage {
         id: "network",
         title: "Network",
-        icon: "ferrite-network-symbolic",
+        icon: "network-wired-symbolic",
         section: "System",
         keywords: "network smb cifs bonjour mdns ws-discovery nas share drive mount remote files lan",
     },
@@ -939,9 +1058,12 @@ struct App {
     // Network Drives & Discovery (SMB2/3 + Bonjour/mDNS + WS-Discovery)
     net_mounts_box: *mut c_void,
     net_hosts_box: *mut c_void,
-    net_shares_box: *mut c_void,
-    net_shares_hdr: *mut c_void,
+    net_disc_meta_lbl: *mut c_void,
     net_scan_btn: *mut c_void,
+    net_modal_overlay: *mut c_void,
+    net_shares_wrap: *mut c_void,
+    net_shares_hdr: *mut c_void,
+    net_shares_box: *mut c_void,
     net_host_entry: *mut c_void,
     net_share_entry: *mut c_void,
     net_seg_guest: *mut c_void,
@@ -961,6 +1083,7 @@ struct App {
     net_shares_result: Arc<Mutex<Option<Result<netfs::SharesResult, String>>>>,
     net_action_result: Arc<Mutex<Option<Result<String, String>>>>,
     net_loaded_once: bool,
+    net_modal_open: bool,
 
     // System & Sensors widgets & state
     rapl: RaplTracker,
@@ -1047,12 +1170,13 @@ fn update_footer_cta(app: &mut App, page_id: &'static str) {
 }
 
 fn select_page(app: &mut App, page_id: &str) {
+    let open_connect = page_id == "network-add" || page_id == "connect";
     let target = match page_id {
         "input" => "keyboard",
         "audio" => "sound",
         "yapyap" | "voice" => "dictation",
         "system" => "sensors",
-        "smb" | "shares" | "drives" | "lan" | "cifs" => "network",
+        "smb" | "shares" | "drives" | "lan" | "cifs" | "network-add" | "connect" => "network",
         "clock" | "date" | "location" | "ntp" => "time",
         "font" | "appearance" | "smoothing" => "fonts",
         other => other,
@@ -1065,6 +1189,9 @@ fn select_page(app: &mut App, page_id: &str) {
         }
         set_label(app.pane_title, page.0.title);
         update_footer_cta(app, page.0.id);
+        if open_connect {
+            open_net_modal(app, None, None);
+        }
     }
 }
 
@@ -1092,6 +1219,56 @@ fn sync_net_auth_mode(app: &App) {
     }
 }
 
+fn open_net_modal(app: &mut App, prefill_host: Option<&str>, auto_browse_port: Option<u16>) {
+    app.net_modal_open = true;
+    set_net_status(app, " ", "sh-text-muted-sm");
+    clear_box(app.net_shares_box);
+    unsafe {
+        gtk_widget_set_visible(app.net_shares_wrap, 0);
+        if let Some(h) = prefill_host {
+            set_entry_text(app.net_host_entry, h);
+            set_entry_text(app.net_share_entry, "");
+        }
+        gtk_widget_set_visible(app.net_modal_overlay, 1);
+        gtk_widget_grab_focus(if prefill_host.is_some() {
+            app.net_share_entry
+        } else {
+            app.net_host_entry
+        });
+    }
+    if let (Some(h), Some(port)) = (prefill_host, auto_browse_port) {
+        trigger_net_browse_shares(app, h.to_string(), port);
+    }
+}
+
+fn close_net_modal(app: &mut App) {
+    app.net_modal_open = false;
+    unsafe {
+        gtk_widget_set_visible(app.net_modal_overlay, 0);
+    }
+}
+
+extern "C" fn on_net_open_modal_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    open_net_modal(app, None, None);
+}
+
+extern "C" fn on_net_close_modal_clicked(_btn: *mut c_void, data: *mut c_void) {
+    let app = unsafe { &mut *(data as *mut App) };
+    close_net_modal(app);
+}
+
+extern "C" fn on_net_scrim_press(_w: *mut c_void, _ev: *mut GdkEventButton, data: *mut c_void) -> c_int {
+    let app = unsafe { &mut *(data as *mut App) };
+    close_net_modal(app);
+    1
+}
+
+extern "C" fn on_net_modal_card_press(_w: *mut c_void, _ev: *mut GdkEventButton, _data: *mut c_void) -> c_int {
+    // Consume clicks inside the modal sheet so they don't bubble to the scrim
+    1
+}
+
 fn trigger_net_mounts_refresh(app: &App) {
     let slot = app.net_mounts_result.clone();
     thread::spawn(move || {
@@ -1107,7 +1284,7 @@ fn trigger_net_refresh(app: &App, active_scan: bool) {
     let hslot = app.net_hosts_result.clone();
     unsafe { gtk_widget_set_sensitive(app.net_scan_btn, 0) };
     if active_scan {
-        set_net_status(app, "Scanning Bonjour & WS-Discovery…", "sh-text-muted-sm");
+        set_label(app.net_disc_meta_lbl, "Scanning…");
     }
     thread::spawn(move || {
         let res = netfs::discover(active_scan);
@@ -1330,8 +1507,7 @@ extern "C" fn on_net_auto_toggled(sw: *mut c_void, _pspec: *mut c_void, data: *m
 extern "C" fn on_net_host_browse_clicked(_btn: *mut c_void, data: *mut c_void) {
     let p = unsafe { &*(data as *const NetRowPayload) };
     let app = unsafe { &mut *p.app };
-    set_entry_text(app.net_host_entry, &p.arg1);
-    trigger_net_browse_shares(app, p.arg1.clone(), p.port);
+    open_net_modal(app, Some(&p.arg1), Some(p.port));
 }
 
 extern "C" fn on_net_share_pick_clicked(_btn: *mut c_void, data: *mut c_void) {
@@ -1339,31 +1515,12 @@ extern "C" fn on_net_share_pick_clicked(_btn: *mut c_void, data: *mut c_void) {
     let app = unsafe { &mut *p.app };
     set_entry_text(app.net_host_entry, &p.arg1);
     set_entry_text(app.net_share_entry, &p.arg2);
-    let user = get_entry_text(app.net_user_entry);
-    let pass = get_entry_text(app.net_pass_entry);
-    let guest = app.net_guest_mode || (user.trim().is_empty() && pass.is_empty());
-    let auto = unsafe { gtk_switch_get_active(app.net_auto_sw) != 0 };
-    trigger_net_mount(
-        app,
-        p.arg1.clone(),
-        p.port,
-        p.arg2.clone(),
-        user,
-        pass,
-        guest,
-        true,
-        auto,
-    );
+    set_net_status(app, &format!("Selected share /{}", p.arg2), "sh-text-muted-sm");
 }
 
 extern "C" fn on_net_scan_clicked(_btn: *mut c_void, data: *mut c_void) {
     let app = unsafe { &mut *(data as *mut App) };
     trigger_net_refresh(app, true);
-}
-
-extern "C" fn on_net_refresh_clicked(_btn: *mut c_void, data: *mut c_void) {
-    let app = unsafe { &mut *(data as *mut App) };
-    trigger_net_mounts_refresh(app);
 }
 
 extern "C" fn on_net_guest_clicked(_btn: *mut c_void, data: *mut c_void) {
@@ -1418,19 +1575,74 @@ extern "C" fn on_net_mount_clicked(_btn: *mut c_void, data: *mut c_void) {
     trigger_net_mount(app, host, port, share, user, pass, guest, true, auto);
 }
 
+fn make_well_row(
+    icon_name: &str,
+    active_badge: bool,
+    title: &str,
+    subtitle: &str,
+    control: *mut c_void,
+    first: bool,
+) -> *mut c_void {
+    unsafe {
+        let row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        add_class(row, "sh-well-row");
+        if !first {
+            add_class(row, "sh-well-row-sep");
+        }
+        let badge = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        add_class(badge, "sh-row-badge");
+        if active_badge {
+            add_class(badge, "sh-row-badge-active");
+        }
+        gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+        let ico = make_icon(icon_name, 16);
+        gtk_widget_set_halign(ico, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(ico, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(badge, ico, 1, 1, 0);
+        gtk_box_pack_start(row, badge, 0, 0, 0);
+
+        let text_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        gtk_widget_set_valign(text_col, GTK_ALIGN_CENTER);
+        let t_lbl = make_label(title, "sh-row-title");
+        gtk_box_pack_start(text_col, t_lbl, 0, 0, 0);
+        if !subtitle.is_empty() {
+            let s_lbl = make_label(subtitle, "sh-row-subtitle");
+            gtk_box_pack_start(text_col, s_lbl, 0, 0, 0);
+        }
+        gtk_box_pack_start(row, text_col, 1, 1, 0);
+        gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
+        gtk_box_pack_end(row, control, 0, 0, 0);
+        row
+    }
+}
+
 fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
     let app_ref = unsafe { &*app };
     clear_box(app_ref.net_mounts_box);
     unsafe {
         if mounts.is_empty() {
-            let empty = make_label("No network drives mounted or saved yet.", "sh-text-muted-sm");
-            gtk_widget_set_margin_top(empty, 8);
-            gtk_widget_set_margin_bottom(empty, 8);
-            gtk_box_pack_start(app_ref.net_mounts_box, empty, 0, 0, 0);
+            let box_v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+            add_class(box_v, "sh-empty-well");
+            gtk_widget_set_halign(box_v, GTK_ALIGN_CENTER);
+
+            let ico = make_icon("network-wired-symbolic", 34);
+            add_class(ico, "sh-empty-ico");
+            gtk_widget_set_halign(ico, GTK_ALIGN_CENTER);
+            gtk_widget_set_margin_bottom(ico, 4);
+
+            let ttl = make_label("No network drives", "sh-empty-title");
+            gtk_widget_set_halign(ttl, GTK_ALIGN_CENTER);
+            let sub = make_label("Mounted SMB3 shares appear here and in Files", "sh-empty-sub");
+            gtk_widget_set_halign(sub, GTK_ALIGN_CENTER);
+
+            gtk_box_pack_start(box_v, ico, 0, 0, 0);
+            gtk_box_pack_start(box_v, ttl, 0, 0, 0);
+            gtk_box_pack_start(box_v, sub, 0, 0, 0);
+            gtk_box_pack_start(app_ref.net_mounts_box, box_v, 0, 0, 0);
             gtk_widget_show_all(app_ref.net_mounts_box);
             return;
         }
-        for m in mounts {
+        for (idx, m) in mounts.iter().enumerate() {
             let sub = if m.mounted {
                 let mut meta = format!("//{}/{}", m.host, m.share);
                 if !m.dialect.is_empty() {
@@ -1451,9 +1663,10 @@ fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
                 )
             };
 
-            let actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+            let actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
             if m.mounted {
-                let open_btn = make_icon_button("ferrite-folder-symbolic", "Open", None);
+                let open_btn = make_icon_button("folder-new-symbolic", "Open", None);
+                add_class(open_btn, "sh-compact-btn");
                 attach_squircle(open_btn, SquircleKind::Button);
                 attach_net_click(
                     open_btn,
@@ -1465,7 +1678,8 @@ fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
                         port: m.port,
                     },
                 );
-                let um_btn = make_icon_button("ferrite-close-symbolic", "Unmount", None);
+                let um_btn = make_icon_button("", "Unmount", None);
+                add_class(um_btn, "sh-compact-btn");
                 attach_squircle(um_btn, SquircleKind::Button);
                 attach_net_click(
                     um_btn,
@@ -1480,7 +1694,8 @@ fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
                 gtk_box_pack_start(actions, open_btn, 0, 0, 0);
                 gtk_box_pack_start(actions, um_btn, 0, 0, 0);
             } else {
-                let m_btn = make_icon_button("ferrite-network-symbolic", "Mount", None);
+                let m_btn = make_icon_button("", "Mount", None);
+                add_class(m_btn, "sh-compact-btn");
                 attach_squircle(m_btn, SquircleKind::Button);
                 attach_net_click(
                     m_btn,
@@ -1511,7 +1726,11 @@ fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
                 connect(sw, "notify::active", on_net_auto_toggled as *const c_void, raw);
                 gtk_box_pack_start(actions, sw, 0, 0, 0);
 
-                let fg_btn = make_icon_button("", "Forget", None);
+                let fg_btn = gtk_button_new();
+                add_class(fg_btn, "sh-icon-sq");
+                gtk_button_set_image(fg_btn, make_icon("ferrite-close-symbolic", 13));
+                let ftip = cstr("Remove saved drive");
+                gtk_widget_set_tooltip_text(fg_btn, ftip.as_ptr());
                 attach_squircle(fg_btn, SquircleKind::Button);
                 attach_net_click(
                     fg_btn,
@@ -1527,7 +1746,7 @@ fn rebuild_net_mounts_ui(app: *mut App, mounts: &[netfs::MountEntry]) {
             }
             gtk_box_pack_start(
                 app_ref.net_mounts_box,
-                make_row(&m.label, &sub, actions),
+                make_well_row("network-wired-symbolic", m.mounted, &m.label, &sub, actions, idx == 0),
                 0,
                 0,
                 0,
@@ -1542,17 +1761,28 @@ fn rebuild_net_hosts_ui(app: *mut App, hosts: &[netfs::DiscoveredHost]) {
     clear_box(app_ref.net_hosts_box);
     unsafe {
         if hosts.is_empty() {
-            let empty = make_label(
-                "No local servers discovered yet (Bonjour / WS-Discovery).",
-                "sh-text-muted-sm",
-            );
-            gtk_widget_set_margin_top(empty, 8);
-            gtk_widget_set_margin_bottom(empty, 8);
-            gtk_box_pack_start(app_ref.net_hosts_box, empty, 0, 0, 0);
+            let box_v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+            add_class(box_v, "sh-empty-well");
+            gtk_widget_set_halign(box_v, GTK_ALIGN_CENTER);
+
+            let ico = make_icon("network-wired-symbolic", 34);
+            add_class(ico, "sh-empty-ico");
+            gtk_widget_set_halign(ico, GTK_ALIGN_CENTER);
+            gtk_widget_set_margin_bottom(ico, 4);
+
+            let ttl = make_label("No servers discovered", "sh-empty-title");
+            gtk_widget_set_halign(ttl, GTK_ALIGN_CENTER);
+            let sub = make_label("Scanning LAN via Bonjour & WS-Discovery", "sh-empty-sub");
+            gtk_widget_set_halign(sub, GTK_ALIGN_CENTER);
+
+            gtk_box_pack_start(box_v, ico, 0, 0, 0);
+            gtk_box_pack_start(box_v, ttl, 0, 0, 0);
+            gtk_box_pack_start(box_v, sub, 0, 0, 0);
+            gtk_box_pack_start(app_ref.net_hosts_box, box_v, 0, 0, 0);
             gtk_widget_show_all(app_ref.net_hosts_box);
             return;
         }
-        for h in hosts {
+        for (idx, h) in hosts.iter().enumerate() {
             let src = if h.source.contains("ws-discovery") && h.source.contains("mdns") {
                 "Bonjour · WS-Discovery"
             } else if h.source.contains("ws-discovery") {
@@ -1571,7 +1801,8 @@ fn rebuild_net_hosts_ui(app: *mut App, hosts: &[netfs::DiscoveredHost]) {
             } else {
                 h.hostname.clone()
             };
-            let browse_btn = make_icon_button("ferrite-folder-symbolic", "Browse", None);
+            let browse_btn = make_icon_button("pan-end-symbolic", "Connect", None);
+            add_class(browse_btn, "sh-compact-btn");
             attach_squircle(browse_btn, SquircleKind::Button);
             attach_net_click(
                 browse_btn,
@@ -1585,7 +1816,7 @@ fn rebuild_net_hosts_ui(app: *mut App, hosts: &[netfs::DiscoveredHost]) {
             );
             gtk_box_pack_start(
                 app_ref.net_hosts_box,
-                make_row(&h.name, &sub, browse_btn),
+                make_well_row("network-wired-symbolic", false, &h.name, &sub, browse_btn, idx == 0),
                 0,
                 0,
                 0,
@@ -1600,22 +1831,26 @@ fn rebuild_net_shares_ui(app: *mut App, res: &netfs::SharesResult) {
     clear_box(app_ref.net_shares_box);
     unsafe {
         let title = format!(
-            "Shares on {} · {}{}",
-            res.host,
+            "Available shares · {}{}",
             res.dialect,
             if res.encrypted { " · Encrypted" } else { "" }
         );
         set_label(app_ref.net_shares_hdr, &title);
-        gtk_widget_set_visible(app_ref.net_shares_hdr, 1);
         if res.shares.is_empty() {
-            let empty = make_label("No visible disk shares reported by this server.", "sh-text-muted-sm");
+            let empty = make_label("No visible disk shares reported.", "sh-empty-sub");
             gtk_box_pack_start(app_ref.net_shares_box, empty, 0, 0, 0);
         } else {
+            let chip_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
             for s in &res.shares {
-                let m_btn = make_icon_button("ferrite-network-symbolic", "Mount", None);
-                attach_squircle(m_btn, SquircleKind::Button);
+                let chip = make_icon_button("folder-new-symbolic", &s.name, None);
+                add_class(chip, "sh-compact-btn");
+                if !s.comment.is_empty() {
+                    let tip = cstr(&s.comment);
+                    gtk_widget_set_tooltip_text(chip, tip.as_ptr());
+                }
+                attach_squircle(chip, SquircleKind::Button);
                 attach_net_click(
-                    m_btn,
+                    chip,
                     on_net_share_pick_clicked as *const c_void,
                     NetRowPayload {
                         app,
@@ -1624,22 +1859,12 @@ fn rebuild_net_shares_ui(app: *mut App, res: &netfs::SharesResult) {
                         port: 445,
                     },
                 );
-                let sub = if s.comment.is_empty() {
-                    format!("//{}/{}", res.host, s.name)
-                } else {
-                    s.comment.clone()
-                };
-                gtk_box_pack_start(
-                    app_ref.net_shares_box,
-                    make_row(&s.name, &sub, m_btn),
-                    0,
-                    0,
-                    0,
-                );
+                gtk_box_pack_start(chip_row, chip, 0, 0, 0);
             }
+            gtk_box_pack_start(app_ref.net_shares_box, chip_row, 0, 0, 0);
         }
-        gtk_widget_set_visible(app_ref.net_shares_box, 1);
-        gtk_widget_show_all(app_ref.net_shares_box);
+        gtk_widget_set_visible(app_ref.net_shares_wrap, 1);
+        gtk_widget_show_all(app_ref.net_shares_wrap);
     }
 }
 
@@ -1648,14 +1873,7 @@ fn poll_netfs(app: &mut App) {
     if let Some(res) = app.net_mounts_result.lock().ok().and_then(|mut g| g.take()) {
         match res {
             Ok(mounts) => rebuild_net_mounts_ui(app_ptr, &mounts),
-            Err(e) => {
-                clear_box(app.net_mounts_box);
-                unsafe {
-                    let lbl = make_label(&e, "sh-text-muted-sm");
-                    gtk_box_pack_start(app.net_mounts_box, lbl, 0, 0, 0);
-                    gtk_widget_show_all(app.net_mounts_box);
-                }
-            }
+            Err(_) => rebuild_net_mounts_ui(app_ptr, &[]),
         }
     }
     if let Some(res) = app.net_hosts_result.lock().ok().and_then(|mut g| g.take()) {
@@ -1663,16 +1881,22 @@ fn poll_netfs(app: &mut App) {
         match res {
             Ok(hosts) => {
                 let n = hosts.len();
+                set_label(
+                    app.net_disc_meta_lbl,
+                    &if n == 0 {
+                        "Bonjour & WS-Discovery".to_string()
+                    } else if n == 1 {
+                        "1 server".to_string()
+                    } else {
+                        format!("{n} servers")
+                    },
+                );
                 rebuild_net_hosts_ui(app_ptr, &hosts);
-                if n > 0 {
-                    set_net_status(
-                        app,
-                        &format!("Found {n} local network {}", if n == 1 { "host" } else { "hosts" }),
-                        "sh-text-muted-sm",
-                    );
-                }
             }
-            Err(e) => set_net_status(app, &e, "sh-text-danger"),
+            Err(_) => {
+                set_label(app.net_disc_meta_lbl, "Bonjour & WS-Discovery");
+                rebuild_net_hosts_ui(app_ptr, &[]);
+            }
         }
     }
     if let Some(res) = app.net_shares_result.lock().ok().and_then(|mut g| g.take()) {
@@ -1681,7 +1905,7 @@ fn poll_netfs(app: &mut App) {
             Ok(sr) => {
                 set_net_status(
                     app,
-                    &format!("{} · {} shares", sr.dialect, sr.shares.len()),
+                    &format!("{} · {} {}", sr.dialect, sr.shares.len(), if sr.shares.len() == 1 { "share" } else { "shares" }),
                     "sh-text-success",
                 );
                 rebuild_net_shares_ui(app_ptr, &sr);
@@ -1693,7 +1917,12 @@ fn poll_netfs(app: &mut App) {
         app.net_busy.store(false, Ordering::Release);
         unsafe { gtk_widget_set_sensitive(app.net_mount_btn, 1) };
         match res {
-            Ok(msg) => set_net_status(app, &msg, "sh-text-success"),
+            Ok(msg) => {
+                set_net_status(app, &msg, "sh-text-success");
+                if app.net_modal_open && msg.starts_with("Mounted ") {
+                    close_net_modal(app);
+                }
+            }
             Err(e) => set_net_status(app, &e, "sh-text-danger"),
         }
     }
@@ -3208,6 +3437,10 @@ extern "C" fn on_key_press(w: *mut c_void, ev: *mut GdkEventKey, data: *mut c_vo
         return 1;
     }
     if e.keyval == GDK_KEY_ESCAPE {
+        if app.net_modal_open {
+            close_net_modal(app);
+            return 1;
+        }
         let txt = get_entry_text(app.search_entry);
         if !txt.is_empty() {
             set_entry_text(app.search_entry, "");
@@ -3465,9 +3698,11 @@ fn main() {
         );
         gtk_window_set_resizable(window, 1);
 
-        // Borderless clean split-pane squircle layout with soft drop shadow
+        // Borderless clean split-pane squircle layout wrapped in GtkOverlay for in-window modal sheets
+        let root_overlay = gtk_overlay_new();
         let root_h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        gtk_container_add(window, root_h);
+        gtk_container_add(root_overlay, root_h);
+        gtk_container_add(window, root_overlay);
 
         // ---- Left 240px Navigation Rail ----
         let rail = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -4391,128 +4626,208 @@ fn main() {
         // ================= PAGE: NETWORK DRIVES & DISCOVERY =================
         let net_body = make_page_box();
 
-        // 1. Mounted & Saved Drives
-        let grp_net_mounts = make_group("Network Drives");
-        let net_refresh_btn = make_icon_button("ferrite-network-symbolic", "Refresh", None);
-        attach_squircle(net_refresh_btn, SquircleKind::Button);
-        gtk_box_pack_start(
-            grp_net_mounts,
-            make_row("Mounted & saved SMB3 shares", "Auto-mounted via /dev/fuse", net_refresh_btn),
-            0,
-            0,
-            0,
-        );
+        // 1. Network Drives section (iOS/macOS recessed grouped well + compact '+' icon button)
+        let grp_net_mounts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(grp_net_mounts, "sh-group");
+        let mounts_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        add_class(mounts_hdr, "sh-sec-hdr");
+        let mounts_ttl = make_label("Network Drives", "sh-sec-title");
+        gtk_widget_set_valign(mounts_ttl, GTK_ALIGN_CENTER);
+        let net_add_btn = gtk_button_new();
+        add_class(net_add_btn, "sh-icon-sq");
+        gtk_button_set_image(net_add_btn, make_icon("ferrite-plus-symbolic", 14));
+        let add_tip = cstr("Connect to Server");
+        gtk_widget_set_tooltip_text(net_add_btn, add_tip.as_ptr());
+        attach_squircle(net_add_btn, SquircleKind::Button);
+        gtk_box_pack_start(mounts_hdr, mounts_ttl, 1, 1, 0);
+        gtk_box_pack_end(mounts_hdr, net_add_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_net_mounts, mounts_hdr, 0, 0, 0);
+
         let net_mounts_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(net_mounts_box, "sh-well");
+        attach_squircle(net_mounts_box, SquircleKind::Well);
         gtk_box_pack_start(grp_net_mounts, net_mounts_box, 0, 0, 0);
         gtk_box_pack_start(net_body, grp_net_mounts, 0, 0, 0);
 
-        // 2. Local Network Discovery (Bonjour/mDNS + WS-Discovery)
-        let grp_net_disc = make_group("Local Network");
-        let net_scan_btn = make_icon_button("ferrite-search-symbolic", "Scan", None);
+        // 2. Local Network Discovery section (recessed well + Rescan & '+' actions)
+        let grp_net_disc = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(grp_net_disc, "sh-group");
+        let disc_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        add_class(disc_hdr, "sh-sec-hdr");
+        let disc_ttl = make_label("Local Network", "sh-sec-title");
+        gtk_widget_set_valign(disc_ttl, GTK_ALIGN_CENTER);
+        let net_disc_meta_lbl = make_label("Bonjour & WS-Discovery", "sh-sec-meta");
+        gtk_widget_set_valign(net_disc_meta_lbl, GTK_ALIGN_CENTER);
+        let net_scan_btn = make_icon_button("view-refresh-symbolic", "Rescan", None);
+        add_class(net_scan_btn, "sh-compact-btn");
         attach_squircle(net_scan_btn, SquircleKind::Button);
-        gtk_box_pack_start(
-            grp_net_disc,
-            make_row("Bonjour & WS-Discovery", "Discovers macOS, Linux, NAS, and Windows hosts", net_scan_btn),
-            0,
-            0,
-            0,
-        );
+        let net_disc_add_btn = gtk_button_new();
+        add_class(net_disc_add_btn, "sh-icon-sq");
+        gtk_button_set_image(net_disc_add_btn, make_icon("ferrite-plus-symbolic", 14));
+        gtk_widget_set_tooltip_text(net_disc_add_btn, add_tip.as_ptr());
+        attach_squircle(net_disc_add_btn, SquircleKind::Button);
+        gtk_box_pack_start(disc_hdr, disc_ttl, 0, 0, 0);
+        gtk_box_pack_start(disc_hdr, net_disc_meta_lbl, 1, 1, 0);
+        gtk_box_pack_end(disc_hdr, net_disc_add_btn, 0, 0, 0);
+        gtk_box_pack_end(disc_hdr, net_scan_btn, 0, 0, 0);
+        gtk_box_pack_start(grp_net_disc, disc_hdr, 0, 0, 0);
+
         let net_hosts_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(net_hosts_box, "sh-well");
+        attach_squircle(net_hosts_box, SquircleKind::Well);
         gtk_box_pack_start(grp_net_disc, net_hosts_box, 0, 0, 0);
-        let net_shares_hdr = make_label("", "sh-group-title");
-        gtk_widget_set_margin_top(net_shares_hdr, 12);
-        gtk_widget_set_no_show_all(net_shares_hdr, 1);
-        gtk_widget_set_visible(net_shares_hdr, 0);
-        let net_shares_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_no_show_all(net_shares_box, 1);
-        gtk_widget_set_visible(net_shares_box, 0);
-        gtk_box_pack_start(grp_net_disc, net_shares_hdr, 0, 0, 0);
-        gtk_box_pack_start(grp_net_disc, net_shares_box, 0, 0, 0);
         gtk_box_pack_start(net_body, grp_net_disc, 0, 0, 0);
 
-        // 3. Connect to Server (SMB 2.1 / 3.0 / 3.1.1)
-        let grp_net_conn = make_group("Connect to Server");
+        let p_network = cstr("network");
+        gtk_stack_add_named(stack, wrap_scroll(net_body), p_network.as_ptr());
 
+        // ---- In-Window Modal Sheet: Connect to Server (SMB2 / SMB3) ----
+        let net_modal_overlay = gtk_event_box_new();
+        add_class(net_modal_overlay, "sh-modal-scrim");
+        gtk_widget_add_events(net_modal_overlay, GDK_BUTTON_PRESS_MASK);
+
+        let modal_center = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_halign(modal_center, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(modal_center, GTK_ALIGN_CENTER);
+        gtk_container_add(net_modal_overlay, modal_center);
+
+        let modal_ebox = gtk_event_box_new();
+        gtk_widget_add_events(modal_ebox, GDK_BUTTON_PRESS_MASK);
+        gtk_box_pack_start(modal_center, modal_ebox, 0, 0, 0);
+
+        let modal_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(modal_card, "sh-modal-card");
+        attach_squircle(modal_card, SquircleKind::Modal);
+        gtk_widget_set_size_request(modal_card, 436, -1);
+        gtk_container_add(modal_ebox, modal_card);
+
+        // Modal Header
+        let m_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        add_class(m_hdr, "sh-modal-hdr");
+        let m_ttl = make_label("Connect to Server", "sh-modal-title");
+        gtk_widget_set_valign(m_ttl, GTK_ALIGN_CENTER);
+        let net_modal_close_btn = gtk_button_new();
+        add_class(net_modal_close_btn, "sh-close-btn");
+        gtk_button_set_image(net_modal_close_btn, make_icon("ferrite-close-symbolic", 14));
+        gtk_box_pack_start(m_hdr, m_ttl, 1, 1, 0);
+        gtk_box_pack_end(m_hdr, net_modal_close_btn, 0, 0, 0);
+        gtk_box_pack_start(modal_card, m_hdr, 0, 0, 0);
+
+        // Modal Body
+        let m_body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        add_class(m_body, "sh-modal-body");
+
+        // Server field + inline Browse Shares button
+        let srv_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(srv_col, make_label("Server", "sh-field-lbl"), 0, 0, 0);
+        let srv_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         let net_host_entry = gtk_entry_new();
-        gtk_widget_set_size_request(net_host_entry, 290, -1);
         let nh_ph = cstr("synology.local or 192.168.0.100");
         gtk_entry_set_placeholder_text(net_host_entry, nh_ph.as_ptr());
-        gtk_box_pack_start(grp_net_conn, make_row("Server", "", net_host_entry), 0, 0, 0);
+        let net_browse_btn = make_icon_button("view-refresh-symbolic", "Shares", None);
+        add_class(net_browse_btn, "sh-compact-btn");
+        attach_squircle(net_browse_btn, SquircleKind::Button);
+        gtk_box_pack_start(srv_row, net_host_entry, 1, 1, 0);
+        gtk_box_pack_end(srv_row, net_browse_btn, 0, 0, 0);
+        gtk_box_pack_start(srv_col, srv_row, 0, 0, 0);
+        gtk_box_pack_start(m_body, srv_col, 0, 0, 0);
 
+        // Dynamic clickable discovered shares drawer inside modal
+        let net_shares_wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+        add_class(net_shares_wrap, "sh-shares-wrap");
+        let net_shares_hdr = make_label("Available shares", "sh-sec-meta");
+        let net_shares_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(net_shares_wrap, net_shares_hdr, 0, 0, 0);
+        gtk_box_pack_start(net_shares_wrap, net_shares_box, 0, 0, 0);
+        gtk_widget_set_no_show_all(net_shares_wrap, 1);
+        gtk_widget_set_visible(net_shares_wrap, 0);
+        gtk_box_pack_start(m_body, net_shares_wrap, 0, 0, 0);
+
+        // Share name field
+        let shr_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(shr_col, make_label("Share", "sh-field-lbl"), 0, 0, 0);
         let net_share_entry = gtk_entry_new();
-        gtk_widget_set_size_request(net_share_entry, 290, -1);
-        let ns_ph = cstr("Share name (e.g. Media)");
+        let ns_ph = cstr("Media, Documents, backups…");
         gtk_entry_set_placeholder_text(net_share_entry, ns_ph.as_ptr());
-        gtk_box_pack_start(grp_net_conn, make_row("Share", "", net_share_entry), 0, 0, 0);
+        gtk_box_pack_start(shr_col, net_share_entry, 0, 0, 0);
+        gtk_box_pack_start(m_body, shr_col, 0, 0, 0);
 
+        // Authentication segmented control
+        let auth_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(auth_col, make_label("Authentication", "sh-field-lbl"), 0, 0, 0);
         let net_seg_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
         add_class(net_seg_track, "sh-seg-track");
         attach_squircle(net_seg_track, SquircleKind::Inset);
-        gtk_widget_set_size_request(net_seg_track, 290, 34);
+        gtk_widget_set_size_request(net_seg_track, -1, 34);
         let net_seg_guest = make_icon_button("", "Guest", Some("sh-seg-btn"));
         let net_seg_user = make_icon_button("", "Registered User", Some("sh-seg-btn"));
         gtk_box_pack_start(net_seg_track, net_seg_guest, 1, 1, 0);
         gtk_box_pack_start(net_seg_track, net_seg_user, 1, 1, 0);
-        gtk_box_pack_start(grp_net_conn, make_row("Authentication", "", net_seg_track), 0, 0, 0);
+        gtk_box_pack_start(auth_col, net_seg_track, 0, 0, 0);
+        gtk_box_pack_start(m_body, auth_col, 0, 0, 0);
 
-        let net_creds_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        // Conditional credentials fields
+        let net_creds_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        let u_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(u_col, make_label("Username", "sh-field-lbl"), 0, 0, 0);
         let net_user_entry = gtk_entry_new();
-        gtk_widget_set_size_request(net_user_entry, 290, -1);
         let nu_ph = cstr("Username");
         gtk_entry_set_placeholder_text(net_user_entry, nu_ph.as_ptr());
-        gtk_box_pack_start(net_creds_box, make_row("Username", "", net_user_entry), 0, 0, 0);
+        gtk_box_pack_start(u_col, net_user_entry, 0, 0, 0);
+        gtk_box_pack_start(net_creds_box, u_col, 0, 0, 0);
 
+        let p_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(p_col, make_label("Password", "sh-field-lbl"), 0, 0, 0);
         let net_pass_entry = gtk_entry_new();
-        gtk_widget_set_size_request(net_pass_entry, 290, -1);
         gtk_entry_set_visibility(net_pass_entry, 0);
-        let np_ph = cstr("Password");
+        let np_ph = cstr("Stored locally (mode 0600)");
         gtk_entry_set_placeholder_text(net_pass_entry, np_ph.as_ptr());
         let neye_ic = cstr("ferrite-eye-symbolic");
         let neye_tip = cstr("Show password");
         gtk_entry_set_icon_from_icon_name(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, neye_ic.as_ptr());
         gtk_entry_set_icon_activatable(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, 1);
         gtk_entry_set_icon_tooltip_text(net_pass_entry, GTK_ENTRY_ICON_SECONDARY, neye_tip.as_ptr());
-        gtk_box_pack_start(
-            net_creds_box,
-            make_row("Password", "Stored locally (mode 0600)", net_pass_entry),
-            0,
-            0,
-            0,
-        );
+        gtk_box_pack_start(p_col, net_pass_entry, 0, 0, 0);
+        gtk_box_pack_start(net_creds_box, p_col, 0, 0, 0);
         gtk_widget_show_all(net_creds_box);
         gtk_widget_set_no_show_all(net_creds_box, 1);
-        gtk_box_pack_start(grp_net_conn, net_creds_box, 0, 0, 0);
+        gtk_box_pack_start(m_body, net_creds_box, 0, 0, 0);
 
+        // Auto-mount toggle row
+        let auto_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_set_margin_top(auto_row, 2);
+        let auto_lbl = make_label("Remember & auto-mount on login", "sh-row-subtitle");
+        gtk_widget_set_valign(auto_lbl, GTK_ALIGN_CENTER);
         let net_auto_sw = gtk_switch_new();
         gtk_switch_set_active(net_auto_sw, 1);
         gtk_widget_set_valign(net_auto_sw, GTK_ALIGN_CENTER);
-        gtk_box_pack_start(
-            grp_net_conn,
-            make_row("Remember & auto-mount", "Reconnect automatically on login", net_auto_sw),
-            0,
-            0,
-            0,
-        );
+        gtk_box_pack_start(auto_row, auto_lbl, 1, 1, 0);
+        gtk_box_pack_end(auto_row, net_auto_sw, 0, 0, 0);
+        gtk_box_pack_start(m_body, auto_row, 0, 0, 0);
 
-        let net_act_col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        let net_btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        gtk_widget_set_halign(net_btn_row, GTK_ALIGN_END);
-        let net_browse_btn = make_icon_button("ferrite-folder-symbolic", "List Shares", None);
-        attach_squircle(net_browse_btn, SquircleKind::Button);
-        let net_mount_btn = make_icon_button("ferrite-network-symbolic", "Connect & Mount", Some("suggested-action"));
-        attach_squircle(net_mount_btn, SquircleKind::Cta);
-        gtk_box_pack_start(net_btn_row, net_browse_btn, 0, 0, 0);
-        gtk_box_pack_start(net_btn_row, net_mount_btn, 0, 0, 0);
+        // Fixed-height inline status label (zero reflow)
         let net_status_lbl = make_label(" ", "sh-text-muted-sm");
-        gtk_label_set_xalign(net_status_lbl, 1.0);
-        gtk_widget_set_halign(net_status_lbl, GTK_ALIGN_END);
-        gtk_box_pack_start(net_act_col, net_btn_row, 0, 0, 0);
-        gtk_box_pack_start(net_act_col, net_status_lbl, 0, 0, 0);
-        gtk_box_pack_start(grp_net_conn, make_row("SMB2 / SMB3", "", net_act_col), 0, 0, 0);
-        gtk_box_pack_start(net_body, grp_net_conn, 0, 0, 0);
+        gtk_label_set_xalign(net_status_lbl, 0.0);
+        gtk_box_pack_start(m_body, net_status_lbl, 0, 0, 0);
+        gtk_box_pack_start(modal_card, m_body, 0, 0, 0);
 
-        let p_network = cstr("network");
-        gtk_stack_add_named(stack, wrap_scroll(net_body), p_network.as_ptr());
+        // Modal Footer
+        let m_foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        add_class(m_foot, "sh-modal-foot");
+        let m_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        let net_modal_cancel_btn = make_icon_button("", "Cancel", None);
+        attach_squircle(net_modal_cancel_btn, SquircleKind::Button);
+        let net_mount_btn = make_icon_button("ferrite-check-symbolic", "Connect", Some("suggested-action"));
+        attach_squircle(net_mount_btn, SquircleKind::Cta);
+        gtk_box_pack_start(m_foot, m_spacer, 1, 1, 0);
+        gtk_box_pack_end(m_foot, net_mount_btn, 0, 0, 0);
+        gtk_box_pack_end(m_foot, net_modal_cancel_btn, 0, 0, 0);
+        gtk_box_pack_start(modal_card, m_foot, 0, 0, 0);
+
+        gtk_widget_show_all(net_modal_overlay);
+        gtk_widget_set_no_show_all(net_modal_overlay, 1);
+        gtk_widget_set_visible(net_modal_overlay, 0);
+        gtk_overlay_add_overlay(root_overlay, net_modal_overlay);
 
         // ================= PAGE: TIME & DATE + LOCATION + NTP =================
         let time_cfg = time_ntp::load_config();
@@ -4699,7 +5014,7 @@ fn main() {
         gtk_widget_set_no_show_all(footer_bar, 1);
         gtk_widget_set_visible(footer_bar, 0);
         gtk_box_pack_end(right_v, footer_bar, 0, 0, 0);
-        attach_window_squircle(window, root_h, rail, footer_bar);
+        attach_window_squircle(window, root_overlay, rail, footer_bar);
 
         // Allocate state
         let app_ptr = Box::into_raw(Box::new(App {
@@ -4857,9 +5172,12 @@ fn main() {
 
             net_mounts_box,
             net_hosts_box,
-            net_shares_box,
-            net_shares_hdr,
+            net_disc_meta_lbl,
             net_scan_btn,
+            net_modal_overlay,
+            net_shares_wrap,
+            net_shares_hdr,
+            net_shares_box,
             net_host_entry,
             net_share_entry,
             net_seg_guest,
@@ -4879,6 +5197,7 @@ fn main() {
             net_shares_result: Arc::new(Mutex::new(None)),
             net_action_result: Arc::new(Mutex::new(None)),
             net_loaded_once: false,
+            net_modal_open: false,
 
             rapl: RaplTracker::new(),
             sys_os_lbl,
@@ -4955,8 +5274,13 @@ fn main() {
         connect(time_sync_btn, "clicked", on_time_sync_clicked as *const c_void, app_void);
         connect(time_manual_btn, "clicked", on_time_manual_apply_clicked as *const c_void, app_void);
 
-        connect(net_refresh_btn, "clicked", on_net_refresh_clicked as *const c_void, app_void);
+        connect(net_add_btn, "clicked", on_net_open_modal_clicked as *const c_void, app_void);
+        connect(net_disc_add_btn, "clicked", on_net_open_modal_clicked as *const c_void, app_void);
         connect(net_scan_btn, "clicked", on_net_scan_clicked as *const c_void, app_void);
+        connect(net_modal_close_btn, "clicked", on_net_close_modal_clicked as *const c_void, app_void);
+        connect(net_modal_cancel_btn, "clicked", on_net_close_modal_clicked as *const c_void, app_void);
+        connect(net_modal_overlay, "button-press-event", on_net_scrim_press as *const c_void, app_void);
+        connect(modal_ebox, "button-press-event", on_net_modal_card_press as *const c_void, app_void);
         connect(net_seg_guest, "clicked", on_net_guest_clicked as *const c_void, app_void);
         connect(net_seg_user, "clicked", on_net_user_clicked as *const c_void, app_void);
         connect(net_pass_entry, "icon-press", on_net_pass_eye_press as *const c_void, app_void);
