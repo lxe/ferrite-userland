@@ -478,9 +478,15 @@ combobox button.combo:hover {
 }
 
 combobox arrow {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
   color: @sh_ink_muted;
   min-width: 14px;
   min-height: 14px;
+  margin-left: 6px;
+}
+
+combobox button.combo:hover arrow {
+  color: @sh_ink_primary;
 }
 
 menu,
@@ -493,20 +499,223 @@ menu,
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-menu menuitem {
+menu menuitem,
+.menu menuitem,
+.context-menu menuitem {
   min-height: 28px;
+  min-width: 140px;
   padding: 5px 10px;
   border-radius: 7px;
   color: @sh_ink_secondary;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
 }
 
-menu menuitem:hover {
+menu menuitem:hover,
+.menu menuitem:hover,
+.context-menu menuitem:hover {
   background-color: rgba(255, 255, 255, 0.08);
   color: @sh_ink_primary;
 }
 
-menu separator {
+menu menuitem:disabled,
+.menu menuitem:disabled,
+.context-menu menuitem:disabled {
+  color: @sh_ink_faint;
+}
+
+menu menuitem > image,
+.menu menuitem > image,
+.context-menu menuitem > image {
+  margin-right: 8px;
+  color: @sh_ink_muted;
+}
+
+menu menuitem:hover > image,
+.menu menuitem:hover > image,
+.context-menu menuitem:hover > image {
+  color: @sh_ink_primary;
+}
+
+menu menuitem > label:dir(ltr),
+.menu menuitem > label:dir(ltr),
+.context-menu menuitem > label:dir(ltr) {
+  padding-right: 24px;
+}
+
+menu menuitem > label:dir(rtl),
+.menu menuitem > label:dir(rtl),
+.context-menu menuitem > label:dir(rtl) {
+  padding-left: 24px;
+}
+
+menu menuitem accelerator,
+.menu menuitem accelerator,
+.context-menu menuitem accelerator,
+menuitem accelerator {
+  color: @sh_ink_faint;
+  font-size: 12px;
+}
+
+menu menuitem:hover accelerator,
+.menu menuitem:hover accelerator,
+.context-menu menuitem:hover accelerator {
+  color: @sh_ink_muted;
+}
+
+menu menuitem:disabled accelerator,
+.menu menuitem:disabled accelerator,
+.context-menu menuitem:disabled accelerator {
+  color: rgba(99, 103, 115, 0.55);
+}
+
+menu menuitem arrow,
+.menu menuitem arrow,
+.context-menu menuitem arrow {
+  min-width: 14px;
+  min-height: 14px;
+  color: @sh_ink_faint;
+  transition: color 110ms ease-out;
+}
+
+menu menuitem arrow:dir(ltr),
+.menu menuitem arrow:dir(ltr),
+.context-menu menuitem arrow:dir(ltr) {
+  -gtk-icon-source: -gtk-icontheme("pan-end-symbolic");
+  margin-left: 16px;
+  margin-right: -2px;
+}
+
+menu menuitem arrow:dir(rtl),
+.menu menuitem arrow:dir(rtl),
+.context-menu menuitem arrow:dir(rtl) {
+  -gtk-icon-source: -gtk-icontheme("pan-start-symbolic");
+  margin-right: 16px;
+  margin-left: -2px;
+}
+
+menu menuitem:hover arrow,
+.menu menuitem:hover arrow,
+.context-menu menuitem:hover arrow {
+  color: @sh_ink_primary;
+}
+
+menu menuitem:disabled arrow,
+.menu menuitem:disabled arrow,
+.context-menu menuitem:disabled arrow {
+  color: rgba(99, 103, 115, 0.45);
+}
+
+menu menuitem check,
+menu menuitem radio,
+.menu menuitem check,
+.menu menuitem radio,
+.context-menu menuitem check,
+.context-menu menuitem radio {
+  min-width: 16px;
+  min-height: 16px;
+  color: @sh_ink_muted;
+  -gtk-icon-source: none;
+}
+
+menu menuitem check:dir(ltr),
+menu menuitem radio:dir(ltr),
+.menu menuitem check:dir(ltr),
+.menu menuitem radio:dir(ltr),
+.context-menu menuitem check:dir(ltr),
+.context-menu menuitem radio:dir(ltr) {
+  margin-right: 8px;
+}
+
+menu menuitem check:dir(rtl),
+menu menuitem radio:dir(rtl),
+.menu menuitem check:dir(rtl),
+.menu menuitem radio:dir(rtl),
+.context-menu menuitem check:dir(rtl),
+.context-menu menuitem radio:dir(rtl) {
+  margin-left: 8px;
+}
+
+menu menuitem check:checked,
+.menu menuitem check:checked,
+.context-menu menuitem check:checked {
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+  color: @sh_ink_primary;
+}
+
+menu menuitem radio:checked,
+.menu menuitem radio:checked,
+.context-menu menuitem radio:checked {
+  border-radius: 9999px;
+  background-color: @sh_ink_primary;
+  box-shadow: inset 0 0 0 4px @sh_surface_popover;
+}
+
+menu menuitem:hover radio:checked,
+.menu menuitem:hover radio:checked,
+.context-menu menuitem:hover radio:checked {
+  box-shadow: inset 0 0 0 4px #2a2d37;
+}
+
+menu > arrow,
+.menu > arrow,
+.context-menu > arrow {
+  min-width: 14px;
+  min-height: 14px;
+  padding: 3px;
+  border-radius: 6px;
+  background-color: transparent;
+  color: @sh_ink_muted;
+}
+
+menu > arrow.top,
+.menu > arrow.top,
+.context-menu > arrow.top {
+  -gtk-icon-source: -gtk-icontheme("pan-up-symbolic");
+}
+
+menu > arrow.bottom,
+.menu > arrow.bottom,
+.context-menu > arrow.bottom {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+}
+
+menu > arrow:hover,
+.menu > arrow:hover,
+.context-menu > arrow:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: @sh_ink_primary;
+}
+
+menu > arrow:disabled,
+.menu > arrow:disabled,
+.context-menu > arrow:disabled {
+  color: transparent;
+  background-color: transparent;
+}
+
+menu separator,
+.menu separator,
+.context-menu separator {
   margin: 4px 6px;
+}
+
+expander arrow,
+treeview.view.expander {
+  min-width: 14px;
+  min-height: 14px;
+  -gtk-icon-source: -gtk-icontheme("pan-end-symbolic");
+  color: @sh_ink_faint;
+}
+
+expander arrow:checked,
+treeview.view.expander:checked {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+  color: @sh_ink_secondary;
+}
+
+expander arrow:hover,
+treeview.view.expander:hover {
+  color: @sh_ink_primary;
 }
 
 popover,
@@ -516,6 +725,47 @@ popover.background {
   border-radius: 12px;
   padding: 6px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+popover modelbutton {
+  min-height: 28px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: none;
+  background-color: transparent;
+  box-shadow: none;
+  color: @sh_ink_secondary;
+}
+
+popover modelbutton:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: @sh_ink_primary;
+}
+
+popover modelbutton arrow.right {
+  -gtk-icon-source: -gtk-icontheme("pan-end-symbolic");
+  min-width: 14px;
+  min-height: 14px;
+  margin-left: 14px;
+  color: @sh_ink_faint;
+}
+
+popover modelbutton arrow.left {
+  -gtk-icon-source: -gtk-icontheme("pan-start-symbolic");
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 10px;
+  color: @sh_ink_faint;
+}
+
+popover modelbutton:hover arrow {
+  color: @sh_ink_primary;
+}
+
+popover modelbutton accelerator {
+  color: @sh_ink_faint;
+  font-size: 12px;
+  margin-left: 28px;
 }
 
 /* ---------------- Sliders (Scale) & Progress / Level Bars ---------------- */

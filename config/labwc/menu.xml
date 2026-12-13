@@ -1,29 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu>
   <menu id="root-menu" label="Desktop">
-    <separator label="Appearance"/>
-    <item label="Change Wallpaper…" icon="ferrite-display-symbolic">
+    <item label="Change Wallpaper…" icon="ferrite-wallpaper-symbolic">
       <action name="Execute" command="ferrite-settings --wallpaper-picker"/>
     </item>
-    <item label="Switch Color / Mono Icons" icon="ferrite-os">
-      <action name="Execute" command="ferrite-settings --toggle-icon-theme"/>
-    </item>
-    <separator label="System"/>
-    <item label="Settings" icon="preferences-system">
-      <action name="Execute" command="ferrite-settings"/>
-    </item>
-    <item label="Display &amp; Scaling" icon="ferrite-display">
+    <item label="Display Settings" icon="ferrite-display-symbolic">
       <action name="Execute" command="ferrite-settings --page display"/>
     </item>
-    <item label="Screenshot" icon="ferrite-shot">
-      <action name="Execute" command="ferrite-shot"/>
-    </item>
-    <separator label="Session"/>
-    <item label="Reload Desktop" icon="view-refresh-symbolic">
+    <item label="Reload" icon="view-refresh-symbolic">
       <action name="Reconfigure"/>
-    </item>
-    <item label="Exit to Shell" icon="window-close-symbolic">
-      <action name="Exit"/>
     </item>
   </menu>
 </openbox_menu>

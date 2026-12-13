@@ -1,1 +1,5 @@
-folder-remote.svg
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#b8becb" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="8" cy="8" r="5.65"/>
+  <path d="M2.35 8H13.65"/>
+  <path d="M8 2.35A8 8 0 0 1 10.35 8A8 8 0 0 1 8 13.65A8 8 0 0 1 5.65 8A8 8 0 0 1 8 2.35Z"/>
+</svg>

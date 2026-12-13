@@ -37,6 +37,8 @@ window.active.button.close.hover.image.color: #f56982
 window.inactive.button.unpressed.image.color: #4a4e5a
 
 # Elevated popover menus (OKLCH surface-popover #1d2029 + Iris #8b88f9 accent)
+menu.width.min: 180
+menu.width.max: 320
 menu.border.width: 1
 menu.border.color: #2f3340
 menu.items.bg.color: #1d2029
