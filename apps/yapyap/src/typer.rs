@@ -16,7 +16,18 @@ unsafe extern "C" {
     fn vkb_disconnect(h: *mut c_void);
 }
 
-const MAX_KEYMAP_SLOTS: usize = 200;
+// Collision-free evdev keycode slots: above KEY_COMPOSE (127), skipping F13..F24 (183..=194),
+// up to 247 (XKB max keycode 255 = evdev + 8). Zero overlap with real hardware keys, modifiers,
+// or labwc global key-state / keybindings.
+const SAFE_EVDEV_CODES: [u32; 106] = [
+    130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147,
+    148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165,
+    166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182,
+    195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212,
+    213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230,
+    231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247,
+];
+const MAX_KEYMAP_SLOTS: usize = SAFE_EVDEV_CODES.len();
 
 fn char_to_keysym_name(ch: char) -> String {
     match ch {
@@ -67,7 +78,7 @@ fn build_xkb_keymap(chars: &[char]) -> String {
     s.push_str("    minimum = 8;\n");
     s.push_str("    maximum = 255;\n");
     for (idx, _) in chars.iter().enumerate() {
-        let xkb_code = idx + 9; // evdev keycode = idx + 1
+        let xkb_code = SAFE_EVDEV_CODES[idx] + 8;
         s.push_str(&format!("    <K{idx:03}> = {xkb_code};\n"));
     }
     s.push_str("};\n");
@@ -139,8 +150,7 @@ impl WaylandTyper {
         self.current_map.clear();
         self.ordered_chars.clear();
         for (idx, &ch) in chars.iter().enumerate() {
-            // evdev keycode = idx + 1 (since xkb keycode = evdev + 8 = idx + 9)
-            self.current_map.insert(ch, (idx + 1) as u32);
+            self.current_map.insert(ch, SAFE_EVDEV_CODES[idx]);
             self.ordered_chars.push(ch);
         }
         // Small settle so compositor + focused app digest the new keymap before first key.

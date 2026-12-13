@@ -452,21 +452,9 @@ fn cmd_run(cfg: Config) -> i32 {
     let (tx, rx) = mpsc::channel::<Option<audio::RecordingResult>>();
     let worker_cfg = cfg.clone();
     let worker = thread::spawn(move || {
-        let mut typer: Option<WaylandTyper> = if worker_cfg.output_mode == "type" {
-            match WaylandTyper::connect(
-                worker_cfg.output_burst_events,
-                worker_cfg.output_burst_pause_ms,
-            ) {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    eprintln!("[ferrite-yapyap] wayland virtual keyboard init failed: {e}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
+        // Connect the Wayland virtual keyboard only for the duration of each utterance
+        // and destroy it immediately afterward so labwc restores the physical keyboard
+        // group & keymap cleanly between dictations.
         while let Ok(Some(rec)) = rx.recv() {
             if let Some(err) = rec.error {
                 eprintln!("[ferrite-yapyap] capture failed: {err}");
@@ -484,14 +472,7 @@ fn cmd_run(cfg: Config) -> i32 {
             let mut streamed_any = false;
             let mut first_piece = true;
             let use_type = worker_cfg.output_mode == "type";
-
-            if use_type && typer.is_none() {
-                typer = WaylandTyper::connect(
-                    worker_cfg.output_burst_events,
-                    worker_cfg.output_burst_pause_ms,
-                )
-                .ok();
-            }
+            let mut typer: Option<WaylandTyper> = None;
 
             let result = api::transcribe_wav(
                 &worker_cfg.server_url,
@@ -512,16 +493,24 @@ fn cmd_run(cfg: Config) -> i32 {
                         return;
                     }
                     streamed_any = true;
-                    if let Some(t) = typer.as_mut() {
-                        if t.type_text(text).is_err() {
-                            // Reconnect once if compositor restarted
+                    if use_type {
+                        if typer.is_none() {
                             typer = WaylandTyper::connect(
                                 worker_cfg.output_burst_events,
                                 worker_cfg.output_burst_pause_ms,
                             )
                             .ok();
-                            if let Some(t2) = typer.as_mut() {
-                                let _ = t2.type_text(text);
+                        }
+                        if let Some(t) = typer.as_mut() {
+                            if t.type_text(text).is_err() {
+                                typer = WaylandTyper::connect(
+                                    worker_cfg.output_burst_events,
+                                    worker_cfg.output_burst_pause_ms,
+                                )
+                                .ok();
+                                if let Some(t2) = typer.as_mut() {
+                                    let _ = t2.type_text(text);
+                                }
                             }
                         }
                     }
@@ -533,6 +522,13 @@ fn cmd_run(cfg: Config) -> i32 {
                     let clean = text.trim();
                     if !clean.is_empty() {
                         if use_type && !streamed_any {
+                            if typer.is_none() {
+                                typer = WaylandTyper::connect(
+                                    worker_cfg.output_burst_events,
+                                    worker_cfg.output_burst_pause_ms,
+                                )
+                                .ok();
+                            }
                             if let Some(t) = typer.as_mut() {
                                 if t.type_text(clean).is_err() {
                                     typer = WaylandTyper::connect(
@@ -550,6 +546,7 @@ fn cmd_run(cfg: Config) -> i32 {
                             let _ = std::io::stdout().flush();
                         }
                     }
+                    drop(typer);
                     eprintln!(
                         "[ferrite-yapyap] {:.1}s speech ({}) -> {} chars in {} ms",
                         rec.duration_secs,
@@ -560,6 +557,7 @@ fn cmd_run(cfg: Config) -> i32 {
                     write_status(true, false, false, clean, "");
                 }
                 Err(e) => {
+                    drop(typer);
                     eprintln!("[ferrite-yapyap] transcription error: {e}");
                     write_status(true, false, false, "", &e);
                 }

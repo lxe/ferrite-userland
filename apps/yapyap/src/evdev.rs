@@ -9,6 +9,8 @@ use std::os::unix::io::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
 const O_NONBLOCK: c_int = 0x800;
+const EV_SYN: u16 = 0x00;
+const SYN_DROPPED: u16 = 0x03;
 const EV_KEY: u16 = 0x01;
 const POLLIN: c_short = 0x0001;
 const POLLERR: c_short = 0x0008;
@@ -140,11 +142,11 @@ struct OpenDev {
     path: String,
     name: String,
     file: File,
+    held: HashSet<u16>,
 }
 
 pub struct ChordListener {
     chord: HashSet<u16>,
-    held: HashSet<u16>,
     active: bool,
     devices: HashMap<RawFd, OpenDev>,
     paths: HashSet<String>,
@@ -166,12 +168,23 @@ impl ChordListener {
         }
         Ok(Self {
             chord,
-            held: HashSet::new(),
             active: false,
             devices: HashMap::new(),
             paths: HashSet::new(),
             ignored: HashMap::new(),
         })
+    }
+
+    fn chord_held(&self) -> bool {
+        self.chord
+            .iter()
+            .all(|k| self.devices.values().any(|d| d.held.contains(k)))
+    }
+
+    fn clear_all_held(&mut self) {
+        for dev in self.devices.values_mut() {
+            dev.held.clear();
+        }
     }
 
     fn scan(&mut self) {
@@ -211,7 +224,7 @@ impl ChordListener {
             eprintln!("[ferrite-yapyap] watching {name} ({path})");
             self.ignored.remove(&path);
             self.paths.insert(path.clone());
-            self.devices.insert(fd, OpenDev { path, name, file });
+            self.devices.insert(fd, OpenDev { path, name, file, held: HashSet::new() });
         }
         self.ignored.retain(|p, _| present.contains(p));
     }
@@ -257,7 +270,7 @@ impl ChordListener {
                         if (pfd.revents & POLLIN) == 0 {
                             continue;
                         }
-                        let mut events = Vec::new();
+                        let mut events: Vec<Option<(u16, bool)>> = Vec::new();
                         if let Some(dev) = self.devices.get_mut(&pfd.fd) {
                             loop {
                                 match dev.file.read(&mut buf) {
@@ -273,8 +286,10 @@ impl ChordListener {
                                                     buf.as_ptr().add(i * ev_size) as *const InputEvent,
                                                 )
                                             };
-                                            if ev.type_ == EV_KEY && (ev.value == 0 || ev.value == 1) {
-                                                events.push((ev.code, ev.value == 1));
+                                            if ev.type_ == EV_SYN && ev.code == SYN_DROPPED {
+                                                events.push(None);
+                                            } else if ev.type_ == EV_KEY && (ev.value == 0 || ev.value == 1) {
+                                                events.push(Some((ev.code, ev.value == 1)));
                                             }
                                         }
                                     }
@@ -287,20 +302,32 @@ impl ChordListener {
                                 }
                             }
                         }
-                        for (code, pressed) in events {
-                            if !self.chord.contains(&code) {
-                                continue;
+                        for ev in events {
+                            match ev {
+                                None => {
+                                    if let Some(dev) = self.devices.get_mut(&pfd.fd) {
+                                        dev.held.clear();
+                                    }
+                                }
+                                Some((code, pressed)) => {
+                                    if !self.chord.contains(&code) {
+                                        continue;
+                                    }
+                                    if let Some(dev) = self.devices.get_mut(&pfd.fd) {
+                                        if pressed {
+                                            dev.held.insert(code);
+                                        } else {
+                                            dev.held.remove(&code);
+                                        }
+                                    }
+                                }
                             }
-                            if pressed {
-                                self.held.insert(code);
-                            } else {
-                                self.held.remove(&code);
-                            }
-                            if !self.active && self.held == self.chord {
+                            let now_held = self.chord_held();
+                            if !self.active && now_held {
                                 self.active = true;
                                 active_since = Some(Instant::now());
                                 on_press();
-                            } else if self.active && self.held != self.chord {
+                            } else if self.active && !now_held {
                                 self.active = false;
                                 active_since = None;
                                 on_release();
@@ -315,9 +342,9 @@ impl ChordListener {
                             detached_any = true;
                         }
                     }
-                    if detached_any && self.active {
+                    if detached_any && self.active && !self.chord_held() {
                         eprintln!("[ferrite-yapyap] keyboard detached while recording; stopping");
-                        self.held.clear();
+                        self.clear_all_held();
                         self.active = false;
                         active_since = None;
                         on_release();
@@ -330,7 +357,7 @@ impl ChordListener {
                     "[ferrite-yapyap] max recording duration ({}s) reached; auto-stopping",
                     max_hold.as_secs()
                 );
-                self.held.clear();
+                self.clear_all_held();
                 self.active = false;
                 active_since = None;
                 on_release();
