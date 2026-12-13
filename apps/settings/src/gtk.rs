@@ -5,6 +5,14 @@ use std::ffi::{CStr, CString, c_char, c_double, c_int, c_uint, c_ulong, c_void};
 use std::ptr;
 
 #[repr(C)]
+pub struct GtkBorder {
+    pub left: i16,
+    pub right: i16,
+    pub top: i16,
+    pub bottom: i16,
+}
+
+#[repr(C)]
 pub struct GList {
     pub data: *mut c_void,
     pub next: *mut GList,
@@ -274,6 +282,7 @@ unsafe extern "C" {
     pub fn gtk_style_context_add_class(ctx: *mut c_void, name: *const c_char);
     pub fn gtk_style_context_remove_class(ctx: *mut c_void, name: *const c_char);
     pub fn gtk_style_context_has_class(ctx: *mut c_void, name: *const c_char) -> c_int;
+    pub fn gtk_style_context_get_margin(ctx: *mut c_void, state: c_uint, margin: *mut GtkBorder);
 
     pub fn cairo_save(cr: *mut c_void);
     pub fn cairo_restore(cr: *mut c_void);
@@ -738,6 +747,15 @@ extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_voi
         }
         let kind = data as usize;
         let st = gtk_widget_get_state_flags(w);
+        let mut margin = GtkBorder { left: 0, right: 0, top: 0, bottom: 0 };
+        gtk_style_context_get_margin(gtk_widget_get_style_context(w), st, &mut margin);
+        let bx = margin.left as f64;
+        let by = margin.top as f64;
+        let bw = aw - (margin.left as f64 + margin.right as f64);
+        let bh = ah - (margin.top as f64 + margin.bottom as f64);
+        if bw < 4.0 || bh < 4.0 {
+            return 0;
+        }
         let hover = (st & GTK_STATE_FLAG_PRELIGHT) != 0;
         let active = (st & (GTK_STATE_FLAG_ACTIVE | GTK_STATE_FLAG_CHECKED)) != 0;
         let selected = (st & GTK_STATE_FLAG_SELECTED) != 0;
@@ -803,12 +821,12 @@ extern "C" fn on_squircle_draw(w: *mut c_void, cr: *mut c_void, data: *mut c_voi
             };
 
         cairo_save(cr);
-        squircle_path(cr, 0.5, 0.5, aw - 1.0, ah - 1.0, r);
+        squircle_path(cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, r);
         cairo_set_source_rgba(cr, fill.0, fill.1, fill.2, fill.3 * alpha_mul);
         cairo_fill_preserve(cr);
 
         if b_top.3 > 0.001 || b_base.3 > 0.001 {
-            let pat = cairo_pattern_create_linear(0.0, 0.5, 0.0, ah - 0.5);
+            let pat = cairo_pattern_create_linear(0.0, by + 0.5, 0.0, by + bh - 0.5);
             cairo_pattern_add_color_stop_rgba(pat, 0.0, b_top.0, b_top.1, b_top.2, b_top.3 * alpha_mul);
             cairo_pattern_add_color_stop_rgba(pat, 0.32, b_base.0, b_base.1, b_base.2, b_base.3 * alpha_mul);
             cairo_pattern_add_color_stop_rgba(pat, 1.0, b_base.0, b_base.1, b_base.2, b_base.3 * alpha_mul);
