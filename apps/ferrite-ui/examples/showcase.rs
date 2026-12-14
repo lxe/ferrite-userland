@@ -85,7 +85,7 @@ fn main() {
         mbox.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", || {}));
         mbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
         let t1 = FerToggleMenuItem::new("Split View", "F3", true, |_| {});
-        let t2 = FerToggleMenuItem::new("Image Preview", "Ctrl+P", false, |_| {});
+        let t2 = FerToggleMenuItem::new("Preview", "Ctrl+P", false, |_| {});
         mbox.append(&t1.button);
         mbox.append(&t2.button);
         pop.set_child(Some(&mbox));

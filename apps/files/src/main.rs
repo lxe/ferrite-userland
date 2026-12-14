@@ -9,7 +9,7 @@ use gtk4::prelude::*;
 use std::path::PathBuf;
 
 enum LaunchMode {
-    FileManager { start_dir: PathBuf },
+    FileManager { start_dir: PathBuf, prefs: manager::FilesPrefs },
     Picker(picker::PickerOpts),
     WallpaperPicker,
 }
@@ -123,13 +123,18 @@ fn parse_args() -> LaunchMode {
         });
     }
 
+    let prefs = manager::FilesPrefs::load();
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
     let start_dir = match positional {
         Some(p) if p.is_dir() => p,
         Some(p) if p.parent().is_some_and(|par| par.is_dir()) => p.parent().unwrap().to_path_buf(),
-        _ => home,
+        _ => prefs
+            .last_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .unwrap_or(home),
     };
-    LaunchMode::FileManager { start_dir }
+    LaunchMode::FileManager { start_dir, prefs }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -155,7 +160,7 @@ fn percent_decode(s: &str) -> String {
 fn main() {
     init_ferrite_env();
     match parse_args() {
-        LaunchMode::FileManager { start_dir } => {
+        LaunchMode::FileManager { start_dir, prefs } => {
             let app = gtk4::Application::builder()
                 .application_id("org.ferrite.Files")
                 .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -163,7 +168,7 @@ fn main() {
             app.connect_startup(|_| init_ferrite_theme());
             let dir = start_dir.clone();
             app.connect_activate(move |app| {
-                manager::build_window(app, dir.clone());
+                manager::build_window(app, dir.clone(), prefs.clone());
             });
             app.run_with_args::<&str>(&[]);
         }

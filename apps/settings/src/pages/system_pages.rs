@@ -287,11 +287,11 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                         );
 
                         // Auto-mount on startup toggle
-                        let auto_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                        let auto_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
                         auto_box.set_valign(gtk4::Align::Center);
-                        auto_box.set_margin_end(4);
+                        auto_box.set_margin_end(6);
                         auto_box.set_tooltip_text(Some("Automatically mount this share on login"));
-                        let auto_lbl = gtk4::Label::new(Some("Auto"));
+                        let auto_lbl = gtk4::Label::new(Some("Mount on start"));
                         auto_lbl.add_css_class("sh-auto-label");
                         let auto_sw = gtk4::Switch::new();
                         auto_sw.set_valign(gtk4::Align::Center);
@@ -336,6 +336,42 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                         auto_box.append(&auto_sw);
                         acts.append(&auto_box);
 
+                        // Delete / Forget share button (placed in joined button group)
+                        let del_b = make_icon_only_btn("edit-delete-symbolic", "Delete & forget saved share");
+                        del_b.add_css_class("destructive-action");
+                        {
+                            let id_d = m.id.clone();
+                            let tm2 = tm_poll.clone();
+                            let st2 = st_poll.clone();
+                            del_b.connect_clicked(move |_| {
+                                let id_t = id_d.clone();
+                                let res: Arc<Mutex<Option<Result<String, String>>>> =
+                                    Arc::new(Mutex::new(None));
+                                let rt = res.clone();
+                                thread::spawn(move || {
+                                    let r = netfs::forget_share(&id_t);
+                                    if let Ok(mut g) = rt.lock() {
+                                        *g = Some(r);
+                                    }
+                                });
+                                let tm3 = tm2.clone();
+                                let st3 = st2.clone();
+                                glib::timeout_add_local(Duration::from_millis(120), move || {
+                                    if let Some(r) = res.lock().ok().and_then(|mut g| g.take()) {
+                                        match r {
+                                            Ok(msg) => {
+                                                show_banner(&st3, &msg, true);
+                                                tm3();
+                                            }
+                                            Err(e) => show_banner(&st3, &e, false),
+                                        }
+                                        return glib::ControlFlow::Break;
+                                    }
+                                    glib::ControlFlow::Continue
+                                });
+                            });
+                        }
+
                         if m.mounted {
                             let open_b = make_icon_btn("document-open-symbolic", "Open");
                             let mp = m.mount_point.clone();
@@ -378,8 +414,8 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                     glib::ControlFlow::Continue
                                 });
                             });
-                            acts.append(&open_b);
-                            acts.append(&um_b);
+                            let grp = ferrite_ui::components::make_button_group(&[&open_b, &um_b, &del_b]);
+                            acts.append(&grp);
                         } else {
                             let mnt_b = make_icon_btn("media-playback-start-symbolic", "Mount");
                             let host_m = m.host.clone();
@@ -424,57 +460,16 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                     glib::ControlFlow::Continue
                                 });
                             });
-                            acts.append(&mnt_b);
+                            let grp = ferrite_ui::components::make_button_group(&[&mnt_b, &del_b]);
+                            acts.append(&grp);
                         }
 
-                        // Delete / Forget share button
-                        let del_b = make_icon_only_btn("edit-delete-symbolic", "Delete & forget saved share");
-                        del_b.add_css_class("destructive-action");
-                        {
-                            let id_d = m.id.clone();
-                            let tm2 = tm_poll.clone();
-                            let st2 = st_poll.clone();
-                            del_b.connect_clicked(move |_| {
-                                let id_t = id_d.clone();
-                                let res: Arc<Mutex<Option<Result<String, String>>>> =
-                                    Arc::new(Mutex::new(None));
-                                let rt = res.clone();
-                                thread::spawn(move || {
-                                    let r = netfs::forget_share(&id_t);
-                                    if let Ok(mut g) = rt.lock() {
-                                        *g = Some(r);
-                                    }
-                                });
-                                let tm3 = tm2.clone();
-                                let st3 = st2.clone();
-                                glib::timeout_add_local(Duration::from_millis(120), move || {
-                                    if let Some(r) = res.lock().ok().and_then(|mut g| g.take()) {
-                                        match r {
-                                            Ok(msg) => {
-                                                show_banner(&st3, &msg, true);
-                                                tm3();
-                                            }
-                                            Err(e) => show_banner(&st3, &e, false),
-                                        }
-                                        return glib::ControlFlow::Break;
-                                    }
-                                    glib::ControlFlow::Continue
-                                });
-                            });
-                        }
-                        acts.append(&del_b);
-
-                        let sub = if m.mounted && !m.mount_point.is_empty() {
-                            format!("//{}/{}  →  {}", m.host, m.share, m.mount_point)
-                        } else {
-                            format!("//{}/{}", m.host, m.share)
-                        };
                         let title = if m.label.is_empty() {
-                            format!("{} ({})", m.share, m.host)
+                            format!("{} on {}", m.share, m.host)
                         } else {
                             m.label.clone()
                         };
-                        append_row_with_badge(&mounts_box, &title, Some(&sub), &pill, &acts, true);
+                        append_row_with_badge(&mounts_box, &title, None, &pill, &acts, true);
                     }
                 }
                 Ok(_) => {

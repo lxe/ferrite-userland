@@ -225,6 +225,8 @@ fn main() {
     let mut toggle_icon_theme_mode = false;
     let mut ddc_probe_mode = false;
     let mut ddc_bump_arg: Option<i32> = None;
+    let mut ddc_set_arg: Option<u16> = None;
+    let mut set_output_arg: Option<String> = None;
     let mut standalone_mode = false;
 
     let mut i = 0;
@@ -260,6 +262,14 @@ fn main() {
                 i += 1;
                 ddc_bump_arg = raw_args[i].parse::<i32>().ok();
             }
+            "--ddc-set" if i + 1 < raw_args.len() => {
+                i += 1;
+                ddc_set_arg = raw_args[i].parse::<u16>().ok();
+            }
+            "--set-output" if i + 1 < raw_args.len() => {
+                i += 1;
+                set_output_arg = Some(raw_args[i].clone());
+            }
             "--set-time" if i + 1 < raw_args.len() => {
                 i += 1;
                 set_time_arg = Some(raw_args[i].clone());
@@ -284,6 +294,20 @@ fn main() {
     if let Some(delta) = ddc_bump_arg {
         if let Err(e) = ddc::bump_brightness(delta) {
             eprintln!("ferrite-settings --ddc-bump: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(pct) = ddc_set_arg {
+        if let Err(e) = ddc::set_brightness_pct(pct) {
+            eprintln!("ferrite-settings --ddc-set: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(spec) = set_output_arg {
+        if !audio::set_mix_target(&spec) {
+            eprintln!("ferrite-settings --set-output: failed to set target {spec}");
             std::process::exit(1);
         }
         return;

@@ -58,7 +58,7 @@ impl FerResizableShell {
     }
 }
 
-/// Recessed search pill (`[🔍] [entry] [keycap]`) used in Ferrite Settings & dialogs.
+/// Recessed search pill (`[🔍] [entry] /`) used in Ferrite Settings & dialogs.
 pub struct FerSearchPill {
     pub root: gtk4::Box,
     pub entry: gtk4::Entry,
@@ -73,6 +73,7 @@ impl FerSearchPill {
         let ico = gtk4::Image::from_icon_name("ferrite-search-symbolic");
         ico.set_pixel_size(14);
         ico.set_valign(gtk4::Align::Center);
+        ico.add_css_class("ferrite-search-icon");
 
         let entry = gtk4::Entry::new();
         entry.set_placeholder_text(Some(placeholder));
@@ -84,7 +85,7 @@ impl FerSearchPill {
 
         if let Some(hint) = shortcut_hint {
             let cap = gtk4::Label::new(Some(hint));
-            cap.add_css_class("ferrite-keycap");
+            cap.add_css_class("ferrite-search-hint");
             cap.set_valign(gtk4::Align::Center);
             root.append(&cap);
         }
@@ -437,6 +438,83 @@ pub fn make_icon_button(icon_name: &str, label: &str) -> gtk4::Button {
     btn
 }
 
+/// Build a joined horizontal button group (`.ferrite-btn-group`) where buttons share
+/// hairline dividers and only outer corners carry the squircle radius.
+pub fn make_button_group(buttons: &[&gtk4::Button]) -> gtk4::Box {
+    let g = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    g.add_css_class("ferrite-btn-group");
+    g.set_valign(gtk4::Align::Center);
+    for b in buttons {
+        b.set_valign(gtk4::Align::Fill);
+        g.append(*b);
+    }
+    g
+}
+
+/// Mutually-exclusive segmented toggle button group (e.g. `Local | Remote`).
+pub struct FerSegmentedControl {
+    pub root: gtk4::Box,
+    buttons: Vec<gtk4::ToggleButton>,
+    selected: Rc<Cell<usize>>,
+}
+
+impl FerSegmentedControl {
+    pub fn new(labels: &[&str], initial: usize, on_change: impl Fn(usize) + 'static) -> Self {
+        let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+        root.add_css_class("ferrite-seg-group");
+        root.set_valign(gtk4::Align::Center);
+
+        let init_idx = if labels.is_empty() {
+            0
+        } else {
+            initial.min(labels.len() - 1)
+        };
+        let selected = Rc::new(Cell::new(init_idx));
+        let cb: Rc<dyn Fn(usize)> = Rc::new(on_change);
+        let mut buttons: Vec<gtk4::ToggleButton> = Vec::with_capacity(labels.len());
+
+        for (i, label) in labels.iter().enumerate() {
+            let btn = gtk4::ToggleButton::with_label(label);
+            btn.add_css_class("ferrite-seg-btn");
+            btn.set_valign(gtk4::Align::Center);
+            btn.set_focus_on_click(false);
+            if let Some(first) = buttons.first() {
+                btn.set_group(Some(first));
+            }
+            if i == init_idx {
+                btn.set_active(true);
+            }
+            let sel_c = selected.clone();
+            let cb_c = cb.clone();
+            btn.connect_toggled(move |b| {
+                if b.is_active() && sel_c.get() != i {
+                    sel_c.set(i);
+                    cb_c(i);
+                }
+            });
+            root.append(&btn);
+            buttons.push(btn);
+        }
+
+        Self {
+            root,
+            buttons,
+            selected,
+        }
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected.get()
+    }
+
+    pub fn set_selected(&self, idx: usize) {
+        if let Some(btn) = self.buttons.get(idx) {
+            self.selected.set(idx);
+            btn.set_active(true);
+        }
+    }
+}
+
 /// Build a compact square icon-only action button (e.g. Delete / Eject).
 pub fn make_icon_only_button(icon_name: &str, tooltip: &str) -> gtk4::Button {
     let ico = gtk4::Image::from_icon_name(icon_name);
@@ -572,6 +650,8 @@ pub fn make_menu_row(label: &str, shortcut: &str, on_click: impl Fn() + 'static)
     }
     let btn = gtk4::Button::new();
     btn.add_css_class("ferrite-menu-item");
+    btn.set_focusable(false);
+    btn.set_focus_on_click(false);
     btn.set_child(Some(&h));
     btn.connect_clicked(move |_| on_click());
     btn
@@ -611,6 +691,8 @@ impl FerToggleMenuItem {
 
         let button = gtk4::Button::new();
         button.add_css_class("ferrite-menu-item");
+        button.set_focusable(false);
+        button.set_focus_on_click(false);
         button.set_child(Some(&h));
 
         let state = Rc::new(Cell::new(initial));
@@ -686,6 +768,10 @@ mod tests {
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-preview-frame"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-rail-sub-right"));
         assert!(FERRITE_GTK4_CSS.contains("button.ferrite-hotkey-btn"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-btn-group"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-seg-group"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-hidden-item"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-search-hint"));
     }
 
     #[test]
@@ -751,6 +837,21 @@ mod tests {
         assert!(ib.child().is_some());
         let iob = make_icon_only_button("edit-delete-symbolic", "Delete");
         assert!(iob.has_css_class("ferrite-icon-only-btn"));
+
+        let bgrp = make_button_group(&[&ib, &iob]);
+        assert!(bgrp.has_css_class("ferrite-btn-group"));
+
+        let seg_val = Rc::new(Cell::new(0usize));
+        let sv_c = seg_val.clone();
+        let seg = FerSegmentedControl::new(&["Local", "Remote"], 0, move |i| sv_c.set(i));
+        assert!(seg.root.has_css_class("ferrite-seg-group"));
+        assert_eq!(seg.selected(), 0);
+        seg.set_selected(1);
+        assert_eq!(seg.selected(), 1);
+
+        let mrow = make_menu_row("Open", "Enter", || {});
+        assert!(!mrow.is_focusable(), "context menu rows must not grab focus on popup");
+        assert!(!mi.button.is_focusable(), "toggle menu rows must not grab focus on popup");
 
         let dd = make_dropdown(&["UTC", "America/Los_Angeles", "America/New_York"], 0);
         dd.set_enable_search(true);

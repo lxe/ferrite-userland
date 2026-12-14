@@ -510,17 +510,9 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     );
     body.append(&g_hk);
 
-    // ---- Speech Engine (Local Whisper GPU vs Remote) ----
+    // ---- Transcription Engine (Local vs Remote segmented toggle) ----
     let (g_eng, w_eng) = make_group("Transcription Engine");
-    let local_sw = gtk4::Switch::new();
-    local_sw.set_active(cfg.borrow().local_server_enabled);
-    append_row(
-        &w_eng,
-        "Local Whisper GPU Server",
-        Some("Run whisper.cpp locally on your NVIDIA RTX 5090 for instant private transcription."),
-        &local_sw,
-        false,
-    );
+    let is_local_rc = Rc::new(Cell::new(cfg.borrow().local_server_enabled));
 
     let model_labels: Vec<String> = WHISPER_MODELS
         .iter()
@@ -543,7 +535,6 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     let model_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     model_box.append(&model_dd);
     model_box.append(&dl_btn);
-    append_row(&w_eng, "Local Whisper Model", None, &model_box, true);
 
     let dl_bar = gtk4::ProgressBar::new();
     dl_bar.set_show_text(true);
@@ -552,7 +543,77 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     dl_wrap.add_css_class("sh-well-row");
     dl_wrap.append(&dl_bar);
     dl_wrap.set_visible(false);
+
+    let url_entry = gtk4::Entry::new();
+    url_entry.set_text(&cfg.borrow().server_url);
+    url_entry.set_size_request(340, -1);
+
+    let tok_entry = gtk4::PasswordEntry::new();
+    tok_entry.set_show_peek_icon(true);
+    tok_entry.set_text(&cfg.borrow().server_token);
+    tok_entry.set_size_request(340, -1);
+
+    let lang_entry = gtk4::Entry::new();
+    lang_entry.set_text(&cfg.borrow().server_language);
+    lang_entry.set_size_request(120, -1);
+
+    let act_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let test_btn = make_icon_btn("network-server-symbolic", "Test Connection");
+    let save_btn = make_icon_btn("document-save-symbolic", "Save & Restart");
+    save_btn.add_css_class("suggested-action");
+    act_box.append(&test_btn);
+    act_box.append(&save_btn);
+
+    // Build rows first so the segmented toggle can show/hide Local vs Remote settings cleanly
+    let mode_holder: Rc<RefCell<Option<gtk4::Box>>> = Rc::new(RefCell::new(None));
+    let url_row_holder: Rc<RefCell<Option<gtk4::Box>>> = Rc::new(RefCell::new(None));
+    let tok_row_holder: Rc<RefCell<Option<gtk4::Box>>> = Rc::new(RefCell::new(None));
+
+    let init_mode_idx = if is_local_rc.get() { 0 } else { 1 };
+    let is_local_cb = is_local_rc.clone();
+    let mr_cb = mode_holder.clone();
+    let ur_cb = url_row_holder.clone();
+    let tr_cb = tok_row_holder.clone();
+    let dl_cb = dl_wrap.clone();
+    let tb_cb = test_btn.clone();
+    let mode_seg = ferrite_ui::components::FerSegmentedControl::new(
+        &["Local", "Remote"],
+        init_mode_idx,
+        move |idx| {
+            let local = idx == 0;
+            is_local_cb.set(local);
+            if let Some(ref r) = *mr_cb.borrow() {
+                r.set_visible(local);
+            }
+            if !local {
+                dl_cb.set_visible(false);
+            }
+            if let Some(ref r) = *ur_cb.borrow() {
+                r.set_visible(!local);
+            }
+            if let Some(ref r) = *tr_cb.borrow() {
+                r.set_visible(!local);
+            }
+            tb_cb.set_visible(!local);
+        },
+    );
+
+    append_row(&w_eng, "Engine Mode", None, &mode_seg.root, false);
+    let model_row = append_row(&w_eng, "Local Whisper Model", None, &model_box, true);
     w_eng.append(&dl_wrap);
+    let url_row = append_row(&w_eng, "Remote Server URL", None, &url_entry, true);
+    let tok_row = append_row(&w_eng, "API Token", None, &tok_entry, true);
+    append_row(&w_eng, "Language Code", Some("e.g. en, auto"), &lang_entry, true);
+    append_row(&w_eng, "Configuration", None, &act_box, true);
+
+    let init_local = is_local_rc.get();
+    model_row.set_visible(init_local);
+    url_row.set_visible(!init_local);
+    tok_row.set_visible(!init_local);
+    test_btn.set_visible(!init_local);
+    *mode_holder.borrow_mut() = Some(model_row);
+    *url_row_holder.borrow_mut() = Some(url_row);
+    *tok_row_holder.borrow_mut() = Some(tok_row);
 
     let dl_prog = Arc::new(Mutex::new(DownloadProgress {
         active: false,
@@ -603,30 +664,6 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
         });
     }
 
-    let url_entry = gtk4::Entry::new();
-    url_entry.set_text(&cfg.borrow().server_url);
-    url_entry.set_size_request(260, -1);
-    append_row(&w_eng, "Remote Server URL", None, &url_entry, true);
-
-    let tok_entry = gtk4::PasswordEntry::new();
-    tok_entry.set_show_peek_icon(true);
-    tok_entry.set_text(&cfg.borrow().server_token);
-    tok_entry.set_size_request(260, -1);
-    append_row(&w_eng, "API Token", None, &tok_entry, true);
-
-    let lang_entry = gtk4::Entry::new();
-    lang_entry.set_text(&cfg.borrow().server_language);
-    lang_entry.set_size_request(120, -1);
-    append_row(&w_eng, "Language Code", Some("e.g. en, auto"), &lang_entry, true);
-
-    let act_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let test_btn = make_icon_btn("network-server-symbolic", "Test Connection");
-    let save_btn = make_icon_btn("document-save-symbolic", "Save & Restart");
-    save_btn.add_css_class("suggested-action");
-    act_box.append(&test_btn);
-    act_box.append(&save_btn);
-    append_row(&w_eng, "Configuration", None, &act_box, true);
-
     {
         let u = url_entry.clone();
         let t = tok_entry.clone();
@@ -674,7 +711,7 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
                 .into();
             c.output_clipboard = c.output_mode != "type";
             c.ducking_enabled = duck_sw.is_active();
-            c.local_server_enabled = local_sw.is_active();
+            c.local_server_enabled = is_local_rc.get();
             c.local_model = WHISPER_MODELS
                 .get(model_dd.selected() as usize)
                 .map(|m| m.id.to_string())

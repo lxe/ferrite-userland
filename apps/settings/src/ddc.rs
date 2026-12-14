@@ -296,6 +296,24 @@ pub fn bump_brightness(delta_pct: i32) -> Result<u16, String> {
     Ok(new_pct as u16)
 }
 
+/// Set monitor DDC/CI brightness to an absolute percentage (0..=100) and update the runtime cache.
+pub fn set_brightness_pct(pct: u16) -> Result<u16, String> {
+    let (bus, name, _cur, max) = if let Some(c) = read_state_cache() {
+        c
+    } else if let Some(mon) = probe_primary_monitor() {
+        let b = mon.brightness.ok_or_else(|| "monitor has no brightness VCP".to_string())?;
+        (mon.bus_path, mon.bus_name, b.current, b.max)
+    } else {
+        return Err("no DDC/CI monitor detected".into());
+    };
+    let max_i = max.max(1) as i32;
+    let clamped = (pct as i32).clamp(0, 100);
+    let new_val = ((clamped * max_i + 50) / 100).clamp(0, max_i) as u16;
+    set_vcp(&bus, VCP_BRIGHTNESS, new_val)?;
+    write_state_cache(&bus, &name, new_val, max);
+    Ok(clamped as u16)
+}
+
 pub fn color_preset_choices() -> &'static [(u16, &'static str)] {
     &[
         (0x01, "sRGB"),

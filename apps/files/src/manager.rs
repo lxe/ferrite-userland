@@ -20,6 +20,119 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+/// Persistent user preferences for `ferrite-files` (`~/.config/ferrite/files.conf`).
+#[derive(Debug, Clone)]
+pub struct FilesPrefs {
+    pub last_dir: Option<PathBuf>,
+    pub show_hidden: bool,
+    pub show_preview: bool,
+    pub split_view: bool,
+    pub sidebar_width: i32,
+    pub preview_width: i32,
+    pub window_width: i32,
+    pub window_height: i32,
+}
+
+impl Default for FilesPrefs {
+    fn default() -> Self {
+        Self {
+            last_dir: None,
+            show_hidden: false,
+            show_preview: false,
+            split_view: false,
+            sidebar_width: 204,
+            preview_width: 284,
+            window_width: 980,
+            window_height: 640,
+        }
+    }
+}
+
+impl FilesPrefs {
+    fn config_path() -> PathBuf {
+        let base = std::env::var("XDG_CONFIG_HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())).join(".config")
+            });
+        base.join("ferrite").join("files.conf")
+    }
+
+    pub fn load() -> Self {
+        let mut p = Self::default();
+        let Ok(txt) = fs::read_to_string(Self::config_path()) else {
+            return p;
+        };
+        for line in txt.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            match k.trim() {
+                "last_dir" if !v.is_empty() => {
+                    let pb = PathBuf::from(v);
+                    if pb.is_dir() {
+                        p.last_dir = Some(pb);
+                    }
+                }
+                "show_hidden" => p.show_hidden = v == "1" || v.eq_ignore_ascii_case("true"),
+                "show_preview" => p.show_preview = v == "1" || v.eq_ignore_ascii_case("true"),
+                "split_view" => p.split_view = v == "1" || v.eq_ignore_ascii_case("true"),
+                "sidebar_width" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        p.sidebar_width = n.clamp(156, 420);
+                    }
+                }
+                "preview_width" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        p.preview_width = n.clamp(210, 560);
+                    }
+                }
+                "window_width" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        p.window_width = n.clamp(680, 3840);
+                    }
+                }
+                "window_height" => {
+                    if let Ok(n) = v.parse::<i32>() {
+                        p.window_height = n.clamp(420, 2160);
+                    }
+                }
+                _ => {}
+            }
+        }
+        p
+    }
+
+    pub fn save(&self) {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let dir_str = self
+            .last_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let body = format!(
+            "last_dir={dir_str}\nshow_hidden={}\nshow_preview={}\nsplit_view={}\nsidebar_width={}\npreview_width={}\nwindow_width={}\nwindow_height={}\n",
+            if self.show_hidden { 1 } else { 0 },
+            if self.show_preview { 1 } else { 0 },
+            if self.split_view { 1 } else { 0 },
+            self.sidebar_width.clamp(156, 420),
+            self.preview_width.clamp(210, 560),
+            self.window_width.clamp(680, 3840),
+            self.window_height.clamp(420, 2160),
+        );
+        let tmp = path.with_extension("conf.tmp");
+        if fs::write(&tmp, body).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+}
+
 struct TabState {
     dir: PathBuf,
     history: Vec<PathBuf>,
@@ -50,6 +163,7 @@ impl TabState {
 
 struct ManagerState {
     window: gtk4::ApplicationWindow,
+    shell_paned: gtk4::Paned,
     paned: gtk4::Paned,
     pane_left: Rc<FilePane>,
     pane_right: Rc<FilePane>,
@@ -67,9 +181,34 @@ struct ManagerState {
     active_tab: Cell<usize>,
     right_state: RefCell<TabState>,
     ctx_popover: RefCell<Option<gtk4::Popover>>,
+    prefs: RefCell<FilesPrefs>,
 }
 
 impl ManagerState {
+    fn save_prefs(&self) {
+        let mut p = self.prefs.borrow_mut();
+        let dir = self.active_pane().current_dir();
+        if dir.is_dir() {
+            p.last_dir = Some(dir);
+        }
+        p.show_hidden = self.pane_left.show_hidden();
+        p.show_preview = self.pane_left.is_preview_visible();
+        p.split_view = self.split_active.get();
+        let sb = self.shell_paned.position();
+        if sb >= 156 {
+            p.sidebar_width = sb.clamp(156, 420);
+        }
+        p.preview_width = self.pane_left.preview_width().clamp(210, 560);
+        let w = self.window.width();
+        let h = self.window.height();
+        if w >= 680 {
+            p.window_width = w;
+        }
+        if h >= 420 {
+            p.window_height = h;
+        }
+        p.save();
+    }
     fn active_pane(&self) -> &Rc<FilePane> {
         if self.split_active.get() && self.active_side.get() == 1 {
             &self.pane_right
@@ -183,6 +322,7 @@ impl ManagerState {
             self.update_path_bar(&canon);
             self.sidebar.sync_selection(&canon);
             self.update_nav_buttons();
+            self.save_prefs();
         }
     }
 
@@ -228,6 +368,7 @@ impl ManagerState {
                 cv.grab_focus();
             });
         }
+        self.save_prefs();
     }
 
     fn go_back(self: &Rc<Self>) {
@@ -700,13 +841,17 @@ impl ManagerState {
         dlg.present();
     }
 
-    fn show_context_menu(self: &Rc<Self>, side: u8, x: f64, y: f64) {
+    fn show_context_menu(self: &Rc<Self>, side: u8, x: f64, y: f64, on_item: bool) {
         self.set_active_side(side);
         if let Some(old) = self.ctx_popover.borrow_mut().take() {
             old.unparent();
         }
         let pane = self.active_pane();
-        let sel = pane.selected_items();
+        let sel = if on_item {
+            pane.selected_items()
+        } else {
+            Vec::new()
+        };
         let has_sel = !sel.is_empty();
         let single_dir = sel.len() == 1 && sel[0].is_dir();
         let has_clip = load_file_clipboard().is_some();
@@ -739,31 +884,28 @@ impl ManagerState {
                     }
                 }
             }));
-        }
-        if single_dir {
-            let st = self.clone();
-            let p = pop.clone();
-            let dir = sel[0].path();
-            menu.append(&make_menu_row("Open in New Tab", "", move || {
-                p.popdown();
-                st.open_new_tab(dir.clone());
+            if single_dir {
+                let st = self.clone();
+                let p = pop.clone();
+                let dir = sel[0].path();
+                menu.append(&make_menu_row("Open in New Tab", "", move || {
+                    p.popdown();
+                    st.open_new_tab(dir.clone());
+                }));
+            }
+            let term_dir = if single_dir {
+                sel[0].path()
+            } else {
+                pane.current_dir()
+            };
+            let p_term = pop.clone();
+            menu.append(&make_menu_row("Open Terminal Here", "", move || {
+                p_term.popdown();
+                open_terminal_in(&term_dir);
             }));
-        }
 
-        let term_dir = if single_dir {
-            sel[0].path()
-        } else {
-            pane.current_dir()
-        };
-        let p_term = pop.clone();
-        menu.append(&make_menu_row("Open Terminal Here", "", move || {
-            p_term.popdown();
-            open_terminal_in(&term_dir);
-        }));
+            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
-        menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-
-        if has_sel {
             let st = self.clone();
             let p = pop.clone();
             menu.append(&make_menu_row("Cut", "Ctrl+X", move || {
@@ -776,40 +918,38 @@ impl ManagerState {
                 p.popdown();
                 st.action_copy_or_cut(ClipAction::Copy);
             }));
-        }
-        if has_clip {
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Paste", "Ctrl+V", move || {
-                p.popdown();
-                st.action_paste();
+            if has_clip {
+                let st = self.clone();
+                let p = pop.clone();
+                menu.append(&make_menu_row("Paste", "Ctrl+V", move || {
+                    p.popdown();
+                    st.action_paste();
+                }));
+            }
+            let st_cp = self.clone();
+            let p_cp = pop.clone();
+            menu.append(&make_menu_row("Copy Path", "Ctrl+Shift+C", move || {
+                p_cp.popdown();
+                st_cp.action_copy_paths();
             }));
-        }
-        let st_cp = self.clone();
-        let p_cp = pop.clone();
-        menu.append(&make_menu_row("Copy Path", "Ctrl+Shift+C", move || {
-            p_cp.popdown();
-            st_cp.action_copy_paths();
-        }));
 
-        menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
-        if sel.len() == 1 {
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Rename…", "F2", move || {
-                p.popdown();
-                st.action_rename_dialog();
+            if sel.len() == 1 {
+                let st = self.clone();
+                let p = pop.clone();
+                menu.append(&make_menu_row("Rename…", "F2", move || {
+                    p.popdown();
+                    st.action_rename_dialog();
+                }));
+            }
+            let st_nf = self.clone();
+            let p_nf = pop.clone();
+            menu.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", move || {
+                p_nf.popdown();
+                st_nf.action_new_folder_dialog();
             }));
-        }
-        let st_nf = self.clone();
-        let p_nf = pop.clone();
-        menu.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", move || {
-            p_nf.popdown();
-            st_nf.action_new_folder_dialog();
-        }));
 
-        if has_sel {
             menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
             let st = self.clone();
             let p = pop.clone();
@@ -823,15 +963,53 @@ impl ManagerState {
                 p.popdown();
                 st.action_delete_permanent_dialog();
             }));
-        }
 
-        menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        let st_pr = self.clone();
-        let p_pr = pop.clone();
-        menu.append(&make_menu_row("Properties…", "Alt+Enter", move || {
-            p_pr.popdown();
-            st_pr.action_properties_dialog();
-        }));
+            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let st_pr = self.clone();
+            let p_pr = pop.clone();
+            menu.append(&make_menu_row("Properties…", "Alt+Enter", move || {
+                p_pr.popdown();
+                st_pr.action_properties_dialog();
+            }));
+        } else {
+            // Empty-space context menu: folder-level actions only (no item Rename/Trash/Delete)
+            let st_nf = self.clone();
+            let p_nf = pop.clone();
+            menu.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", move || {
+                p_nf.popdown();
+                st_nf.action_new_folder_dialog();
+            }));
+            if has_clip {
+                let st = self.clone();
+                let p = pop.clone();
+                menu.append(&make_menu_row("Paste", "Ctrl+V", move || {
+                    p.popdown();
+                    st.action_paste();
+                }));
+            }
+
+            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let term_dir = pane.current_dir();
+            let p_term = pop.clone();
+            menu.append(&make_menu_row("Open Terminal Here", "", move || {
+                p_term.popdown();
+                open_terminal_in(&term_dir);
+            }));
+            let st_cp = self.clone();
+            let p_cp = pop.clone();
+            menu.append(&make_menu_row("Copy Path", "Ctrl+Shift+C", move || {
+                p_cp.popdown();
+                st_cp.action_copy_paths();
+            }));
+
+            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let st_pr = self.clone();
+            let p_pr = pop.clone();
+            menu.append(&make_menu_row("Properties…", "Alt+Enter", move || {
+                p_pr.popdown();
+                st_pr.action_properties_dialog();
+            }));
+        }
 
         pop.set_child(Some(&menu));
         let st_cl = Rc::downgrade(self);
@@ -939,9 +1117,9 @@ fn show_text_prompt(
     }
 }
 
-pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
+pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPrefs) {
     let window = gtk4::ApplicationWindow::new(app);
-    configure_window(&window, "Files", 980, 640);
+    configure_window(&window, "Files", prefs.window_width, prefs.window_height);
 
     let root_v = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
 
@@ -990,19 +1168,21 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
     // ---- Main Body: Resizable Places Sidebar + Split-capable FilePane ----
     let pane_left = FilePane::new(FilePaneConfig {
         selection: SelectionKind::Multiple,
-        show_image_preview: false,
+        show_image_preview: prefs.show_preview,
         folders_first: false,
-        show_hidden: false,
+        show_hidden: prefs.show_hidden,
         filter_exts: Vec::new(),
     });
+    pane_left.set_preview_width(prefs.preview_width);
     pane_left.root.set_size_request(240, -1);
     let pane_right = FilePane::new(FilePaneConfig {
         selection: SelectionKind::Multiple,
-        show_image_preview: false,
+        show_image_preview: prefs.show_preview,
         folders_first: false,
-        show_hidden: false,
+        show_hidden: prefs.show_hidden,
         filter_exts: Vec::new(),
     });
+    pane_right.set_preview_width(prefs.preview_width);
     pane_right.root.set_size_request(240, -1);
     pane_right.root.set_visible(false);
 
@@ -1025,7 +1205,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
         }
     }));
 
-    let shell = FerResizableShell::new(&sidebar.root, &paned, 204, 156);
+    let shell = FerResizableShell::new(&sidebar.root, &paned, prefs.sidebar_width, 156);
     root_v.append(&shell.paned);
 
     // ---- Statusbar ----
@@ -1044,8 +1224,13 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
 
     window.set_child(Some(&root_v));
 
+    let init_split = prefs.split_view;
+    let init_preview = prefs.show_preview;
+    let init_hidden = prefs.show_hidden;
+
     let st = Rc::new(ManagerState {
         window: window.clone(),
+        shell_paned: shell.paned.clone(),
         paned: paned.clone(),
         pane_left: pane_left.clone(),
         pane_right: pane_right.clone(),
@@ -1063,6 +1248,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
         active_tab: Cell::new(0),
         right_state: RefCell::new(TabState::new(start_dir.clone())),
         ctx_popover: RefCell::new(None),
+        prefs: RefCell::new(prefs),
     });
     *state_slot.borrow_mut() = Some(st.clone());
 
@@ -1095,7 +1281,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
 
     let st_sp = st.clone();
     let mp_sp = menu_pop.clone();
-    let split_toggle = Rc::new(FerToggleMenuItem::new("Split View", "F3", false, move |on| {
+    let split_toggle = Rc::new(FerToggleMenuItem::new("Split View", "F3", init_split, move |on| {
         mp_sp.popdown();
         let st_defer = st_sp.clone();
         gtk4::glib::idle_add_local_once(move || {
@@ -1106,24 +1292,26 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
 
     let st_pv = st.clone();
     let mp_pv = menu_pop.clone();
-    let preview_toggle = Rc::new(FerToggleMenuItem::new("Image Preview", "Ctrl+P", false, move |on| {
+    let preview_toggle = Rc::new(FerToggleMenuItem::new("Preview", "Ctrl+P", init_preview, move |on| {
         mp_pv.popdown();
         let st_defer = st_pv.clone();
         gtk4::glib::idle_add_local_once(move || {
             st_defer.pane_left.set_show_preview(on);
             st_defer.pane_right.set_show_preview(on);
+            st_defer.save_prefs();
         });
     }));
     mbox.append(&preview_toggle.button);
 
     let st_hd = st.clone();
     let mp_hd = menu_pop.clone();
-    let hidden_toggle = Rc::new(FerToggleMenuItem::new("Show Hidden Files", "Ctrl+H", false, move |on| {
+    let hidden_toggle = Rc::new(FerToggleMenuItem::new("Show Hidden Files", "Ctrl+H", init_hidden, move |on| {
         mp_hd.popdown();
         let st_defer = st_hd.clone();
         gtk4::glib::idle_add_local_once(move || {
             st_defer.pane_left.set_show_hidden(on);
             st_defer.pane_right.set_show_hidden(on);
+            st_defer.save_prefs();
         });
     }));
     mbox.append(&hidden_toggle.button);
@@ -1187,14 +1375,47 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
         rclick.set_button(3);
         rclick.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let st_rc = st.clone();
+        let pane_rc = pane.clone();
         rclick.connect_pressed(move |_, _, x, y| {
+            let clicked_row = pane_rc
+                .column_view
+                .pick(x, y, gtk4::PickFlags::DEFAULT)
+                .is_some_and(|w| {
+                    let mut cur = Some(w);
+                    while let Some(node) = cur {
+                        if node == *pane_rc.column_view.upcast_ref::<gtk4::Widget>() {
+                            break;
+                        }
+                        if node.css_name() == "row" {
+                            return true;
+                        }
+                        cur = node.parent();
+                    }
+                    false
+                });
+            if !clicked_row {
+                pane_rc.unselect_all();
+            }
             let st_pop = st_rc.clone();
             gtk4::glib::idle_add_local_once(move || {
-                st_pop.show_context_menu(side, x, y);
+                st_pop.show_context_menu(side, x, y, clicked_row);
             });
         });
         pane.column_view.add_controller(rclick);
+
+        let st_pw = st.clone();
+        pane.set_on_preview_width_changed(move |w| {
+            st_pw.pane_left.set_preview_width(w);
+            st_pw.pane_right.set_preview_width(w);
+            st_pw.save_prefs();
+        });
     }
+
+    let st_close = st.clone();
+    window.connect_close_request(move |_| {
+        st_close.save_prefs();
+        gtk4::glib::Propagation::Proceed
+    });
 
     // Mouse Back / Forward side buttons (buttons 8 & 9)
     let side_click = gtk4::GestureClick::new();
@@ -1282,6 +1503,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
             pv_k.set_active(next);
             st_k.pane_left.set_show_preview(next);
             st_k.pane_right.set_show_preview(next);
+            st_k.save_prefs();
             return gtk4::glib::Propagation::Stop;
         }
         if ctrl && key == gdk::Key::t {
@@ -1298,6 +1520,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
             hid_k.set_active(next);
             st_k.pane_left.set_show_hidden(next);
             st_k.pane_right.set_show_hidden(next);
+            st_k.save_prefs();
             return gtk4::glib::Propagation::Stop;
         }
         if ctrl && key == gdk::Key::a {
@@ -1363,6 +1586,19 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
     window.add_controller(key_ctl);
 
     st.navigate_side(0, start_dir, false);
+    if init_split {
+        let st_init_sp = st.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            st_init_sp.set_split_view(true);
+        });
+    }
+    if init_preview {
+        let st_init_pv = st.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            let pw = st_init_pv.prefs.borrow().preview_width;
+            st_init_pv.pane_left.set_preview_width(pw);
+        });
+    }
     gtk4::prelude::GtkWindowExt::set_focus(&window, Some(&pane_left.column_view));
     window.present();
     let cv_focus = pane_left.column_view.clone();

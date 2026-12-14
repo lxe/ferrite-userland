@@ -202,6 +202,92 @@ button.destructive-action:hover {
   color: #ffffff;
 }
 
+/* Joined horizontal Button Group (e.g. Open | Unmount | Delete) */
+.ferrite-btn-group {
+  border-radius: 10px;
+}
+
+.ferrite-btn-group > button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 0;
+  margin: 0;
+  border-right-width: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.ferrite-btn-group > button:first-child {
+  border-top-left-radius: 10px;
+  border-bottom-left-radius: 10px;
+}
+
+.ferrite-btn-group > button:last-child {
+  border-top-right-radius: 10px;
+  border-bottom-right-radius: 10px;
+  border-right-width: 1px;
+}
+
+.ferrite-btn-group > button:only-child {
+  border-radius: 10px;
+  border-right-width: 1px;
+}
+
+.ferrite-btn-group > button:not(:first-child) {
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ferrite-btn-group > button.destructive-action {
+  background-color: #20232c;
+  border-color: rgba(255, 255, 255, 0.085);
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  color: #f58096;
+}
+
+.ferrite-btn-group > button.destructive-action:hover {
+  background-color: rgba(245, 105, 130, 0.20);
+  border-color: rgba(245, 105, 130, 0.36);
+  color: #ffffff;
+}
+
+/* Mutually-exclusive Segmented Control (e.g. Local | Remote) */
+.ferrite-seg-group {
+  padding: 2px;
+  border-radius: 10px;
+  background-color: #11131a;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+}
+
+button.ferrite-seg-btn {
+  min-height: 26px;
+  min-width: 72px;
+  padding: 3px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: @sh_ink_muted;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+button.ferrite-seg-btn:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: transparent;
+  color: @sh_ink_secondary;
+}
+
+button.ferrite-seg-btn:checked,
+button.ferrite-seg-btn:checked:hover {
+  background-color: #282c38;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: @sh_ink_primary;
+  font-weight: 600;
+}
+
 /* ---------------- Entries, PasswordEntry, Search Pill & Path Bar ---------------- */
 
 entry,
@@ -226,6 +312,19 @@ passwordentry:focus-within {
 entry selection,
 passwordentry selection {
   background-color: rgba(238, 240, 246, 0.22);
+  color: @sh_ink_primary;
+}
+
+entry > image.right,
+passwordentry > image,
+passwordentry > image.right {
+  margin-left: 10px;
+  padding-left: 2px;
+  color: @sh_ink_muted;
+}
+
+passwordentry > image:hover,
+passwordentry > image.right:hover {
   color: @sh_ink_primary;
 }
 
@@ -272,8 +371,10 @@ entry.ferrite-path-entry:focus-within {
   border-color: rgba(255, 255, 255, 0.22);
 }
 
-.ferrite-search-pill > image {
+.ferrite-search-pill > image,
+.ferrite-search-icon {
   color: @sh_ink_muted;
+  margin-bottom: 1px;
 }
 
 .ferrite-search-pill > entry {
@@ -285,10 +386,24 @@ entry.ferrite-path-entry:focus-within {
   font-size: 13px;
 }
 
+.ferrite-search-pill > entry placeholder,
+.ferrite-search-pill > entry > text > placeholder {
+  color: #5b606f;
+  opacity: 1;
+}
+
 .ferrite-search-pill > entry:focus-within {
   border: none;
   background-color: transparent;
   box-shadow: none;
+}
+
+.ferrite-search-hint {
+  color: #5b606f;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 3px;
 }
 
 .ferrite-keycap {
@@ -513,6 +628,10 @@ columnview.ferrite-file-view > rubberband {
   font-variant-numeric: tabular-nums;
 }
 
+.ferrite-hidden-item {
+  opacity: 0.50;
+}
+
 .ferrite-symlink-badge {
   color: @sh_cobalt;
   font-size: 10.5px;
@@ -640,6 +759,9 @@ paned.ferrite-split > separator {
 
 popover {
   background-color: transparent;
+  font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 popover > contents {
@@ -649,6 +771,9 @@ popover > contents {
   padding: 5px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: @sh_ink_secondary;
+  font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 popover.menu modelbutton,
@@ -661,9 +786,19 @@ button.ferrite-menu-item {
   border: none;
   box-shadow: none;
   color: #d5d8e2;
+  font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
   font-size: 13px;
   font-weight: 400;
   transition: background-color 80ms ease, color 80ms ease;
+}
+
+popover.menu modelbutton:focus,
+popover.menu modelbutton:focus-visible,
+button.ferrite-menu-item:focus,
+button.ferrite-menu-item:focus-visible {
+  outline: none;
+  background-color: transparent;
+  box-shadow: none;
 }
 
 popover.menu modelbutton:hover,
@@ -1117,6 +1252,12 @@ button.ferrite-icon-only-btn {
   min-width: 30px;
   min-height: 30px;
   padding: 0 7px;
+}
+
+.ferrite-btn-group > button.ferrite-icon-only-btn {
+  min-width: 34px;
+  min-height: 32px;
+  padding: 5px 8px;
 }
 
 .sh-auto-label {

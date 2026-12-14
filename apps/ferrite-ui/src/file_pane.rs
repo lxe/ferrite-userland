@@ -1,17 +1,149 @@
 //! High-performance virtualized GTK4 `FilePane` built on `GtkColumnView` + `GioListStore`
-//! + `GtkSortListModel` (native `GtkSectionModel` Finder Date Groups!) + persistent fixed-width
-//! Inspector & Image Preview rail.
+//! + `GtkSortListModel` (native `GtkSectionModel` Finder Date Groups!) + resizable
+//! multithreaded Inspector & Preview rail.
 
 use crate::file_item::{is_image_path, scan_directory, DirStats, FileItem};
 use crate::format_size;
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread;
+
+const PREVIEW_CACHE_CAP: usize = 48;
+const PREVIEW_MIN_WIDTH: i32 = 210;
+const PREVIEW_MAX_WIDTH: i32 = 560;
+const PREVIEW_DEFAULT_WIDTH: i32 = 284;
+
+struct PreviewJob {
+    generation: u64,
+    path: PathBuf,
+    mtime: i64,
+    size: u64,
+    latest_gen: Arc<AtomicU64>,
+    result_slot: Arc<Mutex<Option<Option<DecodedPreview>>>>,
+}
+
+struct DecodedPreview {
+    path: PathBuf,
+    mtime: i64,
+    size: u64,
+    orig_w: i32,
+    orig_h: i32,
+    width: i32,
+    height: i32,
+    rowstride: usize,
+    has_alpha: bool,
+    pixels: Vec<u8>,
+}
+
+struct CachedPreview {
+    texture: gdk::MemoryTexture,
+    orig_w: i32,
+    orig_h: i32,
+}
+
+struct PreviewWorkerPool {
+    queue: Mutex<VecDeque<PreviewJob>>,
+    cv: Condvar,
+}
+
+fn preview_worker_pool() -> &'static Arc<PreviewWorkerPool> {
+    static POOL: OnceLock<Arc<PreviewWorkerPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let pool = Arc::new(PreviewWorkerPool {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+        });
+        for idx in 0..2 {
+            let p = pool.clone();
+            let _ = thread::Builder::new()
+                .name(format!("ferrite-preview-{idx}"))
+                .spawn(move || loop {
+                    let job = {
+                        let mut q = match p.queue.lock() {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                        while q.is_empty() {
+                            q = match p.cv.wait(q) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        // LIFO: always decode the most recently selected item first
+                        q.pop_back()
+                    };
+                    let Some(job) = job else { continue };
+                    // Skip stale work immediately before touching disk/decoder
+                    if job.latest_gen.load(AtomicOrdering::Acquire) != job.generation {
+                        continue;
+                    }
+                    let orig_dims = gdk_pixbuf::Pixbuf::file_info(&job.path)
+                        .map(|(_, w, h)| (w, h))
+                        .unwrap_or((0, 0));
+                    if job.latest_gen.load(AtomicOrdering::Acquire) != job.generation {
+                        continue;
+                    }
+                    let decoded_opt = if let Ok(pb) =
+                        gdk_pixbuf::Pixbuf::from_file_at_scale(&job.path, 760, 480, true)
+                    {
+                        if job.latest_gen.load(AtomicOrdering::Acquire) != job.generation {
+                            continue;
+                        }
+                        let w = pb.width();
+                        let h = pb.height();
+                        let rs = pb.rowstride() as usize;
+                        let has_alpha = pb.has_alpha();
+                        let pixels = pb.read_pixel_bytes().to_vec();
+                        Some(DecodedPreview {
+                            path: job.path,
+                            mtime: job.mtime,
+                            size: job.size,
+                            orig_w: if orig_dims.0 > 0 { orig_dims.0 } else { w },
+                            orig_h: if orig_dims.1 > 0 { orig_dims.1 } else { h },
+                            width: w,
+                            height: h,
+                            rowstride: rs,
+                            has_alpha,
+                            pixels,
+                        })
+                    } else {
+                        None
+                    };
+                    if let Ok(mut slot) = job.result_slot.lock() {
+                        *slot = Some(decoded_opt);
+                    }
+                });
+        }
+        pool
+    })
+}
+
+fn submit_preview_job(job: PreviewJob) {
+    let pool = preview_worker_pool();
+    if let Ok(mut q) = pool.queue.lock() {
+        // Drop any stale queued jobs for the same pane so holding Down-arrow stays instant
+        q.retain(|j| !Arc::ptr_eq(&j.latest_gen, &job.latest_gen));
+        q.push_back(job);
+        pool.cv.notify_one();
+    }
+}
+
+fn apply_hidden_class(widget: &impl IsA<gtk4::Widget>, is_hidden: bool) {
+    if is_hidden {
+        widget.add_css_class("ferrite-hidden-item");
+    } else {
+        widget.remove_css_class("ferrite-hidden-item");
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionKind {
@@ -48,12 +180,18 @@ pub struct FilePane {
     type_col: gtk4::ColumnViewColumn,
     date_col: gtk4::ColumnViewColumn,
     header_factory: gtk4::SignalListItemFactory,
+    preview_paned: gtk4::Paned,
     preview_pane: gtk4::Box,
     preview_visual_stack: gtk4::Stack,
     preview_picture: gtk4::Picture,
     preview_icon: gtk4::Image,
     preview_title: gtk4::Label,
     preview_stats_well: gtk4::Box,
+    preview_width: Rc<Cell<i32>>,
+    preview_gen: Arc<AtomicU64>,
+    preview_cache: Rc<RefCell<HashMap<(PathBuf, i64, u64), CachedPreview>>>,
+    preview_cache_order: Rc<RefCell<VecDeque<(PathBuf, i64, u64)>>>,
+    on_preview_width_cb: Rc<RefCell<Option<Box<dyn Fn(i32)>>>>,
     empty_label: gtk4::Label,
     stack: gtk4::Stack,
     current_dir: Rc<RefCell<PathBuf>>,
@@ -119,6 +257,7 @@ impl FilePane {
             let Some(h) = li.child().and_downcast::<gtk4::Box>() else {
                 return;
             };
+            apply_hidden_class(&h, item.is_hidden());
             if let Some(icon) = h.first_child().and_downcast::<gtk4::Image>() {
                 let iname = item.icon_name();
                 if iname.starts_with('/') {
@@ -168,6 +307,7 @@ impl FilePane {
             };
             if let Some(lbl) = li.child().and_downcast::<gtk4::Label>() {
                 lbl.set_text(&item.size_display());
+                apply_hidden_class(&lbl, item.is_hidden());
             }
         });
         let size_col = gtk4::ColumnViewColumn::new(Some("Size"), Some(size_factory));
@@ -205,6 +345,7 @@ impl FilePane {
             };
             if let Some(lbl) = li.child().and_downcast::<gtk4::Label>() {
                 lbl.set_text(&item.mime_desc());
+                apply_hidden_class(&lbl, item.is_hidden());
             }
         });
         let type_col = gtk4::ColumnViewColumn::new(Some("Type"), Some(type_factory));
@@ -242,6 +383,7 @@ impl FilePane {
             };
             if let Some(lbl) = li.child().and_downcast::<gtk4::Label>() {
                 lbl.set_text(&item.date_display());
+                apply_hidden_class(&lbl, item.is_hidden());
             }
         });
         let date_col = gtk4::ColumnViewColumn::new(Some("Date Modified"), Some(date_factory));
@@ -318,26 +460,27 @@ impl FilePane {
         stack.add_named(&empty_label, Some("empty"));
         stack.set_visible_child_name("list");
 
-        // ---- Persistent Fixed-Width Inspector & Image Preview Rail ----
-        // Once opened, stays open at a constant 284px width. Images scale inside the
-        // bounded preview frame and full file statistics appear below for all items.
+        // ---- Persistent Resizable Inspector & Preview Rail ----
+        // Resizable via GtkPaned divider; images scale smoothly inside the bounded preview frame
+        // and full file statistics appear below for all items.
+        let preview_width = Rc::new(Cell::new(PREVIEW_DEFAULT_WIDTH));
         let preview_pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         preview_pane.add_css_class("ferrite-preview-pane");
-        preview_pane.set_size_request(284, -1);
+        preview_pane.set_size_request(PREVIEW_MIN_WIDTH, -1);
         preview_pane.set_hexpand(false);
         preview_pane.set_valign(gtk4::Align::Fill);
 
         let pv_inner = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
-        pv_inner.set_hexpand(false);
+        pv_inner.set_hexpand(true);
         pv_inner.set_valign(gtk4::Align::Start);
 
-        // Fixed-size preview frame (never resizes based on image dimensions)
+        // Bounded-height preview frame that adapts cleanly horizontally as the user resizes the pane
         let preview_frame = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         preview_frame.add_css_class("ferrite-preview-frame");
-        preview_frame.set_size_request(254, 176);
+        preview_frame.set_size_request(180, 184);
         preview_frame.set_halign(gtk4::Align::Fill);
         preview_frame.set_valign(gtk4::Align::Start);
-        preview_frame.set_hexpand(false);
+        preview_frame.set_hexpand(true);
         preview_frame.set_vexpand(false);
 
         let preview_visual_stack = gtk4::Stack::new();
@@ -361,15 +504,15 @@ impl FilePane {
         empty_pv.append(&empty_ttl);
         empty_pv.append(&empty_sub);
 
-        // Visual 2: Scaled image inside bounded container
+        // Visual 2: Scaled image inside bounded container (scales cleanly with pane width)
         let preview_picture = gtk4::Picture::new();
         preview_picture.set_can_shrink(true);
         preview_picture.set_content_fit(gtk4::ContentFit::Contain);
-        preview_picture.set_halign(gtk4::Align::Center);
-        preview_picture.set_valign(gtk4::Align::Center);
-        preview_picture.set_size_request(236, 158);
-        preview_picture.set_hexpand(false);
-        preview_picture.set_vexpand(false);
+        preview_picture.set_halign(gtk4::Align::Fill);
+        preview_picture.set_valign(gtk4::Align::Fill);
+        preview_picture.set_size_request(160, 166);
+        preview_picture.set_hexpand(true);
+        preview_picture.set_vexpand(true);
 
         // Visual 3: Non-previewable file / folder / multi-select icon
         let icon_wrap = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
@@ -379,9 +522,22 @@ impl FilePane {
         preview_icon.set_pixel_size(48);
         icon_wrap.append(&preview_icon);
 
+        // Visual 4: Non-blocking async decode indicator for large images
+        let loading_wrap = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        loading_wrap.set_halign(gtk4::Align::Center);
+        loading_wrap.set_valign(gtk4::Align::Center);
+        let loading_spin = gtk4::Spinner::new();
+        loading_spin.set_size_request(22, 22);
+        loading_spin.start();
+        let loading_lbl = gtk4::Label::new(Some("Loading preview…"));
+        loading_lbl.add_css_class("ferrite-preview-meta");
+        loading_wrap.append(&loading_spin);
+        loading_wrap.append(&loading_lbl);
+
         preview_visual_stack.add_named(&empty_pv, Some("empty"));
         preview_visual_stack.add_named(&preview_picture, Some("image"));
         preview_visual_stack.add_named(&icon_wrap, Some("icon"));
+        preview_visual_stack.add_named(&loading_wrap, Some("loading"));
         preview_visual_stack.set_visible_child_name("empty");
         preview_frame.append(&preview_visual_stack);
 
@@ -389,10 +545,10 @@ impl FilePane {
         preview_title.add_css_class("ferrite-preview-title");
         preview_title.set_halign(gtk4::Align::Start);
         preview_title.set_ellipsize(pango::EllipsizeMode::Middle);
-        preview_title.set_max_width_chars(28);
         preview_title.set_visible(false);
 
         let preview_stats_well = crate::make_well();
+        preview_stats_well.set_hexpand(true);
         preview_stats_well.set_visible(false);
 
         pv_inner.append(&preview_frame);
@@ -403,17 +559,52 @@ impl FilePane {
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
             .vexpand(true)
-            .hexpand(false)
+            .hexpand(true)
             .child(&pv_inner)
             .build();
         preview_pane.append(&pv_scroll);
         preview_pane.set_visible(cfg.show_image_preview);
 
+        let preview_paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+        preview_paned.add_css_class("ferrite-shell-paned");
+        preview_paned.set_hexpand(true);
+        preview_paned.set_vexpand(true);
+        preview_paned.set_start_child(Some(&stack));
+        preview_paned.set_resize_start_child(true);
+        preview_paned.set_shrink_start_child(true);
+        preview_paned.set_resize_end_child(false);
+        preview_paned.set_shrink_end_child(false);
+        if cfg.show_image_preview {
+            preview_paned.set_end_child(Some(&preview_pane));
+        }
+
         let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         root.set_hexpand(true);
         root.set_vexpand(true);
-        root.append(&stack);
-        root.append(&preview_pane);
+        root.append(&preview_paned);
+
+        let on_preview_width_cb: Rc<RefCell<Option<Box<dyn Fn(i32)>>>> = Rc::new(RefCell::new(None));
+        {
+            let pw_c = preview_width.clone();
+            let cb_c = on_preview_width_cb.clone();
+            let sp_c = show_preview.clone();
+            preview_paned.connect_position_notify(move |p| {
+                if !sp_c.get() || p.end_child().is_none() {
+                    return;
+                }
+                let total = p.width();
+                let pos = p.position();
+                if total > 360 && pos > 120 {
+                    let w = (total - pos).clamp(PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH);
+                    if (w - pw_c.get()).abs() >= 2 {
+                        pw_c.set(w);
+                        if let Some(ref cb) = *cb_c.borrow() {
+                            cb(w);
+                        }
+                    }
+                }
+            });
+        }
 
         let pane = Rc::new(Self {
             root,
@@ -424,12 +615,18 @@ impl FilePane {
             type_col,
             date_col,
             header_factory,
+            preview_paned,
             preview_pane,
             preview_visual_stack,
             preview_picture,
             preview_icon,
             preview_title,
             preview_stats_well,
+            preview_width,
+            preview_gen: Arc::new(AtomicU64::new(0)),
+            preview_cache: Rc::new(RefCell::new(HashMap::new())),
+            preview_cache_order: Rc::new(RefCell::new(VecDeque::new())),
+            on_preview_width_cb,
             empty_label,
             stack,
             current_dir: Rc::new(RefCell::new(PathBuf::from("/"))),
@@ -564,7 +761,26 @@ impl FilePane {
     }
 
     pub fn is_preview_visible(&self) -> bool {
-        self.preview_pane.is_visible()
+        self.show_preview.get()
+    }
+
+    pub fn preview_width(&self) -> i32 {
+        self.preview_width.get()
+    }
+
+    pub fn set_preview_width(&self, width: i32) {
+        let clamped = width.clamp(PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH);
+        self.preview_width.set(clamped);
+        if self.show_preview.get() && self.preview_paned.end_child().is_some() {
+            let total = self.preview_paned.width();
+            if total > 360 {
+                self.preview_paned.set_position((total - clamped).max(160));
+            }
+        }
+    }
+
+    pub fn set_on_preview_width_changed(&self, cb: impl Fn(i32) + 'static) {
+        *self.on_preview_width_cb.borrow_mut() = Some(Box::new(cb));
     }
 
     pub fn set_show_preview(&self, enabled: bool) {
@@ -572,12 +788,32 @@ impl FilePane {
         self.preview_pane.set_visible(enabled);
         self.type_col.set_visible(!enabled);
         if enabled {
+            if self.preview_paned.end_child().is_none() {
+                self.preview_paned.set_end_child(Some(&self.preview_pane));
+            }
+            let paned = self.preview_paned.clone();
+            let pw = self.preview_width.clone();
+            glib::idle_add_local_once(move || {
+                let total = paned.width();
+                if total > 360 {
+                    paned.set_position((total - pw.get()).max(160));
+                }
+            });
             self.update_preview();
+        } else {
+            self.preview_gen.fetch_add(1, AtomicOrdering::AcqRel);
+            if self.preview_paned.end_child().is_some() {
+                self.preview_paned.set_end_child(None::<&gtk4::Widget>);
+            }
         }
     }
 
     pub fn select_all(&self) {
         self.selection_model.select_all();
+    }
+
+    pub fn unselect_all(&self) {
+        self.selection_model.unselect_all();
     }
 
     pub fn selected_items(&self) -> Vec<FileItem> {
@@ -703,12 +939,45 @@ impl FilePane {
         self.preview_stats_well.append(&row);
     }
 
+    fn populate_item_stats(&self, item: &FileItem, img_dims: Option<(i32, i32)>) {
+        self.clear_preview_stats();
+        let path = item.path();
+        self.push_stat_row("Kind", &item.mime_desc(), false);
+        if let Some((w, h)) = img_dims {
+            self.push_stat_row("Dimensions", &format!("{w} × {h}"), true);
+        }
+        if item.is_dir() {
+            let count = fs::read_dir(&path)
+                .map(|rd| rd.count())
+                .unwrap_or(0);
+            let txt = if count == 1 {
+                "1 item".to_string()
+            } else {
+                format!("{count} items")
+            };
+            self.push_stat_row("Contents", &txt, true);
+        } else {
+            self.push_stat_row("Size", &format_size(item.size()), true);
+        }
+        self.push_stat_row("Modified", &item.date_display(), true);
+        if let Ok(meta) = fs::metadata(&path) {
+            let mode = meta.permissions().mode() & 0o7777;
+            self.push_stat_row("Permissions", &format!("{mode:04o}"), true);
+        }
+        if item.is_symlink() {
+            if let Ok(target) = fs::read_link(&path) {
+                self.push_stat_row("Target", &target.to_string_lossy(), true);
+            }
+        }
+        self.preview_stats_well.set_visible(true);
+    }
+
     fn update_preview(&self) {
+        let generation = self.preview_gen.fetch_add(1, AtomicOrdering::AcqRel) + 1;
         if !self.show_preview.get() {
             self.preview_pane.set_visible(false);
             return;
         }
-        // Keep the inspector rail open continuously once enabled
         self.preview_pane.set_visible(true);
         self.clear_preview_stats();
 
@@ -751,59 +1020,127 @@ impl FilePane {
         self.preview_title.set_text(&item.display_name());
         self.preview_title.set_visible(true);
 
-        let mut img_dims: Option<(i32, i32)> = None;
-        let mut showed_image = false;
-
         if !item.is_dir() && is_image_path(&path) {
-            img_dims = gdk_pixbuf::Pixbuf::file_info(&path).map(|(_, w, h)| (w, h));
-            if let Ok(pb) = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 480, 320, true) {
-                let tex = gtk4::gdk::Texture::for_pixbuf(&pb);
-                self.preview_picture.set_paintable(Some(&tex));
+            let key = (path.clone(), item.mtime(), item.size());
+            if let Some(cached) = self.preview_cache.borrow().get(&key) {
+                self.preview_picture.set_paintable(Some(&cached.texture));
                 self.preview_visual_stack.set_visible_child_name("image");
-                showed_image = true;
+                self.populate_item_stats(item, Some((cached.orig_w, cached.orig_h)));
+                return;
             }
-        }
 
-        if !showed_image {
+            // Show immediate non-blocking stats + loading state while worker decodes off-thread
             self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
-            let iname = item.icon_name();
-            if iname.starts_with('/') {
-                self.preview_icon.set_from_file(Some(&iname));
-            } else {
-                self.preview_icon.set_icon_name(Some(&iname));
-            }
-            self.preview_visual_stack.set_visible_child_name("icon");
+            self.preview_visual_stack.set_visible_child_name("loading");
+            self.populate_item_stats(item, None);
+
+            let result_slot: Arc<Mutex<Option<Option<DecodedPreview>>>> =
+                Arc::new(Mutex::new(None));
+            submit_preview_job(PreviewJob {
+                generation,
+                path: path.clone(),
+                mtime: item.mtime(),
+                size: item.size(),
+                latest_gen: self.preview_gen.clone(),
+                result_slot: result_slot.clone(),
+            });
+
+            let gen_arc = self.preview_gen.clone();
+            let pic = self.preview_picture.clone();
+            let picon = self.preview_icon.clone();
+            let vstack = self.preview_visual_stack.clone();
+            let stats_well = self.preview_stats_well.clone();
+            let cache_rc = self.preview_cache.clone();
+            let order_rc = self.preview_cache_order.clone();
+            let item_clone = item.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                if gen_arc.load(AtomicOrdering::Acquire) != generation {
+                    return glib::ControlFlow::Break;
+                }
+                let maybe = result_slot.lock().ok().and_then(|mut g| g.take());
+                let Some(dec_opt) = maybe else {
+                    return glib::ControlFlow::Continue;
+                };
+                if gen_arc.load(AtomicOrdering::Acquire) != generation {
+                    return glib::ControlFlow::Break;
+                }
+                let Some(dec) = dec_opt else {
+                    let iname = item_clone.icon_name();
+                    if iname.starts_with('/') {
+                        picon.set_from_file(Some(&iname));
+                    } else {
+                        picon.set_icon_name(Some(&iname));
+                    }
+                    vstack.set_visible_child_name("icon");
+                    return glib::ControlFlow::Break;
+                };
+                let fmt = if dec.has_alpha {
+                    gdk::MemoryFormat::R8g8b8a8
+                } else {
+                    gdk::MemoryFormat::R8g8b8
+                };
+                let bytes = glib::Bytes::from_owned(dec.pixels);
+                let tex = gdk::MemoryTexture::new(dec.width, dec.height, fmt, &bytes, dec.rowstride);
+                pic.set_paintable(Some(&tex));
+                vstack.set_visible_child_name("image");
+
+                // Insert Dimensions row right after Kind in the stats well
+                let dim_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                dim_row.add_css_class("ferrite-preview-stat-row");
+                dim_row.add_css_class("sh-well-row-sep");
+                let k = gtk4::Label::new(Some("Dimensions"));
+                k.add_css_class("ferrite-preview-stat-key");
+                k.set_halign(gtk4::Align::Start);
+                let v = gtk4::Label::new(Some(&format!("{} × {}", dec.orig_w, dec.orig_h)));
+                v.add_css_class("ferrite-preview-stat-val");
+                v.set_halign(gtk4::Align::End);
+                v.set_hexpand(true);
+                dim_row.append(&k);
+                dim_row.append(&v);
+                if let Some(first) = stats_well.first_child() {
+                    stats_well.insert_child_after(&dim_row, Some(&first));
+                } else {
+                    stats_well.append(&dim_row);
+                }
+
+                // Store in bounded LRU cache
+                let ckey = (dec.path, dec.mtime, dec.size);
+                let mut cache = cache_rc.borrow_mut();
+                let mut order = order_rc.borrow_mut();
+                if !cache.contains_key(&ckey) {
+                    while cache.len() >= PREVIEW_CACHE_CAP {
+                        if let Some(old_k) = order.pop_front() {
+                            cache.remove(&old_k);
+                        } else {
+                            break;
+                        }
+                    }
+                    order.push_back(ckey.clone());
+                }
+                cache.insert(
+                    ckey,
+                    CachedPreview {
+                        texture: tex,
+                        orig_w: dec.orig_w,
+                        orig_h: dec.orig_h,
+                    },
+                );
+                let _ = item_clone;
+                glib::ControlFlow::Break
+            });
+            return;
         }
 
-        // Always populate full file statistics below the preview / icon
-        self.push_stat_row("Kind", &item.mime_desc(), false);
-        if let Some((w, h)) = img_dims {
-            self.push_stat_row("Dimensions", &format!("{w} × {h}"), true);
-        }
-        if item.is_dir() {
-            let count = fs::read_dir(&path)
-                .map(|rd| rd.count())
-                .unwrap_or(0);
-            let txt = if count == 1 {
-                "1 item".to_string()
-            } else {
-                format!("{count} items")
-            };
-            self.push_stat_row("Contents", &txt, true);
+        // Non-image file or folder: immediate icon + stats
+        self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
+        let iname = item.icon_name();
+        if iname.starts_with('/') {
+            self.preview_icon.set_from_file(Some(&iname));
         } else {
-            self.push_stat_row("Size", &format_size(item.size()), true);
+            self.preview_icon.set_icon_name(Some(&iname));
         }
-        self.push_stat_row("Modified", &item.date_display(), true);
-        if let Ok(meta) = fs::metadata(&path) {
-            let mode = meta.permissions().mode() & 0o7777;
-            self.push_stat_row("Permissions", &format!("{mode:04o}"), true);
-        }
-        if item.is_symlink() {
-            if let Ok(target) = fs::read_link(&path) {
-                self.push_stat_row("Target", &target.to_string_lossy(), true);
-            }
-        }
-        self.preview_stats_well.set_visible(true);
+        self.preview_visual_stack.set_visible_child_name("icon");
+        self.populate_item_stats(item, None);
     }
 }
 
