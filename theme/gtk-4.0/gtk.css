@@ -703,7 +703,6 @@ paned.ferrite-split > separator {
 
 .ferrite-preview-pane {
   background-color: @sh_surface_rail;
-  border-left: 1px solid rgba(255, 255, 255, 0.065);
   padding: 14px;
 }
 
