@@ -2,8 +2,8 @@
 //! Time & Date (NTP + GeoIP + Timezone), Sensors (CPU/GPU/NVMe/Fans/Watts), and About.
 
 use super::{
-    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_status_banner,
-    set_pill, show_banner, wrap_page,
+    append_row, append_row_with_badge, make_dropdown, make_group, make_icon_btn,
+    make_icon_only_btn, make_pill, make_status_banner, set_pill, show_banner, wrap_page,
 };
 use crate::netfs::{self, DiscoveredHost, MountEntry};
 use crate::network;
@@ -35,15 +35,29 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
     let nic_pill = make_pill("Checking…", "neutral");
     let ip_lbl = gtk4::Label::new(Some("—"));
     ip_lbl.add_css_class("fp-mono");
+    ip_lbl.set_selectable(true);
     let dns_lbl = gtk4::Label::new(Some("—"));
-    dns_lbl.add_css_class("sh-row-sub");
-    let rate_lbl = gtk4::Label::new(Some("↓ 0 B/s  ↑ 0 B/s"));
-    rate_lbl.add_css_class("fp-mono-dim");
+    dns_lbl.add_css_class("fp-mono");
+    dns_lbl.set_selectable(true);
+
+    // Equal-width right-aligned RX / TX throughput readouts so arrows never jitter
+    let rate_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
+    rate_box.set_valign(gtk4::Align::Center);
+    let rx_lbl = gtk4::Label::new(Some("↓ 0 B/s"));
+    rx_lbl.add_css_class("fp-mono");
+    rx_lbl.set_width_chars(12);
+    rx_lbl.set_xalign(1.0);
+    let tx_lbl = gtk4::Label::new(Some("↑ 0 B/s"));
+    tx_lbl.add_css_class("fp-mono");
+    tx_lbl.set_width_chars(12);
+    tx_lbl.set_xalign(1.0);
+    rate_box.append(&rx_lbl);
+    rate_box.append(&tx_lbl);
 
     append_row(&w_nic, "Status", None, &nic_pill, false);
     append_row(&w_nic, "IPv4 Address", None, &ip_lbl, true);
     append_row(&w_nic, "DNS Servers", None, &dns_lbl, true);
-    append_row(&w_nic, "Live Throughput", None, &rate_lbl, true);
+    append_row(&w_nic, "Live Throughput", None, &rate_box, true);
     body.append(&g_nic);
 
     let last_net: Rc<Cell<Option<(Instant, u64, u64)>>> = Rc::new(Cell::new(None));
@@ -51,7 +65,8 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
         let nic_pill = nic_pill.clone();
         let ip_lbl = ip_lbl.clone();
         let dns_lbl = dns_lbl.clone();
-        let rate_lbl = rate_lbl.clone();
+        let rx_lbl = rx_lbl.clone();
+        let tx_lbl = tx_lbl.clone();
         let last_net = last_net.clone();
         move || {
             let info = network::read_primary_network();
@@ -72,11 +87,8 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                 let dt = now.duration_since(pt).as_secs_f64().max(0.1);
                 let rx = info.rx_bytes.saturating_sub(prx) as f64 / dt;
                 let tx = info.tx_bytes.saturating_sub(ptx) as f64 / dt;
-                rate_lbl.set_text(&format!(
-                    "↓ {}  ↑ {}",
-                    network::format_rate(rx),
-                    network::format_rate(tx)
-                ));
+                rx_lbl.set_text(&format!("↓ {}", network::format_rate(rx)));
+                tx_lbl.set_text(&format!("↑ {}", network::format_rate(tx)));
             }
             last_net.set(Some((now, info.rx_bytes, info.tx_bytes)));
         }
@@ -89,17 +101,13 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
 
     // ---- Network Drives (ferrite-netfs) ----
     let (g_smb, w_smb) = make_group("Network Drives (SMB / CIFS)");
-    let smb_hdr_btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let scan_btn = gtk4::Button::with_label("Scan LAN");
-    let connect_btn = gtk4::Button::with_label("Connect Server…");
+    let connect_btn = make_icon_btn("list-add-symbolic", "Connect Server…");
     connect_btn.add_css_class("suggested-action");
-    smb_hdr_btns.append(&scan_btn);
-    smb_hdr_btns.append(&connect_btn);
     append_row(
         &w_smb,
         "Mounted & Saved Shares",
         Some("Mounted shares appear automatically under Network in Ferrite Files."),
-        &smb_hdr_btns,
+        &connect_btn,
         false,
     );
 
@@ -108,6 +116,14 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
     body.append(&g_smb);
 
     let (g_lan, w_lan) = make_group("Discovered LAN Servers");
+    let scan_btn = make_icon_btn("view-refresh-symbolic", "Scan LAN");
+    append_row(
+        &w_lan,
+        "Local Network Discovery",
+        Some("mDNS and SMB file servers available on your local network."),
+        &scan_btn,
+        false,
+    );
     let hosts_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     w_lan.append(&hosts_box);
     body.append(&g_lan);
@@ -263,13 +279,65 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
             match res {
                 Ok(list) if !list.is_empty() => {
                     for m in list {
-                        let acts = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                        let acts = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                        acts.set_valign(gtk4::Align::Center);
                         let pill = make_pill(
                             if m.mounted { "Mounted" } else { "Saved" },
                             if m.mounted { "ok" } else { "neutral" },
                         );
+
+                        // Auto-mount on startup toggle
+                        let auto_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                        auto_box.set_valign(gtk4::Align::Center);
+                        auto_box.set_margin_end(4);
+                        auto_box.set_tooltip_text(Some("Automatically mount this share on login"));
+                        let auto_lbl = gtk4::Label::new(Some("Auto"));
+                        auto_lbl.add_css_class("sh-auto-label");
+                        let auto_sw = gtk4::Switch::new();
+                        auto_sw.set_valign(gtk4::Align::Center);
+                        auto_sw.set_active(m.auto_mount);
+                        {
+                            let id_a = m.id.clone();
+                            let st_a = st_poll.clone();
+                            auto_sw.connect_state_set(move |_, active| {
+                                let id_t = id_a.clone();
+                                let res: Arc<Mutex<Option<Result<(), String>>>> =
+                                    Arc::new(Mutex::new(None));
+                                let rt = res.clone();
+                                thread::spawn(move || {
+                                    let r = netfs::set_auto_mount(&id_t, active);
+                                    if let Ok(mut g) = rt.lock() {
+                                        *g = Some(r);
+                                    }
+                                });
+                                let st2 = st_a.clone();
+                                glib::timeout_add_local(Duration::from_millis(120), move || {
+                                    if let Some(r) = res.lock().ok().and_then(|mut g| g.take()) {
+                                        match r {
+                                            Ok(()) => show_banner(
+                                                &st2,
+                                                if active {
+                                                    "Enabled mount on startup"
+                                                } else {
+                                                    "Disabled mount on startup"
+                                                },
+                                                true,
+                                            ),
+                                            Err(e) => show_banner(&st2, &e, false),
+                                        }
+                                        return glib::ControlFlow::Break;
+                                    }
+                                    glib::ControlFlow::Continue
+                                });
+                                glib::Propagation::Proceed
+                            });
+                        }
+                        auto_box.append(&auto_lbl);
+                        auto_box.append(&auto_sw);
+                        acts.append(&auto_box);
+
                         if m.mounted {
-                            let open_b = gtk4::Button::with_label("Open");
+                            let open_b = make_icon_btn("document-open-symbolic", "Open");
                             let mp = m.mount_point.clone();
                             open_b.connect_clicked(move |_| {
                                 let _ = Command::new("ferrite-files")
@@ -279,7 +347,7 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                     .stderr(Stdio::null())
                                     .spawn();
                             });
-                            let um_b = gtk4::Button::with_label("Unmount");
+                            let um_b = make_icon_btn("media-eject-symbolic", "Unmount");
                             let mp2 = m.mount_point.clone();
                             let tm2 = tm_poll.clone();
                             let st2 = st_poll.clone();
@@ -312,8 +380,95 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                             });
                             acts.append(&open_b);
                             acts.append(&um_b);
+                        } else {
+                            let mnt_b = make_icon_btn("media-playback-start-symbolic", "Mount");
+                            let host_m = m.host.clone();
+                            let port_m = m.port;
+                            let share_m = m.share.clone();
+                            let user_m = m.username.clone();
+                            let guest_m = m.guest;
+                            let auto_m = m.auto_mount;
+                            let tm2 = tm_poll.clone();
+                            let st2 = st_poll.clone();
+                            mnt_b.connect_clicked(move |b| {
+                                b.set_sensitive(false);
+                                let h = host_m.clone();
+                                let sh = share_m.clone();
+                                let u = user_m.clone();
+                                let res: Arc<Mutex<Option<Result<MountEntry, String>>>> =
+                                    Arc::new(Mutex::new(None));
+                                let rt = res.clone();
+                                thread::spawn(move || {
+                                    let r = netfs::mount_share(
+                                        &h, port_m, &sh, &u, "", guest_m, true, auto_m,
+                                    );
+                                    if let Ok(mut g) = rt.lock() {
+                                        *g = Some(r);
+                                    }
+                                });
+                                let b_c = b.clone();
+                                let tm3 = tm2.clone();
+                                let st3 = st2.clone();
+                                glib::timeout_add_local(Duration::from_millis(120), move || {
+                                    if let Some(r) = res.lock().ok().and_then(|mut g| g.take()) {
+                                        b_c.set_sensitive(true);
+                                        match r {
+                                            Ok(me) => {
+                                                show_banner(&st3, &format!("Mounted {}", me.mount_point), true);
+                                                tm3();
+                                            }
+                                            Err(e) => show_banner(&st3, &e, false),
+                                        }
+                                        return glib::ControlFlow::Break;
+                                    }
+                                    glib::ControlFlow::Continue
+                                });
+                            });
+                            acts.append(&mnt_b);
                         }
-                        let sub = format!("//{}/{}  →  {}", m.host, m.share, m.mount_point);
+
+                        // Delete / Forget share button
+                        let del_b = make_icon_only_btn("edit-delete-symbolic", "Delete & forget saved share");
+                        del_b.add_css_class("destructive-action");
+                        {
+                            let id_d = m.id.clone();
+                            let tm2 = tm_poll.clone();
+                            let st2 = st_poll.clone();
+                            del_b.connect_clicked(move |_| {
+                                let id_t = id_d.clone();
+                                let res: Arc<Mutex<Option<Result<String, String>>>> =
+                                    Arc::new(Mutex::new(None));
+                                let rt = res.clone();
+                                thread::spawn(move || {
+                                    let r = netfs::forget_share(&id_t);
+                                    if let Ok(mut g) = rt.lock() {
+                                        *g = Some(r);
+                                    }
+                                });
+                                let tm3 = tm2.clone();
+                                let st3 = st2.clone();
+                                glib::timeout_add_local(Duration::from_millis(120), move || {
+                                    if let Some(r) = res.lock().ok().and_then(|mut g| g.take()) {
+                                        match r {
+                                            Ok(msg) => {
+                                                show_banner(&st3, &msg, true);
+                                                tm3();
+                                            }
+                                            Err(e) => show_banner(&st3, &e, false),
+                                        }
+                                        return glib::ControlFlow::Break;
+                                    }
+                                    glib::ControlFlow::Continue
+                                });
+                            });
+                        }
+                        acts.append(&del_b);
+
+                        let sub = if m.mounted && !m.mount_point.is_empty() {
+                            format!("//{}/{}  →  {}", m.host, m.share, m.mount_point)
+                        } else {
+                            format!("//{}/{}", m.host, m.share)
+                        };
                         let title = if m.label.is_empty() {
                             format!("{} ({})", m.share, m.host)
                         } else {
@@ -339,19 +494,19 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
             }
             match res {
                 Ok(hosts) if !hosts.is_empty() => {
-                    for (i, h) in hosts.into_iter().enumerate() {
-                        let btn = gtk4::Button::with_label("Connect…");
+                    for h in hosts {
+                        let btn = make_icon_btn("network-server-symbolic", "Connect…");
                         let addr = h.address.clone();
                         let ocm = ocm_poll.clone();
                         btn.connect_clicked(move |_| ocm(Some(addr.clone())));
                         let sub = format!("{}  ·  {}", h.address, h.protocols.join(", "));
-                        append_row(&hosts_box, &h.name, Some(&sub), &btn, i > 0);
+                        append_row(&hosts_box, &h.name, Some(&sub), &btn, true);
                     }
                 }
                 _ => {
                     let lbl = gtk4::Label::new(Some("Click Scan LAN to search for SMB servers."));
                     lbl.add_css_class("sh-row-sub");
-                    append_row(&hosts_box, "No servers discovered", None, &lbl, false);
+                    append_row(&hosts_box, "No servers discovered", None, &lbl, true);
                 }
             }
         }
@@ -375,8 +530,8 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
     let (g_top, w_top) = make_group("Print Service");
     let daemon_pill = make_pill("Checking…", "neutral");
     let top_btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let disc_btn = gtk4::Button::with_label("Discover");
-    let add_btn = gtk4::Button::with_label("Add Printer…");
+    let disc_btn = make_icon_btn("view-refresh-symbolic", "Discover");
+    let add_btn = make_icon_btn("list-add-symbolic", "Add Printer…");
     add_btn.add_css_class("suggested-action");
     top_btns.append(&disc_btn);
     top_btns.append(&add_btn);
@@ -481,9 +636,10 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                 append_row(&printers_box, "Empty", None, &l, false);
             } else {
                 for (i, p) in snap.printers.into_iter().enumerate() {
-                    let row_b = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                    let row_b = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                    row_b.set_valign(gtk4::Align::Center);
                     if !p.is_default {
-                        let def_b = gtk4::Button::with_label("Set Default");
+                        let def_b = make_icon_btn("object-select-symbolic", "Set Default");
                         let id = p.id.clone();
                         let ss = ss_poll.clone();
                         def_b.connect_clicked(move |_| {
@@ -492,14 +648,14 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                         });
                         row_b.append(&def_b);
                     }
-                    let test_b = gtk4::Button::with_label("Test Page");
+                    let test_b = make_icon_btn("document-print-symbolic", "Test Page");
                     let id2 = p.id.clone();
                     let ss2 = ss_poll.clone();
                     test_b.connect_clicked(move |_| {
                         let id_t = id2.clone();
                         ss2(Box::new(move || printd::print_test_page(&id_t)));
                     });
-                    let rem_b = gtk4::Button::with_label("Remove");
+                    let rem_b = make_icon_btn("edit-delete-symbolic", "Remove");
                     rem_b.add_css_class("destructive-action");
                     let id3 = p.id.clone();
                     let ss3 = ss_poll.clone();
@@ -510,10 +666,16 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                     row_b.append(&test_b);
                     row_b.append(&rem_b);
 
-                    let sub = format!(
-                        "{}  ·  {}  ·  {} ({} DPI)",
-                        p.host, p.make_model, p.paper, p.dpi
-                    );
+                    let sub = if p.make_model.trim().eq_ignore_ascii_case(p.display_name.trim())
+                        || p.make_model.trim().is_empty()
+                    {
+                        format!("{}  ·  {} ({} DPI)", p.host, p.paper, p.dpi)
+                    } else {
+                        format!(
+                            "{}  ·  {}  ·  {} ({} DPI)",
+                            p.host, p.make_model, p.paper, p.dpi
+                        )
+                    };
                     if p.is_default {
                         let def_pill = make_pill("Default", "info");
                         append_row_with_badge(&printers_box, &p.display_name, Some(&sub), &def_pill, &row_b, i > 0);
@@ -592,7 +754,7 @@ pub fn build_time_page() -> gtk4::ScrolledWindow {
     };
     tz_dd.set_enable_search(true);
 
-    let geo_btn = gtk4::Button::with_label("Detect Location");
+    let geo_btn = make_icon_btn("find-location-symbolic", "Detect Location");
     let tz_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     tz_box.append(&tz_dd);
     tz_box.append(&geo_btn);
@@ -611,13 +773,13 @@ pub fn build_time_page() -> gtk4::ScrolledWindow {
     let srv_entry = gtk4::Entry::new();
     srv_entry.set_text(&cfg.borrow().ntp_server);
     srv_entry.set_size_request(220, -1);
-    let sync_btn = gtk4::Button::with_label("Sync Now");
+    let sync_btn = make_icon_btn("view-refresh-symbolic", "Sync Now");
     let ntp_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     ntp_box.append(&srv_entry);
     ntp_box.append(&sync_btn);
     append_row(&w_ntp, "NTP Server", None, &ntp_box, true);
 
-    let save_btn = gtk4::Button::with_label("Save Time Settings");
+    let save_btn = make_icon_btn("document-save-symbolic", "Save Time Settings");
     save_btn.add_css_class("suggested-action");
     append_row(&w_ntp, "Apply Changes", None, &save_btn, true);
     body.append(&g_ntp);
@@ -670,7 +832,10 @@ pub fn build_time_page() -> gtk4::ScrolledWindow {
                 Arc::new(Mutex::new(None));
             let rt = res.clone();
             thread::spawn(move || {
-                let r = time_ntp::detect_location();
+                let r = time_ntp::detect_location().map(|geo| {
+                    let _ = time_ntp::set_timezone(&geo.timezone);
+                    geo
+                });
                 if let Ok(mut g) = rt.lock() {
                     *g = Some(r);
                 }
@@ -687,7 +852,6 @@ pub fn build_time_page() -> gtk4::ScrolledWindow {
                             if let Some(idx) = tzs_c.iter().position(|t| t == &geo.timezone) {
                                 dd_c.set_selected(idx as u32);
                             }
-                            let _ = time_ntp::set_timezone(&geo.timezone);
                             show_banner(
                                 &st_c,
                                 &format!("Detected {} ({})", geo.label, geo.timezone),

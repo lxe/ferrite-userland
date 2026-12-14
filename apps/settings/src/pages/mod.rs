@@ -91,6 +91,14 @@ pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
     components::make_dropdown(items, active)
 }
 
+pub fn make_icon_btn(icon_name: &str, label: &str) -> gtk4::Button {
+    components::make_icon_button(icon_name, label)
+}
+
+pub fn make_icon_only_btn(icon_name: &str, tooltip: &str) -> gtk4::Button {
+    components::make_icon_only_button(icon_name, tooltip)
+}
+
 pub fn make_status_banner() -> gtk4::Label {
     components::make_status_banner()
 }

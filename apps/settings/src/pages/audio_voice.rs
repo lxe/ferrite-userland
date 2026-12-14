@@ -1,8 +1,8 @@
 //! Sound (ALSA / FerriteMix output + live mic meter) and Dictation (YapYap) pages.
 
 use super::{
-    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_status_banner,
-    set_pill, show_banner, wrap_page,
+    append_row, append_row_with_badge, make_dropdown, make_group, make_icon_btn, make_pill,
+    make_status_banner, set_pill, show_banner, wrap_page,
 };
 use crate::audio;
 use crate::yapyap::{self, DownloadProgress, WHISPER_MODELS};
@@ -145,7 +145,7 @@ pub fn build_sound_page() -> gtk4::ScrolledWindow {
         });
     }
 
-    let test_btn = gtk4::Button::with_label("Play L/R Test Chime");
+    let test_btn = make_icon_btn("audio-volume-high-symbolic", "Play L/R Test Chime");
     let test_busy = Rc::new(Cell::new(false));
     let tb_c = test_busy.clone();
     test_btn.connect_clicked(move |b| {
@@ -402,7 +402,19 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     // ---- Daemon Status ----
     let (g_run, w_run) = make_group("YapYap Service");
     let state_pill = make_pill("Stopped", "neutral");
-    let ctl_btn = gtk4::Button::with_label("Start");
+    let ctl_ico = gtk4::Image::from_icon_name("media-playback-start-symbolic");
+    ctl_ico.set_pixel_size(14);
+    ctl_ico.add_css_class("ferrite-btn-icon");
+    let ctl_lbl = gtk4::Label::new(Some("Start"));
+    let ctl_inner = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    ctl_inner.set_halign(gtk4::Align::Center);
+    ctl_inner.set_valign(gtk4::Align::Center);
+    ctl_inner.append(&ctl_ico);
+    ctl_inner.append(&ctl_lbl);
+    let ctl_btn = gtk4::Button::new();
+    ctl_btn.set_child(Some(&ctl_inner));
+    ctl_btn.set_valign(gtk4::Align::Center);
+    let is_running = Rc::new(Cell::new(false));
     append_row_with_badge(
         &w_run,
         "Dictation Daemon",
@@ -427,11 +439,12 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     {
         let tog = toggling.clone();
         let st_b = status.clone();
+        let run_c = is_running.clone();
         ctl_btn.connect_clicked(move |b| {
             if tog.swap(true, Ordering::AcqRel) {
                 return;
             }
-            let want_stop = b.label().as_deref() == Some("Stop");
+            let want_stop = run_c.get();
             b.set_sensitive(false);
             let tog2 = tog.clone();
             let res_slot: Arc<Mutex<Option<(bool, String)>>> = Arc::new(Mutex::new(None));
@@ -526,7 +539,7 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
         .position(|m| m.id == cfg.borrow().local_model)
         .unwrap_or(0) as u32;
     let model_dd = make_dropdown(&model_strs, cur_m_idx);
-    let dl_btn = gtk4::Button::with_label("Download Model");
+    let dl_btn = make_icon_btn("document-save-symbolic", "Download Model");
     let model_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     model_box.append(&model_dd);
     model_box.append(&dl_btn);
@@ -607,8 +620,8 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     append_row(&w_eng, "Language Code", Some("e.g. en, auto"), &lang_entry, true);
 
     let act_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    let test_btn = gtk4::Button::with_label("Test Connection");
-    let save_btn = gtk4::Button::with_label("Save & Restart");
+    let test_btn = make_icon_btn("network-server-symbolic", "Test Connection");
+    let save_btn = make_icon_btn("document-save-symbolic", "Save & Restart");
     save_btn.add_css_class("suggested-action");
     act_box.append(&test_btn);
     act_box.append(&save_btn);
@@ -697,7 +710,13 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
             set_pill(&state_pill, "Stopped", "neutral");
         }
         if !toggling.load(Ordering::Acquire) {
-            ctl_btn.set_label(if live.running { "Stop" } else { "Start" });
+            is_running.set(live.running);
+            ctl_ico.set_icon_name(Some(if live.running {
+                "media-playback-stop-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            }));
+            ctl_lbl.set_text(if live.running { "Stop" } else { "Start" });
         }
         if !live.last_text.is_empty() {
             last_lbl.set_text(&live.last_text);

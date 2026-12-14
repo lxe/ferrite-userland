@@ -1,8 +1,8 @@
 //! Display (wlr-randr + DDC/CI), Appearance (Icons + Wallpaper), and Fonts pages.
 
 use super::{
-    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_slider,
-    make_status_banner, set_pill, show_banner, wrap_page,
+    append_row, append_row_with_badge, make_dropdown, make_group, make_icon_btn, make_pill,
+    make_slider, make_status_banner, set_pill, show_banner, wrap_page,
 };
 use crate::ddc::{self, DdcMonitor};
 use crate::fonts::{self, FontSmoothingConfig};
@@ -110,7 +110,7 @@ pub fn build_display_page() -> gtk4::ScrolledWindow {
         true,
     );
 
-    let apply_btn = gtk4::Button::with_label("Apply Display Settings");
+    let apply_btn = make_icon_btn("document-save-symbolic", "Apply Display Settings");
     apply_btn.add_css_class("suggested-action");
     let out_name = info.output_name.clone();
     let m_dd = mode_dd.clone();
@@ -133,7 +133,7 @@ pub fn build_display_page() -> gtk4::ScrolledWindow {
     // ---- Hardware Monitor Controls (DDC/CI) ----
     let (g_ddc, w_ddc) = make_group("Hardware Monitor Controls (DDC/CI)");
     let ddc_pill = make_pill("Scanning…", "info");
-    let rescan_btn = gtk4::Button::with_label("Rescan");
+    let rescan_btn = make_icon_btn("view-refresh-symbolic", "Rescan");
     append_row_with_badge(&w_ddc, "DDC/CI Bus", None, &ddc_pill, &rescan_btn, false);
 
     let ddc_bus = Rc::new(RefCell::new(String::new()));
@@ -415,7 +415,7 @@ pub fn build_appearance_page() -> gtk4::ScrolledWindow {
     pv_box.append(&wp_meta);
     w_wp.append(&pv_box);
 
-    let choose_btn = gtk4::Button::with_label("Choose Wallpaper…");
+    let choose_btn = make_icon_btn("document-open-symbolic", "Choose Wallpaper…");
     choose_btn.add_css_class("suggested-action");
     let lwt = load_wallpaper_thumb.clone();
     choose_btn.connect_clicked(move |_| {
@@ -521,7 +521,7 @@ pub fn build_fonts_page() -> gtk4::ScrolledWindow {
     append_row(&w_det, "Autohint", None, &autohint_sw, true);
     append_row(&w_det, "Embedded Bitmaps", None, &bitmap_sw, true);
 
-    let apply_btn = gtk4::Button::with_label("Apply Font Settings");
+    let apply_btn = make_icon_btn("document-save-symbolic", "Apply Font Settings");
     apply_btn.add_css_class("suggested-action");
     let st_f = status.clone();
     apply_btn.connect_clicked(move |_| {

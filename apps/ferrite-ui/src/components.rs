@@ -126,15 +126,19 @@ pub fn append_setting_row(
     let left = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     left.set_hexpand(true);
     left.set_valign(gtk4::Align::Center);
+    left.set_margin_end(8);
 
     let title_line = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     title_line.set_halign(gtk4::Align::Start);
+    title_line.set_valign(gtk4::Align::Center);
     let tl = gtk4::Label::new(Some(title));
     tl.add_css_class("sh-row-title");
     tl.set_halign(gtk4::Align::Start);
+    tl.set_valign(gtk4::Align::Center);
     title_line.append(&tl);
     if let Some(badge) = title_badge {
         badge.set_valign(gtk4::Align::Center);
+        badge.add_css_class("sh-title-badge");
         title_line.append(badge);
     }
     left.append(&title_line);
@@ -143,7 +147,9 @@ pub fn append_setting_row(
         let sl = gtk4::Label::new(Some(sub));
         sl.add_css_class("sh-row-sub");
         sl.set_halign(gtk4::Align::Start);
-        sl.set_wrap(true);
+        sl.set_xalign(0.0);
+        sl.set_ellipsize(pango::EllipsizeMode::End);
+        sl.set_tooltip_text(Some(sub));
         left.append(&sl);
     }
 
@@ -414,10 +420,39 @@ impl FerHotkeyButton {
     }
 }
 
+/// Build a standard action button with a crisp 14px leading symbolic icon.
+pub fn make_icon_button(icon_name: &str, label: &str) -> gtk4::Button {
+    let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    h.set_halign(gtk4::Align::Center);
+    h.set_valign(gtk4::Align::Center);
+    let ico = gtk4::Image::from_icon_name(icon_name);
+    ico.set_pixel_size(14);
+    ico.add_css_class("ferrite-btn-icon");
+    let lbl = gtk4::Label::new(Some(label));
+    h.append(&ico);
+    h.append(&lbl);
+    let btn = gtk4::Button::new();
+    btn.set_child(Some(&h));
+    btn.set_valign(gtk4::Align::Center);
+    btn
+}
+
+/// Build a compact square icon-only action button (e.g. Delete / Eject).
+pub fn make_icon_only_button(icon_name: &str, tooltip: &str) -> gtk4::Button {
+    let ico = gtk4::Image::from_icon_name(icon_name);
+    ico.set_pixel_size(14);
+    ico.add_css_class("ferrite-btn-icon");
+    let btn = gtk4::Button::new();
+    btn.add_css_class("ferrite-icon-only-btn");
+    btn.set_child(Some(&ico));
+    btn.set_tooltip_text(Some(tooltip));
+    btn.set_valign(gtk4::Align::Center);
+    btn
+}
+
 /// Build a monochrome squircle `gtk4::DropDown` with right-aligned checkmarks in its popover.
 pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
-    let model = gtk4::StringList::new(items);
-    let dd = gtk4::DropDown::new(Some(model), None::<gtk4::Expression>);
+    let dd = gtk4::DropDown::from_strings(items);
 
     // Button display factory: clean left-aligned text without embedded checkmark
     let btn_factory = gtk4::SignalListItemFactory::new();
@@ -467,12 +502,19 @@ pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
         let Some(chk) = lbl.next_sibling().and_downcast::<gtk4::Image>() else { return };
         lbl.set_text(&so.string());
 
-        let pos = li.position();
         if let Some(d) = dd_weak.upgrade() {
-            chk.set_opacity(if d.selected() == pos { 1.0 } else { 0.0 });
+            unsafe {
+                if let Some(old) = li.steal_data::<gtk4::glib::SignalHandlerId>("ferrite-dd-sig") {
+                    d.disconnect(old);
+                }
+            }
+            chk.set_opacity(if d.selected() == li.position() { 1.0 } else { 0.0 });
             let chk_c = chk.clone();
+            let li_weak = li.downgrade();
             let handler_id = d.connect_selected_notify(move |dd| {
-                chk_c.set_opacity(if dd.selected() == pos { 1.0 } else { 0.0 });
+                if let Some(item) = li_weak.upgrade() {
+                    chk_c.set_opacity(if dd.selected() == item.position() { 1.0 } else { 0.0 });
+                }
             });
             unsafe {
                 li.set_data("ferrite-dd-sig", handler_id);
@@ -704,6 +746,16 @@ mod tests {
         mi.button.emit_clicked();
         assert!(mi.is_active());
         assert!(toggled.get());
+
+        let ib = make_icon_button("view-refresh-symbolic", "Scan LAN");
+        assert!(ib.child().is_some());
+        let iob = make_icon_only_button("edit-delete-symbolic", "Delete");
+        assert!(iob.has_css_class("ferrite-icon-only-btn"));
+
+        let dd = make_dropdown(&["UTC", "America/Los_Angeles", "America/New_York"], 0);
+        dd.set_enable_search(true);
+        dd.set_selected(1);
+        assert_eq!(dd.selected(), 1);
 
         let hk = FerHotkeyButton::new(
             vec!["KEY_LEFTCTRL".into(), "KEY_LEFTALT".into()],

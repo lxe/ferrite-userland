@@ -225,6 +225,7 @@ fn main() {
     let mut toggle_icon_theme_mode = false;
     let mut ddc_probe_mode = false;
     let mut ddc_bump_arg: Option<i32> = None;
+    let mut standalone_mode = false;
 
     let mut i = 0;
     while i < raw_args.len() {
@@ -250,6 +251,7 @@ fn main() {
                 }
             }
             "--launcher" => launcher_mode = true,
+            "--standalone" => standalone_mode = true,
             "--wallpaper-picker" => wallpaper_picker_mode = true,
             "--file-picker" => file_picker_mode = true,
             "--toggle-icon-theme" => toggle_icon_theme_mode = true,
@@ -347,21 +349,26 @@ fn main() {
         return;
     }
 
-    // ---- Main Settings Window (Single-instance) ----
+    // ---- Main Settings Window (Single-instance unless --standalone) ----
     let target_page = normalize_page_id(&initial_page);
     let sock_path = single_instance_socket_path();
-    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
-        let _ = stream.write_all(target_page.as_bytes());
-        return;
-    }
-    let _ = fs::remove_file(&sock_path);
-    let ipc_listener = UnixListener::bind(&sock_path).ok().map(|l| {
-        let _ = l.set_nonblocking(true);
-        l
-    });
-    let my_sock_ino = {
-        use std::os::unix::fs::MetadataExt;
-        fs::metadata(&sock_path).ok().map(|m| m.ino())
+    let (ipc_listener, my_sock_ino) = if standalone_mode {
+        (None, None)
+    } else {
+        if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+            let _ = stream.write_all(target_page.as_bytes());
+            return;
+        }
+        let _ = fs::remove_file(&sock_path);
+        let l = UnixListener::bind(&sock_path).ok().map(|l| {
+            let _ = l.set_nonblocking(true);
+            l
+        });
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&sock_path).ok().map(|m| m.ino())
+        };
+        (l, ino)
     };
     let ipc_cell = Rc::new(RefCell::new(ipc_listener));
 

@@ -1,6 +1,9 @@
 //! Keyboard, Mouse, and Shortcuts pages.
 
-use super::{append_row, make_dropdown, make_group, make_slider, make_status_banner, show_banner, wrap_page};
+use super::{
+    append_row, make_dropdown, make_group, make_icon_btn, make_slider, make_status_banner,
+    show_banner, wrap_page,
+};
 use crate::input::{self, InputSettings, CAPS_OPTIONS, XKB_LAYOUTS, XKB_VARIANTS};
 use gtk4::prelude::*;
 use std::cell::RefCell;
@@ -84,7 +87,7 @@ pub fn build_keyboard_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Sc
     numlock_sw.set_active(init.numlock);
     append_row(&w_rep, "NumLock on Login", None, &numlock_sw, true);
 
-    let apply_btn = gtk4::Button::with_label("Apply Keyboard Settings");
+    let apply_btn = make_icon_btn("document-save-symbolic", "Apply Keyboard Settings");
     apply_btn.add_css_class("suggested-action");
     let st = status.clone();
     apply_btn.connect_clicked(move |_| {
@@ -181,7 +184,7 @@ pub fn build_mouse_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Scrol
     });
     append_row(&w_ptr, "Double-Click Interval", None, &dc_box, true);
 
-    let apply_btn = gtk4::Button::with_label("Apply Mouse Settings");
+    let apply_btn = make_icon_btn("document-save-symbolic", "Apply Mouse Settings");
     apply_btn.add_css_class("suggested-action");
     let st = status.clone();
     apply_btn.connect_clicked(move |_| {
