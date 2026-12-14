@@ -201,10 +201,18 @@ EOF
   chmod 0640 /var/log/ferrite-labwc.log /var/log/ferrite-desktop.log
 
   login_as_user() {
-    setsid -c chroot --userspec="$DEF_USER:$DEF_GID" / \
-      env HOME="$DEF_HOME" USER="$DEF_USER" LOGNAME="$DEF_USER" TERM=linux LANG="$LANG" \
-      PATH="$DEF_HOME/.local/bin:$DEF_HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-      "$@"
+    if command -v prlimit >/dev/null 2>&1; then
+      setsid -c prlimit --nice=31 --rtprio=20 -- \
+        chroot --userspec="$DEF_USER:$DEF_GID" / \
+        env HOME="$DEF_HOME" USER="$DEF_USER" LOGNAME="$DEF_USER" TERM=linux LANG="$LANG" \
+        PATH="$DEF_HOME/.local/bin:$DEF_HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+        "$@"
+    else
+      setsid -c chroot --userspec="$DEF_USER:$DEF_GID" / \
+        env HOME="$DEF_HOME" USER="$DEF_USER" LOGNAME="$DEF_USER" TERM=linux LANG="$LANG" \
+        PATH="$DEF_HOME/.local/bin:$DEF_HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+        "$@"
+    fi
   }
   if grep -qw ferrite.desktop /proc/cmdline && ! grep -qw ferrite.poweroff /proc/cmdline; then
     [ "$QUIET_DESKTOP" -eq 0 ] && printf 'Starting desktop session as %s...\n' "$DEF_USER"

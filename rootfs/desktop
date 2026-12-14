@@ -102,6 +102,15 @@ export WLR_LIBINPUT_NO_DEVICES="${WLR_LIBINPUT_NO_DEVICES:-1}"
 LABWC_PRELOAD="$(labwc_preload_env)"
 LABWC_DBG=""
 grep -qw ferrite.verbose /proc/cmdline 2>/dev/null && LABWC_DBG="-d"
+# Prioritize the Wayland compositor (SCHED_RR prio 10 + SCHED_RESET_ON_FORK) so
+# input and 120Hz compositing never stall under 100% 24-core compile/render load,
+# while forked desktop apps automatically reset back to normal SCHED_OTHER nice 0.
+LABWC_SCHED=""
+if command -v chrt >/dev/null 2>&1 && chrt -R -r 10 true >/dev/null 2>&1; then
+  LABWC_SCHED="chrt -R -r 10"
+elif command -v nice >/dev/null 2>&1 && nice -n -10 true >/dev/null 2>&1; then
+  LABWC_SCHED="nice -n -10"
+fi
 
 if [ -e /dev/nvidia0 ] && [ -e /dev/dri/renderD128 ]; then
   export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
@@ -124,12 +133,12 @@ if [ -e /dev/nvidia0 ] && [ -e /dev/dri/renderD128 ]; then
 
   if [ "$WLR_RENDERER" = pixman ]; then
     unset WLR_RENDER_DRM_DEVICE GBM_BACKEND __GLX_VENDOR_LIBRARY_NAME __EGL_VENDOR_LIBRARY_FILENAMES
-    exec env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>"$LABWC_LOG"
+    exec $LABWC_SCHED env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>"$LABWC_LOG"
   fi
 
   rm -f "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null || true
-  echo "=== desktop launching labwc renderer=$WLR_RENDERER uid=$USER_ID groups=$(id -Gn 2>/dev/null || true) ===" > "$LABWC_LOG"
-  env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG" &
+  echo "=== desktop launching labwc renderer=$WLR_RENDERER sched=${LABWC_SCHED:-default} uid=$USER_ID groups=$(id -Gn 2>/dev/null || true) ===" > "$LABWC_LOG"
+  $LABWC_SCHED env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG" &
   LABWC_PID=$!
   READY=0
   TICKS=0
@@ -166,7 +175,7 @@ if [ -e /dev/nvidia0 ] && [ -e /dev/dri/renderD128 ]; then
   sync
   unset WLR_RENDER_DRM_DEVICE GBM_BACKEND __GLX_VENDOR_LIBRARY_NAME __EGL_VENDOR_LIBRARY_FILENAMES
   export WLR_RENDERER=pixman
-  exec env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG"
+  exec $LABWC_SCHED env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>>"$LABWC_LOG"
 else
   # Firmware framebuffer / simpledrm software fallback (QEMU or nvidia.noprobe)
   SIZE=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1280,800)
@@ -179,5 +188,5 @@ else
   export FERRITE_EXACT_SCALE="$SCALE"
   export FERRITE_ACTIVE_MODE="$MODE"
   export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
-  exec env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>"$LABWC_LOG"
+  exec $LABWC_SCHED env $LABWC_PRELOAD labwc $LABWC_DBG -C "$LABWC_CFG_DIR" "$@" 2>"$LABWC_LOG"
 fi
