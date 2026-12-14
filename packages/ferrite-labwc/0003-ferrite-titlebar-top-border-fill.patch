@@ -1,0 +1,55 @@
+diff --git a/src/ssd/ssd-titlebar.c b/src/ssd/ssd-titlebar.c
+index d1a0881..fe80a16 100644
+--- a/src/ssd/ssd-titlebar.c
++++ b/src/ssd/ssd-titlebar.c
+@@ -62,7 +62,8 @@ ssd_titlebar_create(struct ssd *ssd)
+ 			wlr_scene_buffer_set_filter_mode(
+ 				subtree->bar, WLR_SCALE_FILTER_NEAREST);
+ 		}
+-		wlr_scene_node_set_position(&subtree->bar->node, corner_width, 0);
++		wlr_scene_node_set_position(&subtree->bar->node,
++			corner_width, -theme->border_width);
+ 
+ 		subtree->corner_left = lab_wlr_scene_buffer_create(parent, corner_top_left);
+ 		wlr_scene_node_set_position(&subtree->corner_left->node,
+@@ -163,14 +164,18 @@ set_squared_corners(struct ssd *ssd, bool enable)
+ 	struct theme *theme = rc.theme;
+ 
+ 	int x = enable ? 0 : corner_width;
++	int bar_y = enable ? 0 : -theme->border_width;
++	int bar_h = enable
++		? theme->titlebar_height
++		: (theme->titlebar_height + theme->border_width);
+ 
+ 	enum ssd_active_state active;
+ 	FOR_EACH_ACTIVE_STATE(active) {
+ 		struct ssd_titlebar_subtree *subtree = &ssd->titlebar.subtrees[active];
+ 
+-		wlr_scene_node_set_position(&subtree->bar->node, x, 0);
++		wlr_scene_node_set_position(&subtree->bar->node, x, bar_y);
+ 		wlr_scene_buffer_set_dest_size(subtree->bar,
+-			MAX(width - 2 * x, 0), theme->titlebar_height);
++			MAX(width - 2 * x, 0), bar_h);
+ 
+ 		wlr_scene_node_set_enabled(&subtree->corner_left->node, !enable);
+ 
+@@ -308,13 +313,17 @@ ssd_titlebar_update(struct ssd *ssd)
+ 	/* Center buttons vertically within titlebar */
+ 	int y = (theme->titlebar_height - theme->window_button_height) / 2;
+ 	int x;
+-	int bg_offset = maximized || squared ? 0 : corner_width;
++	bool flat = maximized || squared;
++	int bg_offset = flat ? 0 : corner_width;
++	int bar_h = flat
++		? theme->titlebar_height
++		: (theme->titlebar_height + theme->border_width);
+ 
+ 	enum ssd_active_state active;
+ 	FOR_EACH_ACTIVE_STATE(active) {
+ 		struct ssd_titlebar_subtree *subtree = &ssd->titlebar.subtrees[active];
+ 		wlr_scene_buffer_set_dest_size(subtree->bar,
+-			MAX(width - bg_offset * 2, 0), theme->titlebar_height);
++			MAX(width - bg_offset * 2, 0), bar_h);
+ 
+ 		x = theme->window_titlebar_padding_width;
+ 		struct ssd_button *button;

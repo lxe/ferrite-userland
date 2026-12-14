@@ -1,0 +1,66 @@
+diff --git a/render/gles2/shaders/tex_external.frag b/render/gles2/shaders/tex_external.frag
+index 14046ed..63eddda 100644
+--- a/render/gles2/shaders/tex_external.frag
++++ b/render/gles2/shaders/tex_external.frag
+@@ -20,6 +20,9 @@ float squircle_alpha() {
+ 		return 1.0;
+ 	}
+ 	vec2 p = v_local_pos * corner_geom.zw + corner_geom.xy;
++	if (p.x < 0.0 || p.y < 0.0 || p.x > corner_size.x || p.y > corner_size.y) {
++		return 0.0;
++	}
+ 	float r = min(corner_radius, min(corner_size.x, corner_size.y) * 0.5);
+ 	vec2 q = vec2(0.0);
+ 	float enabled = 0.0;
+diff --git a/render/gles2/shaders/tex_rgba.frag b/render/gles2/shaders/tex_rgba.frag
+index 321d8f1..b5e75ea 100644
+--- a/render/gles2/shaders/tex_rgba.frag
++++ b/render/gles2/shaders/tex_rgba.frag
+@@ -18,6 +18,9 @@ float squircle_alpha() {
+ 		return 1.0;
+ 	}
+ 	vec2 p = v_local_pos * corner_geom.zw + corner_geom.xy;
++	if (p.x < 0.0 || p.y < 0.0 || p.x > corner_size.x || p.y > corner_size.y) {
++		return 0.0;
++	}
+ 	float r = min(corner_radius, min(corner_size.x, corner_size.y) * 0.5);
+ 	vec2 q = vec2(0.0);
+ 	float enabled = 0.0;
+diff --git a/render/gles2/shaders/tex_rgbx.frag b/render/gles2/shaders/tex_rgbx.frag
+index c42161e..c1b5695 100644
+--- a/render/gles2/shaders/tex_rgbx.frag
++++ b/render/gles2/shaders/tex_rgbx.frag
+@@ -18,6 +18,9 @@ float squircle_alpha() {
+ 		return 1.0;
+ 	}
+ 	vec2 p = v_local_pos * corner_geom.zw + corner_geom.xy;
++	if (p.x < 0.0 || p.y < 0.0 || p.x > corner_size.x || p.y > corner_size.y) {
++		return 0.0;
++	}
+ 	float r = min(corner_radius, min(corner_size.x, corner_size.y) * 0.5);
+ 	vec2 q = vec2(0.0);
+ 	float enabled = 0.0;
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index d0a530a..f9be8ff 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1964,6 +1964,19 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			} else {
+ 				corner_box = dst_box;
+ 			}
++			/* Clip render_region to corner_box so CSD client surfaces whose
++			 * buffers extend past xdg_surface.window_geometry (e.g. Chromium
++			 * client-side shadow margins) never bleed outside the squircle
++			 * silhouette along straight edges while getting clipped in corners. */
++			if (corner_box.x > dst_box.x || corner_box.y > dst_box.y ||
++					corner_box.x + corner_box.width < dst_box.x + dst_box.width ||
++					corner_box.y + corner_box.height < dst_box.y + dst_box.height) {
++				pixman_region32_intersect_rect(&render_region, &render_region,
++					corner_box.x, corner_box.y, corner_box.width, corner_box.height);
++				if (pixman_region32_empty(&render_region)) {
++					break;
++				}
++			}
+ 			/* Fast path: if this frame's damage does not intersect any rounded
+ 			 * corner box (typing, scrolling, video playback inside window),
+ 			 * skip squircle clipping & forced GL_BLEND to halve GPU bandwidth. */

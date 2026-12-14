@@ -1,7 +1,7 @@
 # Maintainer: Ferrite OS <https://github.com/lxe/ferrite-userland>
 pkgname=ferrite-labwc
 pkgver=0.20.3
-pkgrel=2
+pkgrel=3
 pkgdesc='labwc stacking Wayland compositor patched with squircle corners, Genie minimize animations, and Mission Control overview for Ferrite OS'
 arch=('x86_64')
 url='https://github.com/lxe/ferrite-userland'
@@ -16,13 +16,15 @@ source=(
   "labwc-${pkgver}.tar.gz::https://github.com/labwc/labwc/archive/refs/tags/${pkgver}.tar.gz"
   '0001-ferrite-squircle-corners-and-shadows.patch'
   '0002-ferrite-genie-and-overview.patch'
+  '0003-ferrite-titlebar-top-border-fill.patch'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd "${srcdir}/labwc-${pkgver}"
   patch -Np1 -i "${srcdir}/0001-ferrite-squircle-corners-and-shadows.patch"
   patch -Np1 -i "${srcdir}/0002-ferrite-genie-and-overview.patch"
+  patch -Np1 -i "${srcdir}/0003-ferrite-titlebar-top-border-fill.patch"
 }
 
 build() {
