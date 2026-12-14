@@ -154,16 +154,14 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                 .default_width(430)
                 .title("Connect to SMB Server")
                 .build();
+            ferrite_ui::configure_modal_dialog(&dlg);
             let v = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
             v.set_margin_top(18);
             v.set_margin_bottom(18);
             v.set_margin_start(20);
             v.set_margin_end(20);
 
-            let ttl = gtk4::Label::new(Some("Connect to SMB Server"));
-            ttl.add_css_class("sh-page-title");
-            ttl.set_halign(gtk4::Align::Start);
-            v.append(&ttl);
+            v.append(&ferrite_ui::make_modal_header(&dlg, "Connect to SMB Server"));
 
             let host_e = gtk4::Entry::new();
             host_e.set_placeholder_text(Some("Host or IP (e.g. 192.168.1.10)"));
@@ -425,14 +423,13 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                 .default_width(390)
                 .title("Add Network Printer")
                 .build();
+            ferrite_ui::configure_modal_dialog(&dlg);
             let v = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
             v.set_margin_top(18);
             v.set_margin_bottom(18);
             v.set_margin_start(20);
             v.set_margin_end(20);
-            let t = gtk4::Label::new(Some("Add Network Printer"));
-            t.add_css_class("sh-page-title");
-            t.set_halign(gtk4::Align::Start);
+            v.append(&ferrite_ui::make_modal_header(&dlg, "Add Network Printer"));
             let host_e = gtk4::Entry::new();
             host_e.set_placeholder_text(Some("Printer IP or Hostname"));
             let name_e = gtk4::Entry::new();
@@ -444,7 +441,6 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
             ok.add_css_class("suggested-action");
             btns.append(&c);
             btns.append(&ok);
-            v.append(&t);
             v.append(&host_e);
             v.append(&name_e);
             v.append(&btns);

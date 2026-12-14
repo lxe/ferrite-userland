@@ -723,9 +723,25 @@ fn build_context_menu(content: &gtk4::Box, st: &Rc<PopoverState>) {
                 let cur_spec = target
                     .map(|(c, d)| format!("{c},{d}"))
                     .unwrap_or_else(|| outputs[0].spec());
-                for p in outputs.iter().take(4) {
+                let slice: Vec<_> = outputs.iter().take(4).collect();
+                for p in &slice {
                     let active = p.spec() == cur_spec;
-                    let item = make_menu_item("", &p.card_name, Some(active));
+                    let dup = slice.iter().filter(|o| o.card_name == p.card_name).count() > 1;
+                    let label = if dup {
+                        let sub = p.pcm_name.trim();
+                        let short_sub = sub
+                            .strip_prefix("USB Audio (")
+                            .and_then(|s| s.strip_suffix(')'))
+                            .unwrap_or(sub);
+                        if !short_sub.is_empty() && !short_sub.eq_ignore_ascii_case(&p.card_name) {
+                            format!("{} · {}", p.card_name, short_sub)
+                        } else {
+                            format!("{} ({})", p.card_name, p.spec())
+                        }
+                    } else {
+                        p.card_name.clone()
+                    };
+                    let item = make_menu_item("", &label, Some(active));
                     let spec = p.spec();
                     let w = st.window.clone();
                     item.connect_clicked(move |_| {
@@ -899,7 +915,7 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
     let ipc_act = ipc_cell.clone();
     app.connect_activate(move |app| {
         let card_w: i32 = if is_menu {
-            218
+            248
         } else if kind_s == "sound" || kind_s == "brightness" {
             246
         } else {

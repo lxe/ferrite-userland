@@ -529,16 +529,15 @@ impl ManagerState {
             .default_width(380)
             .title("Delete Permanently")
             .build();
+        ferrite_ui::configure_modal_dialog(&dlg);
 
         let v = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
-        v.set_margin_top(20);
+        v.set_margin_top(18);
         v.set_margin_bottom(18);
         v.set_margin_start(20);
         v.set_margin_end(20);
 
-        let title = gtk4::Label::new(Some("Delete permanently?"));
-        title.add_css_class("sh-page-title");
-        title.set_halign(gtk4::Align::Start);
+        let hdr = ferrite_ui::make_modal_header(&dlg, "Delete permanently?");
 
         let desc_txt = if paths.len() == 1 {
             format!(
@@ -564,7 +563,7 @@ impl ManagerState {
         btns.append(&cancel);
         btns.append(&del);
 
-        v.append(&title);
+        v.append(&hdr);
         v.append(&desc);
         v.append(&btns);
         dlg.set_child(Some(&v));
@@ -653,6 +652,7 @@ impl ManagerState {
             .default_width(420)
             .title(&format!("{name} — Properties"))
             .build();
+        ferrite_ui::configure_modal_dialog(&dlg);
 
         let v = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
         v.set_margin_top(18);
@@ -660,18 +660,7 @@ impl ManagerState {
         v.set_margin_start(20);
         v.set_margin_end(20);
 
-        let hdr = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        let t = gtk4::Label::new(Some(&name));
-        t.add_css_class("sh-page-title");
-        t.set_halign(gtk4::Align::Start);
-        t.set_hexpand(true);
-        t.set_ellipsize(pango::EllipsizeMode::Middle);
-        let close = make_close_button();
-        let d_cl = dlg.clone();
-        close.connect_clicked(move |_| d_cl.close());
-        hdr.append(&t);
-        hdr.append(&close);
-        v.append(&hdr);
+        v.append(&ferrite_ui::make_modal_header(&dlg, &name));
 
         let well = make_well();
         let kind = if lmeta.file_type().is_symlink() {
@@ -881,16 +870,13 @@ fn show_text_prompt(
         .default_width(380)
         .title(title)
         .build();
+    ferrite_ui::configure_modal_dialog(&dlg);
 
     let v = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
     v.set_margin_top(18);
     v.set_margin_bottom(18);
     v.set_margin_start(20);
     v.set_margin_end(20);
-
-    let lbl = gtk4::Label::new(Some(title));
-    lbl.add_css_class("sh-page-title");
-    lbl.set_halign(gtk4::Align::Start);
 
     let entry = gtk4::Entry::new();
     entry.set_placeholder_text(Some(placeholder));
@@ -904,7 +890,7 @@ fn show_text_prompt(
     btns.append(&cancel);
     btns.append(&ok);
 
-    v.append(&lbl);
+    v.append(&ferrite_ui::make_modal_header(&dlg, title));
     v.append(&entry);
     v.append(&btns);
     dlg.set_child(Some(&v));

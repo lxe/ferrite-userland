@@ -89,6 +89,39 @@ pub fn configure_window(window: &impl IsA<gtk4::Window>, title: &str, width: i32
     window.set_decorated(false);
 }
 
+/// Configure a frameless modal dialog with Escape-to-close keyboard dismissal.
+pub fn configure_modal_dialog(dlg: &gtk4::Window) {
+    let key = gtk4::EventControllerKey::new();
+    let d = dlg.clone();
+    key.connect_key_pressed(move |_, k, _, _| {
+        if k == gdk::Key::Escape {
+            d.close();
+            gtk4::glib::Propagation::Stop
+        } else {
+            gtk4::glib::Propagation::Proceed
+        }
+    });
+    dlg.add_controller(key);
+}
+
+/// Build a draggable modal dialog header row with a title and close button.
+pub fn make_modal_header(dlg: &gtk4::Window, title: &str) -> gtk4::WindowHandle {
+    let handle = gtk4::WindowHandle::new();
+    let hdr = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    let t = gtk4::Label::new(Some(title));
+    t.add_css_class("sh-page-title");
+    t.set_halign(gtk4::Align::Start);
+    t.set_hexpand(true);
+    t.set_ellipsize(pango::EllipsizeMode::Middle);
+    let close = make_close_button();
+    let d = dlg.clone();
+    close.connect_clicked(move |_| d.close());
+    hdr.append(&t);
+    hdr.append(&close);
+    handle.set_child(Some(&hdr));
+    handle
+}
+
 /// Build a flat icon toolbar button with tooltip.
 pub fn make_tool_button(icon_name: &str, tooltip: &str) -> gtk4::Button {
     let btn = gtk4::Button::from_icon_name(icon_name);
