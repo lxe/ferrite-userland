@@ -141,8 +141,16 @@ fn main() {
         scale.set_value(68.0);
         append_setting_row(&w1, "Porcelain Slider", None, None, &scale, true);
 
-        let dd = make_dropdown(&["Monochrome Obsidian", "System Default", "High Contrast"], 0);
+        let dd = make_dropdown(&["Color (Ferrite-Icons)", "Monochrome (Ferrite-Icons-Mono)", "System Default"], 0);
         append_setting_row(&w1, "Squircle Dropdown", None, None, &dd, true);
+        if std::env::args().any(|a| a == "--open-dropdown") {
+            let dd_c = dd.clone();
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                if let Some(btn) = dd_c.first_child().and_downcast::<gtk4::ToggleButton>() {
+                    btn.set_active(true);
+                }
+            });
+        }
 
         let btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let b_sec = gtk4::Button::with_label("Cancel");

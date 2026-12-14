@@ -205,9 +205,84 @@ pub fn make_slider_control(
     (h, sc, val_lbl)
 }
 
-/// Build a monochrome squircle `gtk4::DropDown`.
+/// Build a monochrome squircle `gtk4::DropDown` with right-aligned checkmarks in its popover.
 pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
-    let dd = gtk4::DropDown::from_strings(items);
+    let model = gtk4::StringList::new(items);
+    let dd = gtk4::DropDown::new(Some(model), None::<gtk4::Expression>);
+
+    // Button display factory: clean left-aligned text without embedded checkmark
+    let btn_factory = gtk4::SignalListItemFactory::new();
+    btn_factory.connect_setup(|_, obj| {
+        if let Some(li) = obj.downcast_ref::<gtk4::ListItem>() {
+            let lbl = gtk4::Label::new(None);
+            lbl.set_halign(gtk4::Align::Start);
+            lbl.set_ellipsize(pango::EllipsizeMode::End);
+            li.set_child(Some(&lbl));
+        }
+    });
+    btn_factory.connect_bind(|_, obj| {
+        let Some(li) = obj.downcast_ref::<gtk4::ListItem>() else { return };
+        let Some(so) = li.item().and_downcast::<gtk4::StringObject>() else { return };
+        if let Some(lbl) = li.child().and_downcast::<gtk4::Label>() {
+            lbl.set_text(&so.string());
+        }
+    });
+    dd.set_factory(Some(&btn_factory));
+
+    // Popover list factory: left-aligned label + right-aligned checkmark on selected item
+    let list_factory = gtk4::SignalListItemFactory::new();
+    list_factory.connect_setup(|_, obj| {
+        if let Some(li) = obj.downcast_ref::<gtk4::ListItem>() {
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
+            row.set_hexpand(true);
+            let lbl = gtk4::Label::new(None);
+            lbl.set_halign(gtk4::Align::Start);
+            lbl.set_hexpand(true);
+            lbl.set_xalign(0.0);
+            let chk = gtk4::Image::from_icon_name("object-select-symbolic");
+            chk.set_pixel_size(14);
+            chk.set_halign(gtk4::Align::End);
+            chk.set_valign(gtk4::Align::Center);
+            chk.add_css_class("ferrite-dd-check");
+            row.append(&lbl);
+            row.append(&chk);
+            li.set_child(Some(&row));
+        }
+    });
+    let dd_weak = dd.downgrade();
+    list_factory.connect_bind(move |_, obj| {
+        let Some(li) = obj.downcast_ref::<gtk4::ListItem>() else { return };
+        let Some(so) = li.item().and_downcast::<gtk4::StringObject>() else { return };
+        let Some(row) = li.child().and_downcast::<gtk4::Box>() else { return };
+        let Some(lbl) = row.first_child().and_downcast::<gtk4::Label>() else { return };
+        let Some(chk) = lbl.next_sibling().and_downcast::<gtk4::Image>() else { return };
+        lbl.set_text(&so.string());
+
+        let pos = li.position();
+        if let Some(d) = dd_weak.upgrade() {
+            chk.set_opacity(if d.selected() == pos { 1.0 } else { 0.0 });
+            let chk_c = chk.clone();
+            let handler_id = d.connect_selected_notify(move |dd| {
+                chk_c.set_opacity(if dd.selected() == pos { 1.0 } else { 0.0 });
+            });
+            unsafe {
+                li.set_data("ferrite-dd-sig", handler_id);
+            }
+        }
+    });
+    let dd_weak_u = dd.downgrade();
+    list_factory.connect_unbind(move |_, obj| {
+        let Some(li) = obj.downcast_ref::<gtk4::ListItem>() else { return };
+        if let Some(d) = dd_weak_u.upgrade() {
+            unsafe {
+                if let Some(sig) = li.steal_data::<gtk4::glib::SignalHandlerId>("ferrite-dd-sig") {
+                    d.disconnect(sig);
+                }
+            }
+        }
+    });
+    dd.set_list_factory(Some(&list_factory));
+
     if !items.is_empty() {
         dd.set_selected(active.min((items.len() - 1) as u32));
     }
