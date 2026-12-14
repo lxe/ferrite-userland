@@ -1043,8 +1043,8 @@ button.ferrite-hotkey-btn.recording:hover {
 }
 
 .ferrite-hotkey-label {
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12.5px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 12px;
   font-weight: 500;
   color: @sh_ink_primary;
 }

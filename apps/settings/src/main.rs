@@ -41,8 +41,8 @@ const SETTINGS_CSS: &str = r#"
   background-color: #101218;
   border: 1px solid rgba(255, 255, 255, 0.10);
   color: #d5d8e2;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 11.5px;
   font-weight: 500;
 }
 
@@ -55,15 +55,15 @@ const SETTINGS_CSS: &str = r#"
 
 .fp-mono {
   color: #eef0f6;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12.5px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .fp-mono-dim {
   color: #8d919e;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 11.5px;
 }
 
 .sh-wp-preview {

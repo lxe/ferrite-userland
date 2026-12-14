@@ -121,15 +121,15 @@ button.fp-icon-btn:hover {
 
 .fp-mono {
   color: #eef0f6;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 12px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 11.5px;
   font-weight: 500;
 }
 
 .fp-mono-dim {
   color: #8d919e;
-  font-family: "IosevkaTerm Nerd Font", "JetBrains Mono", monospace;
-  font-size: 11.5px;
+  font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+  font-size: 11px;
 }
 
 .fp-row {
@@ -1129,7 +1129,7 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
                     let da = setup_gauge_widget(&st);
                     let val_lbl = gtk4::Label::new(Some(&format!("{}%", vol.pct)));
                     val_lbl.add_css_class("fp-mono");
-                    val_lbl.set_size_request(34, -1);
+                    val_lbl.set_size_request(38, -1);
                     val_lbl.set_xalign(1.0);
                     *st.val_lbl.borrow_mut() = Some(val_lbl.clone());
 
@@ -1167,7 +1167,7 @@ pub fn run_popover(kind_raw: &str, is_menu: bool, anchor_right: i32, mode: Popov
                     let da = setup_gauge_widget(&st);
                     let val_lbl = gtk4::Label::new(Some(&init_txt));
                     val_lbl.add_css_class("fp-mono");
-                    val_lbl.set_size_request(34, -1);
+                    val_lbl.set_size_request(38, -1);
                     val_lbl.set_xalign(1.0);
                     *st.val_lbl.borrow_mut() = Some(val_lbl.clone());
 
