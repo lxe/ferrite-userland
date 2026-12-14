@@ -82,12 +82,12 @@ impl FilesPrefs {
                 "split_view" => p.split_view = v == "1" || v.eq_ignore_ascii_case("true"),
                 "sidebar_width" => {
                     if let Ok(n) = v.parse::<i32>() {
-                        p.sidebar_width = n.clamp(156, 420);
+                        p.sidebar_width = n.clamp(156, 520);
                     }
                 }
                 "preview_width" => {
                     if let Ok(n) = v.parse::<i32>() {
-                        p.preview_width = n.clamp(210, 560);
+                        p.preview_width = n.clamp(210, 760);
                     }
                 }
                 "window_width" => {
@@ -121,8 +121,8 @@ impl FilesPrefs {
             if self.show_hidden { 1 } else { 0 },
             if self.show_preview { 1 } else { 0 },
             if self.split_view { 1 } else { 0 },
-            self.sidebar_width.clamp(156, 420),
-            self.preview_width.clamp(210, 560),
+            self.sidebar_width.clamp(156, 520),
+            self.preview_width.clamp(210, 760),
             self.window_width.clamp(680, 3840),
             self.window_height.clamp(420, 2160),
         );
@@ -182,10 +182,30 @@ struct ManagerState {
     right_state: RefCell<TabState>,
     ctx_popover: RefCell<Option<gtk4::Popover>>,
     prefs: RefCell<FilesPrefs>,
+    ready_to_save: Cell<bool>,
+    save_timer_pending: Cell<bool>,
 }
 
 impl ManagerState {
+    fn schedule_save_prefs(self: &Rc<Self>) {
+        if !self.ready_to_save.get() {
+            return;
+        }
+        if !self.save_timer_pending.replace(true) {
+            let st = Rc::downgrade(self);
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(220), move || {
+                if let Some(s) = st.upgrade() {
+                    s.save_timer_pending.set(false);
+                    s.save_prefs();
+                }
+            });
+        }
+    }
+
     fn save_prefs(&self) {
+        if !self.ready_to_save.get() {
+            return;
+        }
         let mut p = self.prefs.borrow_mut();
         let dir = self.active_pane().current_dir();
         if dir.is_dir() {
@@ -196,11 +216,14 @@ impl ManagerState {
         p.split_view = self.split_active.get();
         let sb = self.shell_paned.position();
         if sb >= 156 {
-            p.sidebar_width = sb.clamp(156, 420);
+            p.sidebar_width = sb.clamp(156, 520);
         }
-        p.preview_width = self.pane_left.preview_width().clamp(210, 560);
-        let w = self.window.width();
-        let h = self.window.height();
+        p.preview_width = self.pane_left.preview_width().clamp(210, 760);
+        let live_w = self.window.width();
+        let live_h = self.window.height();
+        let (dw, dh) = self.window.default_size();
+        let w = if live_w > 0 { live_w } else { dw };
+        let h = if live_h > 0 { live_h } else { dh };
         if w >= 680 {
             p.window_width = w;
         }
@@ -1227,6 +1250,8 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
     let init_split = prefs.split_view;
     let init_preview = prefs.show_preview;
     let init_hidden = prefs.show_hidden;
+    let init_sidebar_w = prefs.sidebar_width;
+    let init_preview_w = prefs.preview_width;
 
     let st = Rc::new(ManagerState {
         window: window.clone(),
@@ -1249,6 +1274,8 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
         right_state: RefCell::new(TabState::new(start_dir.clone())),
         ctx_popover: RefCell::new(None),
         prefs: RefCell::new(prefs),
+        ready_to_save: Cell::new(false),
+        save_timer_pending: Cell::new(false),
     });
     *state_slot.borrow_mut() = Some(st.clone());
 
@@ -1405,14 +1432,34 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
 
         let st_pw = st.clone();
         pane.set_on_preview_width_changed(move |w| {
-            st_pw.pane_left.set_preview_width(w);
-            st_pw.pane_right.set_preview_width(w);
-            st_pw.save_prefs();
+            if side == 0 {
+                st_pw.pane_right.set_preview_width(w);
+            } else {
+                st_pw.pane_left.set_preview_width(w);
+            }
+            st_pw.schedule_save_prefs();
+        });
+    }
+
+    // Persist sidebar width & window dimensions as the user resizes them
+    {
+        let st_sb = st.clone();
+        shell.paned.connect_position_notify(move |_| {
+            st_sb.schedule_save_prefs();
+        });
+        let st_w = st.clone();
+        window.connect_default_width_notify(move |_| {
+            st_w.schedule_save_prefs();
+        });
+        let st_h = st.clone();
+        window.connect_default_height_notify(move |_| {
+            st_h.schedule_save_prefs();
         });
     }
 
     let st_close = st.clone();
     window.connect_close_request(move |_| {
+        st_close.ready_to_save.set(true);
         st_close.save_prefs();
         gtk4::glib::Propagation::Proceed
     });
@@ -1593,10 +1640,19 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
         });
     }
     if init_preview {
-        let st_init_pv = st.clone();
-        gtk4::glib::idle_add_local_once(move || {
-            let pw = st_init_pv.prefs.borrow().preview_width;
-            st_init_pv.pane_left.set_preview_width(pw);
+        st.pane_left.set_preview_width(init_preview_w);
+        st.pane_right.set_preview_width(init_preview_w);
+    }
+    // Wait until the first allocated Wayland frame to apply saved sidebar width and arm persistence
+    {
+        let st_arm = st.clone();
+        shell.paned.add_tick_callback(move |p, _| {
+            if p.width() > 300 {
+                p.set_position(init_sidebar_w.clamp(156, 520));
+                st_arm.ready_to_save.set(true);
+                return gtk4::glib::ControlFlow::Break;
+            }
+            gtk4::glib::ControlFlow::Continue
         });
     }
     gtk4::prelude::GtkWindowExt::set_focus(&window, Some(&pane_left.column_view));

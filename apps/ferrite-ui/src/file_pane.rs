@@ -19,8 +19,42 @@ use std::thread;
 
 const PREVIEW_CACHE_CAP: usize = 48;
 const PREVIEW_MIN_WIDTH: i32 = 210;
-const PREVIEW_MAX_WIDTH: i32 = 560;
+const PREVIEW_MAX_WIDTH: i32 = 760;
 const PREVIEW_DEFAULT_WIDTH: i32 = 284;
+
+fn schedule_apply_preview_width(
+    paned: &gtk4::Paned,
+    pw: &Rc<Cell<i32>>,
+    applied: &Rc<Cell<bool>>,
+    suppress: &Rc<Cell<bool>>,
+) {
+    applied.set(false);
+    let total = paned.width();
+    if total > 360 {
+        suppress.set(true);
+        paned.set_position((total - pw.get()).max(160));
+        suppress.set(false);
+        applied.set(true);
+        return;
+    }
+    let pw_c = pw.clone();
+    let app_c = applied.clone();
+    let sup_c = suppress.clone();
+    paned.add_tick_callback(move |p, _| {
+        if p.end_child().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        let t = p.width();
+        if t > 360 {
+            sup_c.set(true);
+            p.set_position((t - pw_c.get()).max(160));
+            sup_c.set(false);
+            app_c.set(true);
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+}
 
 struct PreviewJob {
     generation: u64,
@@ -194,6 +228,8 @@ pub struct FilePane {
     preview_title: gtk4::Label,
     preview_stats_well: gtk4::Box,
     preview_width: Rc<Cell<i32>>,
+    preview_pos_applied: Rc<Cell<bool>>,
+    suppress_pos_notify: Rc<Cell<bool>>,
     preview_gen: Arc<AtomicU64>,
     preview_cache: Rc<RefCell<HashMap<(PathBuf, i64, u64), CachedPreview>>>,
     preview_cache_order: Rc<RefCell<VecDeque<(PathBuf, i64, u64)>>>,
@@ -589,13 +625,17 @@ impl FilePane {
         root.set_vexpand(true);
         root.append(&preview_paned);
 
+        let preview_pos_applied = Rc::new(Cell::new(!cfg.show_image_preview));
+        let suppress_pos_notify = Rc::new(Cell::new(false));
         let on_preview_width_cb: Rc<RefCell<Option<Box<dyn Fn(i32)>>>> = Rc::new(RefCell::new(None));
         {
             let pw_c = preview_width.clone();
             let cb_c = on_preview_width_cb.clone();
             let sp_c = show_preview.clone();
+            let app_c = preview_pos_applied.clone();
+            let sup_c = suppress_pos_notify.clone();
             preview_paned.connect_position_notify(move |p| {
-                if !sp_c.get() || p.end_child().is_none() {
+                if !app_c.get() || sup_c.get() || !sp_c.get() || p.end_child().is_none() {
                     return;
                 }
                 let total = p.width();
@@ -610,6 +650,14 @@ impl FilePane {
                     }
                 }
             });
+        }
+        if cfg.show_image_preview {
+            schedule_apply_preview_width(
+                &preview_paned,
+                &preview_width,
+                &preview_pos_applied,
+                &suppress_pos_notify,
+            );
         }
 
         let pane = Rc::new(Self {
@@ -629,6 +677,8 @@ impl FilePane {
             preview_title,
             preview_stats_well,
             preview_width,
+            preview_pos_applied,
+            suppress_pos_notify,
             preview_gen: Arc::new(AtomicU64::new(0)),
             preview_cache: Rc::new(RefCell::new(HashMap::new())),
             preview_cache_order: Rc::new(RefCell::new(VecDeque::new())),
@@ -778,10 +828,12 @@ impl FilePane {
         let clamped = width.clamp(PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH);
         self.preview_width.set(clamped);
         if self.show_preview.get() && self.preview_paned.end_child().is_some() {
-            let total = self.preview_paned.width();
-            if total > 360 {
-                self.preview_paned.set_position((total - clamped).max(160));
-            }
+            schedule_apply_preview_width(
+                &self.preview_paned,
+                &self.preview_width,
+                &self.preview_pos_applied,
+                &self.suppress_pos_notify,
+            );
         }
     }
 
@@ -797,17 +849,16 @@ impl FilePane {
             if self.preview_paned.end_child().is_none() {
                 self.preview_paned.set_end_child(Some(&self.preview_pane));
             }
-            let paned = self.preview_paned.clone();
-            let pw = self.preview_width.clone();
-            glib::idle_add_local_once(move || {
-                let total = paned.width();
-                if total > 360 {
-                    paned.set_position((total - pw.get()).max(160));
-                }
-            });
+            schedule_apply_preview_width(
+                &self.preview_paned,
+                &self.preview_width,
+                &self.preview_pos_applied,
+                &self.suppress_pos_notify,
+            );
             self.update_preview();
         } else {
             self.preview_gen.fetch_add(1, AtomicOrdering::AcqRel);
+            self.preview_pos_applied.set(false);
             if self.preview_paned.end_child().is_some() {
                 self.preview_paned.set_end_child(None::<&gtk4::Widget>);
             }
