@@ -45,6 +45,7 @@ pub struct FilePane {
     store: gio::ListStore,
     sort_model: gtk4::SortListModel,
     selection_model: gtk4::SelectionModel,
+    type_col: gtk4::ColumnViewColumn,
     date_col: gtk4::ColumnViewColumn,
     header_factory: gtk4::SignalListItemFactory,
     preview_pane: gtk4::Box,
@@ -170,7 +171,7 @@ impl FilePane {
             }
         });
         let size_col = gtk4::ColumnViewColumn::new(Some("Size"), Some(size_factory));
-        size_col.set_fixed_width(92);
+        size_col.set_fixed_width(84);
         size_col.set_resizable(true);
         let ff_size = folders_first.clone();
         size_col.set_sorter(Some(&gtk4::CustomSorter::new(move |a, b| {
@@ -207,8 +208,9 @@ impl FilePane {
             }
         });
         let type_col = gtk4::ColumnViewColumn::new(Some("Type"), Some(type_factory));
-        type_col.set_fixed_width(148);
+        type_col.set_fixed_width(146);
         type_col.set_resizable(true);
+        type_col.set_visible(!cfg.show_image_preview);
         let ff_type = folders_first.clone();
         type_col.set_sorter(Some(&gtk4::CustomSorter::new(move |a, b| {
             let a = a.downcast_ref::<FileItem>().unwrap();
@@ -243,7 +245,7 @@ impl FilePane {
             }
         });
         let date_col = gtk4::ColumnViewColumn::new(Some("Date Modified"), Some(date_factory));
-        date_col.set_fixed_width(142);
+        date_col.set_fixed_width(136);
         date_col.set_resizable(true);
         date_col.set_sorter(Some(&gtk4::CustomSorter::new(move |a, b| {
             let a = a.downcast_ref::<FileItem>().unwrap();
@@ -419,6 +421,7 @@ impl FilePane {
             store,
             sort_model,
             selection_model,
+            type_col,
             date_col,
             header_factory,
             preview_pane,
@@ -567,6 +570,7 @@ impl FilePane {
     pub fn set_show_preview(&self, enabled: bool) {
         self.show_preview.set(enabled);
         self.preview_pane.set_visible(enabled);
+        self.type_col.set_visible(!enabled);
         if enabled {
             self.update_preview();
         }

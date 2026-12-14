@@ -183,10 +183,10 @@ button.suggested-action:active {
 
 button.suggested-action:disabled {
   background-color: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.06);
   box-shadow: none;
-  color: @sh_ink_faint;
-  opacity: 0.72;
+  color: #7c8192;
+  opacity: 0.78;
 }
 
 button.destructive-action {
@@ -258,22 +258,22 @@ entry.ferrite-path-entry:focus-within {
 
 /* Recessed sidebar search pill (FerSearchPill) */
 .ferrite-search-pill {
-  min-height: 32px;
-  padding: 0 9px;
+  min-height: 34px;
+  padding: 0 10px;
   border-radius: 10px;
-  background-color: #161820;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  background-color: #171a22;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
   transition: border-color 110ms ease, background-color 110ms ease;
 }
 
 .ferrite-search-pill:focus-within {
-  background-color: #1a1d26;
-  border-color: rgba(255, 255, 255, 0.20);
+  background-color: #1c1f29;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .ferrite-search-pill > image {
-  color: @sh_ink_faint;
+  color: @sh_ink_muted;
 }
 
 .ferrite-search-pill > entry {
@@ -282,7 +282,7 @@ entry.ferrite-path-entry:focus-within {
   box-shadow: none;
   padding: 0 4px;
   min-height: 28px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .ferrite-search-pill > entry:focus-within {
@@ -295,8 +295,8 @@ entry.ferrite-path-entry:focus-within {
   padding: 1px 6px 2px 6px;
   border-radius: 5px;
   background-color: #101218;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: @sh_ink_faint;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: @sh_ink_muted;
   font-size: 11px;
   font-weight: 600;
 }
@@ -718,45 +718,96 @@ popover separator {
 
 /* ---------------- Switches, Scales, ProgressBars, CheckButtons, Dropdowns, Scrollbars ---------------- */
 
-/* Monochrome Obsidian + Porcelain Switches (matching GTK3 pixel-for-pixel, ZERO orange) */
+/* Monochrome Obsidian + Porcelain Switches:
+ * Exact symmetric math: 46px - 2px border = 44px interior -> 22px per half -> 18x18 circle with 2px margin! */
 switch {
   border-radius: 999px;
   background-color: #232630;
   background-image: none;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
-  min-width: 40px;
-  min-height: 22px;
+  min-width: 46px;
+  min-height: 24px;
+  padding: 0;
+  margin: 0;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 switch:hover {
-  border-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.20);
 }
 
 switch:checked {
   background-color: @sh_ink_primary;
-  border-color: rgba(255, 255, 255, 0.30);
+  border-color: rgba(255, 255, 255, 0.32);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 
 switch > slider {
   border-radius: 999px;
-  background-color: @sh_ink_muted;
+  background-color: #9ba0ae;
   min-width: 16px;
   min-height: 16px;
-  margin: 2px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+  margin: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
   transition: background-color 140ms ease;
 }
 
 switch:checked > slider {
   background-color: #101218;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.38);
 }
 
 switch:disabled {
   opacity: 0.45;
+}
+
+/* Unified sleek recessed SpinButton capsule */
+spinbutton {
+  min-height: 32px;
+  border-radius: 10px;
+  background-color: #161820;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+  padding: 0;
+}
+
+spinbutton:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
+  background-color: #1b1e28;
+}
+
+spinbutton > text {
+  min-width: 52px;
+  padding: 0 10px;
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  color: @sh_ink_primary;
+  font-variant-numeric: tabular-nums;
+}
+
+spinbutton > button {
+  min-width: 28px;
+  min-height: 30px;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  background-color: transparent;
+  box-shadow: none;
+  color: @sh_ink_muted;
+}
+
+spinbutton > button:last-child {
+  border-top-right-radius: 9px;
+  border-bottom-right-radius: 9px;
+}
+
+spinbutton > button:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: @sh_ink_primary;
 }
 
 checkbutton > check {
@@ -773,25 +824,41 @@ checkbutton > check:checked {
   border-color: @sh_ink_primary;
 }
 
+scale {
+  padding: 8px 6px;
+}
+
 scale trough {
-  min-height: 5px;
+  min-height: 6px;
   border-radius: 999px;
-  background-color: #232630;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  background-color: #262a36;
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 scale highlight {
+  min-height: 6px;
   border-radius: 999px;
-  background-color: @sh_ink_secondary;
+  background-color: #d8dce6;
 }
 
 scale slider {
   min-width: 16px;
   min-height: 16px;
+  margin: -6px 0;
   border-radius: 999px;
-  background-color: @sh_ink_primary;
-  border: 2px solid #1d2029;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  background-color: #ffffff;
+  border: 2px solid #191c24;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.50);
+  transition: box-shadow 120ms ease;
+}
+
+scale slider:hover {
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(238, 240, 246, 0.16), 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+scale:disabled {
+  opacity: 0.45;
 }
 
 progressbar trough {
@@ -821,6 +888,21 @@ dropdown > button:hover {
   border-color: rgba(255, 255, 255, 0.14);
 }
 
+dropdown arrow,
+dropdown > button arrow,
+dropdown builtin-icon {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+  min-width: 14px;
+  min-height: 14px;
+  margin-left: 6px;
+  color: @sh_ink_muted;
+}
+
+dropdown > button:hover arrow,
+dropdown > button:hover builtin-icon {
+  color: @sh_ink_primary;
+}
+
 dropdown popover listview {
   background-color: transparent;
 }
@@ -840,10 +922,17 @@ dropdown popover listview > row:selected {
 
 scrollbar {
   background-color: transparent;
+  background-image: none;
   border: none;
 }
 
-scrollbar slider {
+scrollbar trough {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+}
+
+scrollbar.vertical slider {
   min-width: 6px;
   min-height: 28px;
   border-radius: 999px;
@@ -851,8 +940,16 @@ scrollbar slider {
   margin: 2px;
 }
 
+scrollbar.horizontal slider {
+  min-width: 28px;
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.18);
+  margin: 2px;
+}
+
 scrollbar slider:hover {
-  background-color: rgba(255, 255, 255, 0.32);
+  background-color: rgba(255, 255, 255, 0.34);
 }
 
 /* ---------------- Shared Settings / Modal Recessed Wells & Pills ---------------- */
@@ -864,11 +961,19 @@ scrollbar slider:hover {
 }
 
 .sh-well-row {
-  padding: 12px 14px;
+  min-height: 34px;
+  padding: 10px 16px;
 }
 
 .sh-well-row-sep {
   border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sh-slider-val {
+  color: @sh_ink_muted;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
 }
 
 .sh-section-title {

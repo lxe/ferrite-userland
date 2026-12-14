@@ -143,6 +143,52 @@ pub fn apply_display_scale(output: &str, mode: Option<&str>, scale: &str) -> Res
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct GpuTelemetry {
+    pub name: String,
+    pub temp_c: Option<f64>,
+    pub power_watts: Option<f64>,
+    pub vram_used_mb: Option<f64>,
+    pub vram_total_mb: Option<f64>,
+    pub util_pct: Option<u32>,
+}
+
+/// Query NVIDIA GPU telemetry via `nvidia-smi` (call on a background thread).
+pub fn read_gpu_telemetry() -> Option<GpuTelemetry> {
+    let out = Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=name,temperature.gpu,power.draw,memory.used,memory.total,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next()?.trim();
+    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+    if parts.len() < 6 || parts[0].is_empty() {
+        return None;
+    }
+    Some(GpuTelemetry {
+        name: parts[0].to_string(),
+        temp_c: parts[1].parse::<f64>().ok(),
+        power_watts: parts[2].parse::<f64>().ok(),
+        vram_used_mb: parts[3].parse::<f64>().ok(),
+        vram_total_mb: parts[4].parse::<f64>().ok(),
+        util_pct: parts[5].parse::<f64>().ok().map(|v| v.round() as u32),
+    })
+}
+
+pub fn has_rapl_energy() -> bool {
+    Path::new("/sys/class/powercap/intel-rapl:0/energy_uj").exists()
+        || Path::new("/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj").exists()
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct SensorSnapshot {
     pub kernel_ver: String,
     pub os_name: String,

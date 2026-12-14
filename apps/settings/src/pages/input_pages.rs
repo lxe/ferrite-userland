@@ -1,6 +1,6 @@
 //! Keyboard, Mouse, and Shortcuts pages.
 
-use super::{append_row, make_dropdown, make_group, make_status_banner, show_banner, wrap_page};
+use super::{append_row, make_dropdown, make_group, make_slider, make_status_banner, show_banner, wrap_page};
 use crate::input::{self, InputSettings, CAPS_OPTIONS, XKB_LAYOUTS, XKB_VARIANTS};
 use gtk4::prelude::*;
 use std::cell::RefCell;
@@ -55,13 +55,30 @@ pub fn build_keyboard_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Sc
     body.append(&g_lay);
 
     let (g_rep, w_rep) = make_group("Typing & Repeat");
-    let rate_spin = gtk4::SpinButton::with_range(5.0, 120.0, 1.0);
-    rate_spin.set_value(init.repeat_rate as f64);
-    append_row(&w_rep, "Repeat Rate (keys/sec)", None, &rate_spin, false);
+    let (rate_box, rate_sc, rate_lbl) = make_slider(
+        5.0,
+        120.0,
+        1.0,
+        init.repeat_rate as f64,
+        &format!("{} /s", init.repeat_rate),
+    );
+    let rl_c = rate_lbl.clone();
+    rate_sc.connect_value_changed(move |s| rl_c.set_text(&format!("{} /s", s.value().round() as i32)));
+    append_row(&w_rep, "Repeat Rate", None, &rate_box, false);
 
-    let delay_spin = gtk4::SpinButton::with_range(100.0, 1200.0, 25.0);
-    delay_spin.set_value(init.repeat_delay as f64);
-    append_row(&w_rep, "Repeat Delay (ms)", None, &delay_spin, true);
+    let (delay_box, delay_sc, delay_lbl) = make_slider(
+        100.0,
+        1200.0,
+        25.0,
+        init.repeat_delay as f64,
+        &format!("{} ms", init.repeat_delay),
+    );
+    let dl_c = delay_lbl.clone();
+    delay_sc.connect_value_changed(move |s| {
+        let v = ((s.value() / 25.0).round() as i32) * 25;
+        dl_c.set_text(&format!("{v} ms"));
+    });
+    append_row(&w_rep, "Repeat Delay", None, &delay_box, true);
 
     let numlock_sw = gtk4::Switch::new();
     numlock_sw.set_active(init.numlock);
@@ -86,8 +103,8 @@ pub fn build_keyboard_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Sc
             .unwrap_or_default();
         s.swap_lalt_lwin = swap_alt_win.is_active();
         s.swap_lalt_lctl = swap_alt_ctl.is_active();
-        s.repeat_rate = rate_spin.value() as i32;
-        s.repeat_delay = delay_spin.value() as i32;
+        s.repeat_rate = rate_sc.value().round() as i32;
+        s.repeat_delay = ((delay_sc.value() / 25.0).round() as i32) * 25;
         s.numlock = numlock_sw.is_active();
         match input::apply_settings(&s) {
             Ok(msg) => show_banner(&st, &msg, true),
@@ -116,34 +133,26 @@ pub fn build_mouse_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Scrol
     );
     append_row(&w_ptr, "Acceleration Profile", None, &accel_dd, false);
 
-    let speed_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-    let speed_sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, -1.0, 1.0, 0.05);
-    speed_sc.set_draw_value(false);
-    speed_sc.set_size_request(170, -1);
-    speed_sc.set_value(init.pointer_speed);
-    let speed_lbl = gtk4::Label::new(Some(&format!("{:+.2}", init.pointer_speed)));
-    speed_lbl.add_css_class("ferrite-cell-muted");
-    speed_lbl.set_size_request(44, -1);
-    speed_lbl.set_xalign(1.0);
+    let (speed_box, speed_sc, speed_lbl) = make_slider(
+        -1.0,
+        1.0,
+        0.05,
+        init.pointer_speed,
+        &format!("{:+.2}", init.pointer_speed),
+    );
     let sl_c = speed_lbl.clone();
     speed_sc.connect_value_changed(move |s| sl_c.set_text(&format!("{:+.2}", s.value())));
-    speed_box.append(&speed_sc);
-    speed_box.append(&speed_lbl);
     append_row(&w_ptr, "Pointer Speed", None, &speed_box, true);
 
-    let scr_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-    let scr_sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.2, 5.0, 0.1);
-    scr_sc.set_draw_value(false);
-    scr_sc.set_size_request(170, -1);
-    scr_sc.set_value(init.scroll_factor);
-    let scr_lbl = gtk4::Label::new(Some(&format!("{:.1}×", init.scroll_factor)));
-    scr_lbl.add_css_class("ferrite-cell-muted");
-    scr_lbl.set_size_request(44, -1);
-    scr_lbl.set_xalign(1.0);
+    let (scr_box, scr_sc, scr_lbl) = make_slider(
+        0.2,
+        5.0,
+        0.1,
+        init.scroll_factor,
+        &format!("{:.1}×", init.scroll_factor),
+    );
     let scl_c = scr_lbl.clone();
     scr_sc.connect_value_changed(move |s| scl_c.set_text(&format!("{:.1}×", s.value())));
-    scr_box.append(&scr_sc);
-    scr_box.append(&scr_lbl);
     append_row(&w_ptr, "Scroll Speed", None, &scr_box, true);
 
     let nat_sw = gtk4::Switch::new();
@@ -158,9 +167,19 @@ pub fn build_mouse_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Scrol
     mid_sw.set_active(init.middle_emulation);
     append_row(&w_ptr, "Middle-Click Emulation", None, &mid_sw, true);
 
-    let dc_spin = gtk4::SpinButton::with_range(150.0, 1000.0, 25.0);
-    dc_spin.set_value(init.double_click_time as f64);
-    append_row(&w_ptr, "Double-Click Interval (ms)", None, &dc_spin, true);
+    let (dc_box, dc_sc, dc_lbl) = make_slider(
+        150.0,
+        1000.0,
+        25.0,
+        init.double_click_time as f64,
+        &format!("{} ms", init.double_click_time),
+    );
+    let dcl_c = dc_lbl.clone();
+    dc_sc.connect_value_changed(move |s| {
+        let v = ((s.value() / 25.0).round() as i32) * 25;
+        dcl_c.set_text(&format!("{v} ms"));
+    });
+    append_row(&w_ptr, "Double-Click Interval", None, &dc_box, true);
 
     let apply_btn = gtk4::Button::with_label("Apply Mouse Settings");
     apply_btn.add_css_class("suggested-action");
@@ -177,7 +196,7 @@ pub fn build_mouse_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Scrol
         s.natural_scroll = nat_sw.is_active();
         s.left_handed = left_sw.is_active();
         s.middle_emulation = mid_sw.is_active();
-        s.double_click_time = dc_spin.value() as i32;
+        s.double_click_time = ((dc_sc.value() / 25.0).round() as i32) * 25;
         match input::apply_settings(&s) {
             Ok(msg) => show_banner(&st, &msg, true),
             Err(e) => show_banner(&st, &e, false),
@@ -190,9 +209,10 @@ pub fn build_mouse_page(shared_input: Rc<RefCell<InputSettings>>) -> gtk4::Scrol
     let devices = input::list_input_devices();
     if !devices.is_empty() {
         let (g_dev, w_dev) = make_group("Detected Input Devices");
-        for (i, (name, path, kind)) in devices.iter().enumerate() {
+        for (i, (dev_node, name, kind)) in devices.iter().enumerate() {
             let badge = super::make_pill(kind, "neutral");
-            append_row(&w_dev, name, Some(path), &badge, i > 0);
+            let sub = format!("/dev/input/{dev_node}");
+            append_row(&w_dev, name, Some(&sub), &badge, i > 0);
         }
         body.append(&g_dev);
     }

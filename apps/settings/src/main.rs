@@ -36,10 +36,10 @@ const SETTINGS_CSS: &str = r#"
 }
 
 .sh-keycap {
-  padding: 2px 8px 3px 8px;
-  border-radius: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
   background-color: #101218;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   color: #c5c8d2;
   font-size: 11.5px;
   font-weight: 500;
@@ -411,7 +411,8 @@ fn main() {
 
         let rail_footer = gtk4::Label::new(Some("Ferrite OS"));
         rail_footer.add_css_class("ferrite-rail-footer");
-        rail_footer.set_halign(gtk4::Align::Start);
+        rail_footer.set_halign(gtk4::Align::Fill);
+        rail_footer.set_xalign(0.0);
         rail_v.append(&rail_footer);
 
         // ---- Right Content Pane ----

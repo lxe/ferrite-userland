@@ -505,7 +505,7 @@ pub fn run_launcher() {
 
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         card.add_css_class("fl-card");
-        card.set_size_request(480, 468);
+        card.set_size_request(480, 480);
 
         // Search bar
         let sbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);

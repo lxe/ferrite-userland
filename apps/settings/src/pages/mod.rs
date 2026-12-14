@@ -77,6 +77,16 @@ pub fn set_pill(l: &gtk4::Label, text: &str, variant: &str) {
     components::set_pill_variant(l, text, PillVariant::from_str_name(variant));
 }
 
+pub fn make_slider(
+    min: f64,
+    max: f64,
+    step: f64,
+    initial: f64,
+    initial_text: &str,
+) -> (gtk4::Box, gtk4::Scale, gtk4::Label) {
+    components::make_slider_control(min, max, step, initial, initial_text)
+}
+
 pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
     components::make_dropdown(items, active)
 }

@@ -183,7 +183,8 @@ pub fn run(opts: PickerOpts) -> i32 {
     let res_clone = result.clone();
     app.connect_activate(move |app| {
         let window = gtk4::ApplicationWindow::new(app);
-        configure_window(&window, &opts.title, 960, 620);
+        let (win_w, win_h) = if opts.show_preview { (1080, 640) } else { (960, 620) };
+        configure_window(&window, &opts.title, win_w, win_h);
 
         let root_v = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
 

@@ -178,6 +178,33 @@ pub fn set_pill_variant(l: &gtk4::Label, text: &str, variant: PillVariant) {
     }
 }
 
+/// Build a wide, crisp monochrome slider paired with a right-aligned tabular value label.
+pub fn make_slider_control(
+    min: f64,
+    max: f64,
+    step: f64,
+    initial: f64,
+    initial_text: &str,
+) -> (gtk4::Box, gtk4::Scale, gtk4::Label) {
+    let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    h.set_valign(gtk4::Align::Center);
+
+    let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, min, max, step);
+    sc.set_draw_value(false);
+    sc.set_size_request(260, -1);
+    sc.set_valign(gtk4::Align::Center);
+    sc.set_value(initial.clamp(min, max));
+
+    let val_lbl = gtk4::Label::new(Some(initial_text));
+    val_lbl.add_css_class("sh-slider-val");
+    val_lbl.set_xalign(1.0);
+    val_lbl.set_valign(gtk4::Align::Center);
+
+    h.append(&sc);
+    h.append(&val_lbl);
+    (h, sc, val_lbl)
+}
+
 /// Build a monochrome squircle `gtk4::DropDown`.
 pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
     let dd = gtk4::DropDown::from_strings(items);
@@ -339,6 +366,19 @@ mod tests {
         assert_eq!(format_size(512), "512 B");
         assert_eq!(format_size(1536), "1.5 KiB");
         assert_eq!(format_size(2 * 1024 * 1024), "2.0 MiB");
+    }
+
+    #[test]
+    fn gtk4_theme_has_sleek_horizontal_scrollbars() {
+        let css = include_str!("../../../theme/gtk-4.0/gtk.css");
+        assert!(
+            css.contains("scrollbar.horizontal slider"),
+            "theme/gtk-4.0/gtk.css must style scrollbar.horizontal slider separately"
+        );
+        assert!(
+            css.contains("scrollbar.vertical slider"),
+            "theme/gtk-4.0/gtk.css must style scrollbar.vertical slider separately"
+        );
     }
 
     #[test]

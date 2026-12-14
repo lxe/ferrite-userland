@@ -1,6 +1,9 @@
 //! Display (wlr-randr + DDC/CI), Appearance (Icons + Wallpaper), and Fonts pages.
 
-use super::{append_row, make_dropdown, make_group, make_pill, make_status_banner, set_pill, show_banner, wrap_page};
+use super::{
+    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_slider,
+    make_status_banner, set_pill, show_banner, wrap_page,
+};
 use crate::ddc::{self, DdcMonitor};
 use crate::fonts::{self, FontSmoothingConfig};
 use crate::launcher;
@@ -25,6 +28,35 @@ const SCALE_CHOICES: &[(&str, &str)] = &[
     ("2.0", "200% (2.0×)"),
 ];
 
+/// Format monitor description concisely (omits verbose vendor boilerplate and raw EDID serials).
+fn clean_monitor_name(raw_model: &str, output_name: &str) -> String {
+    let trimmed = raw_model
+        .trim()
+        .trim_end_matches(&format!("({output_name})"))
+        .trim()
+        .replace("Samsung Electric Company ", "Samsung ");
+    // Drop a trailing all-uppercase/digit hardware serial token (e.g. "HNTY100046")
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    let clean = if tokens.len() >= 3 {
+        let last = tokens[tokens.len() - 1];
+        let looks_like_serial = last.len() >= 8
+            && last.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && last.chars().filter(|c| c.is_ascii_digit()).count() >= 4;
+        if looks_like_serial {
+            tokens[..tokens.len() - 1].join(" ")
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    if output_name.is_empty() || clean.contains(output_name) {
+        clean
+    } else {
+        format!("{clean}  ·  {output_name}")
+    }
+}
+
 pub fn build_display_page() -> gtk4::ScrolledWindow {
     let (scroll, body) = wrap_page(
         "Display",
@@ -36,9 +68,13 @@ pub fn build_display_page() -> gtk4::ScrolledWindow {
 
     // ---- Output & Scaling ----
     let (g_out, w_out) = make_group("Output & Scaling");
-    let out_lbl = gtk4::Label::new(Some(&format!("{} ({})", info.model, info.output_name)));
+    let display_model = clean_monitor_name(&info.model, &info.output_name);
+    let out_lbl = gtk4::Label::new(Some(&display_model));
     out_lbl.add_css_class("ferrite-cell-name");
-    append_row(&w_out, "Monitor", Some(&format!("Backend: {}", info.backend)), &out_lbl, false);
+    out_lbl.set_ellipsize(pango::EllipsizeMode::End);
+    out_lbl.set_max_width_chars(46);
+    let backend_pill = make_pill(&info.backend, "neutral");
+    append_row_with_badge(&w_out, "Monitor", None, &backend_pill, &out_lbl, false);
 
     let mode_ids: Vec<String> = info.modes.iter().map(|(id, _)| id.clone()).collect();
     let mode_labels: Vec<&str> = info.modes.iter().map(|(_, lbl)| lbl.as_str()).collect();
@@ -98,16 +134,7 @@ pub fn build_display_page() -> gtk4::ScrolledWindow {
     let (g_ddc, w_ddc) = make_group("Hardware Monitor Controls (DDC/CI)");
     let ddc_pill = make_pill("Scanning…", "info");
     let rescan_btn = gtk4::Button::with_label("Rescan");
-    let ddc_hdr_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    ddc_hdr_box.append(&ddc_pill);
-    ddc_hdr_box.append(&rescan_btn);
-    append_row(
-        &w_ddc,
-        "DDC/CI Bus",
-        Some("Direct I2C backlight, contrast, sharpness, and input source control."),
-        &ddc_hdr_box,
-        false,
-    );
+    append_row_with_badge(&w_ddc, "DDC/CI Bus", None, &ddc_pill, &rescan_btn, false);
 
     let ddc_bus = Rc::new(RefCell::new(String::new()));
     let ddc_name = Rc::new(RefCell::new(String::new()));
@@ -115,17 +142,8 @@ pub fn build_display_page() -> gtk4::ScrolledWindow {
     let suppress = Rc::new(Cell::new(true));
 
     let make_vcp_slider = |vcp: u8, label: &str, max_cell: Rc<Cell<u16>>| -> (gtk4::Scale, gtk4::Label) {
-        let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
-        sc.set_draw_value(false);
-        sc.set_size_request(190, -1);
+        let (h, sc, val_lbl) = make_slider(0.0, 100.0, 1.0, 0.0, "—");
         sc.set_sensitive(false);
-        let val_lbl = gtk4::Label::new(Some("—"));
-        val_lbl.add_css_class("ferrite-cell-muted");
-        val_lbl.set_size_request(40, -1);
-        val_lbl.set_xalign(1.0);
-        let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        h.append(&sc);
-        h.append(&val_lbl);
         append_row(&w_ddc, label, None, &h, true);
 
         let bus_c = ddc_bus.clone();

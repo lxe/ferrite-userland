@@ -2,8 +2,8 @@
 //! Time & Date (NTP + GeoIP + Timezone), Sensors (CPU/GPU/NVMe/Fans/Watts), and About.
 
 use super::{
-    append_row, make_dropdown, make_group, make_pill, make_status_banner, set_pill, show_banner,
-    wrap_page,
+    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_status_banner,
+    set_pill, show_banner, wrap_page,
 };
 use crate::netfs::{self, DiscoveredHost, MountEntry};
 use crate::network;
@@ -270,7 +270,6 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                             if m.mounted { "Mounted" } else { "Saved" },
                             if m.mounted { "ok" } else { "neutral" },
                         );
-                        acts.append(&pill);
                         if m.mounted {
                             let open_b = gtk4::Button::with_label("Open");
                             let mp = m.mount_point.clone();
@@ -322,7 +321,7 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                         } else {
                             m.label.clone()
                         };
-                        append_row(&mounts_box, &title, Some(&sub), &acts, true);
+                        append_row_with_badge(&mounts_box, &title, Some(&sub), &pill, &acts, true);
                     }
                 }
                 Ok(_) => {
@@ -381,10 +380,9 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
     let disc_btn = gtk4::Button::with_label("Discover");
     let add_btn = gtk4::Button::with_label("Add Printer…");
     add_btn.add_css_class("suggested-action");
-    top_btns.append(&daemon_pill);
     top_btns.append(&disc_btn);
     top_btns.append(&add_btn);
-    append_row(&w_top, "ferrite-printd", None, &top_btns, false);
+    append_row_with_badge(&w_top, "ferrite-printd", None, &daemon_pill, &top_btns, false);
     body.append(&g_top);
 
     let (g_pr, w_pr) = make_group("Configured Printers");
@@ -488,9 +486,7 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
             } else {
                 for (i, p) in snap.printers.into_iter().enumerate() {
                     let row_b = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-                    if p.is_default {
-                        row_b.append(&make_pill("Default", "info"));
-                    } else {
+                    if !p.is_default {
                         let def_b = gtk4::Button::with_label("Set Default");
                         let id = p.id.clone();
                         let ss = ss_poll.clone();
@@ -522,7 +518,12 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                         "{}  ·  {}  ·  {} ({} DPI)",
                         p.host, p.make_model, p.paper, p.dpi
                     );
-                    append_row(&printers_box, &p.display_name, Some(&sub), &row_b, i > 0);
+                    if p.is_default {
+                        let def_pill = make_pill("Default", "info");
+                        append_row_with_badge(&printers_box, &p.display_name, Some(&sub), &def_pill, &row_b, i > 0);
+                    } else {
+                        append_row(&printers_box, &p.display_name, Some(&sub), &row_b, i > 0);
+                    }
                 }
             }
 
@@ -535,15 +536,13 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
                 append_row(&jobs_box, "Queue Clear", None, &l, false);
             } else {
                 for (i, j) in snap.jobs.into_iter().enumerate() {
-                    let b = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-                    b.append(&make_pill(&j.state, "info"));
+                    let st_pill = make_pill(&j.state, "info");
                     let can = gtk4::Button::with_label("Cancel");
                     let jid = j.id;
                     let ss = ss_poll.clone();
                     can.connect_clicked(move |_| ss(Box::new(move || printd::cancel_job(jid))));
-                    b.append(&can);
                     let sub = format!("{}  ·  {} copies", j.printer_name, j.copies);
-                    append_row(&jobs_box, &j.title, Some(&sub), &b, i > 0);
+                    append_row_with_badge(&jobs_box, &j.title, Some(&sub), &st_pill, &can, i > 0);
                 }
             }
         }
@@ -728,13 +727,13 @@ pub fn build_time_page() -> gtk4::ScrolledWindow {
         });
     }
 
-    // Live 500ms clock updater
+    // Live 500ms clock updater (`format_local_now` returns `(date, time, tz)`)
     let update_clock = {
         let tl = time_lbl.clone();
         let dl = date_lbl.clone();
         let u24 = use24_sw.clone();
         move || {
-            let (t_str, d_str, tz_str) = time_ntp::format_local_now(u24.is_active());
+            let (d_str, t_str, tz_str) = time_ntp::format_local_now(u24.is_active());
             tl.set_text(&t_str);
             dl.set_text(&format!("{d_str}  ·  {tz_str}"));
         }
@@ -768,25 +767,92 @@ pub fn build_sensors_page() -> gtk4::ScrolledWindow {
     let mem_lbl = gtk4::Label::new(Some("—"));
     mem_lbl.add_css_class("fp-mono");
     let mem_bar = gtk4::ProgressBar::new();
-    mem_bar.set_size_request(150, -1);
+    mem_bar.set_size_request(200, -1);
+    mem_bar.set_valign(gtk4::Align::Center);
     let mem_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     mem_box.append(&mem_bar);
     mem_box.append(&mem_lbl);
 
+    let has_rapl = system::has_rapl_energy();
     append_row(&w_cpu, "CPU Package Temperature", None, &cpu_temp_lbl, false);
-    append_row(&w_cpu, "CPU Power Draw (RAPL)", None, &cpu_pwr_lbl, true);
+    if has_rapl {
+        append_row(&w_cpu, "CPU Power Draw (RAPL)", None, &cpu_pwr_lbl, true);
+    }
     append_row(&w_cpu, "CPU Clock", None, &cpu_freq_lbl, true);
     append_row(&w_cpu, "Memory Usage", None, &mem_box, true);
     body.append(&g_cpu);
+
+    // ---- Graphics (GPU) ----
+    let (g_gpu, w_gpu) = make_group("Graphics (GPU)");
+    let gpu_name_lbl = gtk4::Label::new(Some("Detecting…"));
+    gpu_name_lbl.add_css_class("ferrite-cell-name");
+    let gpu_temp_lbl = gtk4::Label::new(Some("—"));
+    gpu_temp_lbl.add_css_class("fp-mono");
+    let gpu_pwr_lbl = gtk4::Label::new(Some("—"));
+    gpu_pwr_lbl.add_css_class("fp-mono");
+    let gpu_vram_lbl = gtk4::Label::new(Some("—"));
+    gpu_vram_lbl.add_css_class("fp-mono");
+    let gpu_vram_bar = gtk4::ProgressBar::new();
+    gpu_vram_bar.set_size_request(200, -1);
+    gpu_vram_bar.set_valign(gtk4::Align::Center);
+    let gpu_vram_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    gpu_vram_box.append(&gpu_vram_bar);
+    gpu_vram_box.append(&gpu_vram_lbl);
+    append_row(&w_gpu, "GPU Model", None, &gpu_name_lbl, false);
+    append_row(&w_gpu, "GPU Temperature", None, &gpu_temp_lbl, true);
+    append_row(&w_gpu, "GPU Power Draw", None, &gpu_pwr_lbl, true);
+    append_row(&w_gpu, "VRAM Usage", None, &gpu_vram_box, true);
+    g_gpu.set_visible(false);
+    body.append(&g_gpu);
 
     let (g_extra, w_extra) = make_group("Storage, Board & Cooling");
     let extra_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     w_extra.append(&extra_box);
     body.append(&g_extra);
 
+    let gpu_slot: Arc<Mutex<Option<Option<system::GpuTelemetry>>>> = Arc::new(Mutex::new(None));
+    let gpu_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spawn_gpu_poll = {
+        let slot = gpu_slot.clone();
+        let busy = gpu_busy.clone();
+        move || {
+            if busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return;
+            }
+            let s = slot.clone();
+            let b = busy.clone();
+            thread::spawn(move || {
+                let res = system::read_gpu_telemetry();
+                if let Ok(mut g) = s.lock() {
+                    *g = Some(res);
+                }
+                b.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
+    };
+    spawn_gpu_poll();
+
     let rapl = Rc::new(RefCell::new(RaplTracker::new()));
-    let refresh = move || {
+    let refresh = Rc::new(move || {
         let snap = system::read_sensors(&mut rapl.borrow_mut());
+        if let Some(gpu_opt) = gpu_slot.lock().ok().and_then(|mut g| g.take()) {
+            if let Some(gpu) = gpu_opt {
+                g_gpu.set_visible(true);
+                gpu_name_lbl.set_text(&gpu.name);
+                if let Some(t) = gpu.temp_c {
+                    gpu_temp_lbl.set_text(&format!("{t:.1} °C"));
+                }
+                if let Some(w) = gpu.power_watts {
+                    gpu_pwr_lbl.set_text(&format!("{w:.1} W"));
+                }
+                if let (Some(used), Some(tot)) = (gpu.vram_used_mb, gpu.vram_total_mb) {
+                    let frac = if tot > 0.0 { (used / tot).clamp(0.0, 1.0) } else { 0.0 };
+                    gpu_vram_bar.set_fraction(frac);
+                    gpu_vram_lbl.set_text(&format!("{:.1} / {:.1} GiB", used / 1024.0, tot / 1024.0));
+                }
+            }
+        }
+        spawn_gpu_poll();
         if let Some(t) = snap.pkg_temp_c.or(snap.max_core_temp_c) {
             cpu_temp_lbl.set_text(&format!("{t:.1} °C"));
         } else {
@@ -794,8 +860,6 @@ pub fn build_sensors_page() -> gtk4::ScrolledWindow {
         }
         if let Some(w) = snap.cpu_watts {
             cpu_pwr_lbl.set_text(&format!("{w:.1} W"));
-        } else {
-            cpu_pwr_lbl.set_text("—");
         }
         if let Some(mhz) = snap.cpu_freq_mhz {
             cpu_freq_lbl.set_text(&format!("{:.2} GHz", mhz as f64 / 1000.0));
@@ -837,9 +901,14 @@ pub fn build_sensors_page() -> gtk4::ScrolledWindow {
             l.add_css_class("sh-row-sub");
             append_row(&extra_box, "Sensors", None, &l, false);
         }
-    };
+    });
 
     refresh();
+    // Fast initial tick at 200ms so GPU telemetry & RAPL wattage populate immediately on page open
+    let r_init = refresh.clone();
+    glib::timeout_add_local_once(Duration::from_millis(200), move || {
+        r_init();
+    });
     glib::timeout_add_local(Duration::from_secs(1), move || {
         refresh();
         glib::ControlFlow::Continue
@@ -864,7 +933,12 @@ pub fn build_about_page() -> gtk4::ScrolledWindow {
     let logo = gtk4::Image::from_icon_name("ferrite-os");
     logo.set_pixel_size(48);
     let hcol = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
-    let htitle = gtk4::Label::new(Some(&snap.os_name));
+    let htitle_txt = if snap.os_name.trim().eq_ignore_ascii_case("ferrite") {
+        "Ferrite OS".to_string()
+    } else {
+        snap.os_name.clone()
+    };
+    let htitle = gtk4::Label::new(Some(&htitle_txt));
     htitle.add_css_class("sh-page-title");
     htitle.set_halign(gtk4::Align::Start);
     let hsub = gtk4::Label::new(Some("Rust x86-64 Kernel · Wayland (labwc) · Native GTK4 Desktop"));
@@ -878,21 +952,55 @@ pub fn build_about_page() -> gtk4::ScrolledWindow {
     body.append(&hero);
 
     let (g_sys, w_sys) = make_group("System Details");
-    ferrite_ui::append_well_kv(&w_sys, "Kernel", &snap.kernel_ver, false);
-    ferrite_ui::append_well_kv(
+    let kv = |well: &gtk4::Box, k: &str, v: &str, mono: bool, sep: bool| {
+        let lbl = gtk4::Label::new(Some(v));
+        lbl.add_css_class(if mono { "fp-mono" } else { "ferrite-cell-name" });
+        lbl.set_selectable(true);
+        lbl.set_ellipsize(pango::EllipsizeMode::End);
+        append_row(well, k, None, &lbl, sep);
+    };
+    kv(&w_sys, "Kernel", &snap.kernel_ver, true, false);
+    kv(
         &w_sys,
         "Processor",
         &format!("{} ({} threads)", snap.cpu_model, snap.cpu_cores),
+        false,
         true,
     );
-    ferrite_ui::append_well_kv(
-        &w_sys,
-        "Memory",
-        &format!("{:.1} GiB", snap.mem_total_gb),
-        true,
-    );
-    ferrite_ui::append_well_kv(&w_sys, "Uptime", &snap.uptime_str, true);
-    ferrite_ui::append_well_kv(&w_sys, "Desktop Toolkit", "GTK4 (Native Rust / GskGpuRenderer)", true);
+    let gpu_about_lbl = gtk4::Label::new(Some("Detecting…"));
+    gpu_about_lbl.add_css_class("ferrite-cell-name");
+    gpu_about_lbl.set_selectable(true);
+    gpu_about_lbl.set_ellipsize(pango::EllipsizeMode::End);
+    append_row(&w_sys, "Graphics", None, &gpu_about_lbl, true);
+    {
+        let slot: Arc<Mutex<Option<Option<system::GpuTelemetry>>>> = Arc::new(Mutex::new(None));
+        let s_t = slot.clone();
+        thread::spawn(move || {
+            let res = system::read_gpu_telemetry();
+            if let Ok(mut g) = s_t.lock() {
+                *g = Some(res);
+            }
+        });
+        let lbl = gpu_about_lbl.clone();
+        glib::timeout_add_local(Duration::from_millis(80), move || {
+            if let Some(res) = slot.lock().ok().and_then(|mut g| g.take()) {
+                if let Some(gpu) = res {
+                    if let Some(tot) = gpu.vram_total_mb {
+                        lbl.set_text(&format!("{} ({:.0} GiB)", gpu.name, tot / 1024.0));
+                    } else {
+                        lbl.set_text(&gpu.name);
+                    }
+                } else {
+                    lbl.set_text("Integrated / DRM");
+                }
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    kv(&w_sys, "Memory", &format!("{:.1} GiB", snap.mem_total_gb), true, true);
+    kv(&w_sys, "Uptime", &snap.uptime_str, true, true);
+    kv(&w_sys, "Desktop Toolkit", "GTK4 · Native Rust", false, true);
     body.append(&g_sys);
 
     scroll

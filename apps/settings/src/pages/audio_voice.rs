@@ -65,6 +65,7 @@ pub fn build_sound_page() -> gtk4::ScrolledWindow {
 
     // Master volume + mute
     let vol_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    vol_box.set_valign(gtk4::Align::Center);
     let mute_btn = gtk4::ToggleButton::new();
     mute_btn.set_icon_name(if vol_state.get().muted {
         "ferrite-sound-muted-symbolic"
@@ -73,17 +74,19 @@ pub fn build_sound_page() -> gtk4::ScrolledWindow {
     });
     mute_btn.add_css_class("flat");
     mute_btn.add_css_class("ferrite-tool-btn");
+    mute_btn.set_valign(gtk4::Align::Center);
     mute_btn.set_active(vol_state.get().muted);
 
     let vol_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
     vol_scale.set_draw_value(false);
-    vol_scale.set_size_request(185, -1);
+    vol_scale.set_size_request(260, -1);
+    vol_scale.set_valign(gtk4::Align::Center);
     vol_scale.set_value(vol_state.get().pct as f64);
 
     let vol_lbl = gtk4::Label::new(Some(&format!("{}%", vol_state.get().pct)));
-    vol_lbl.add_css_class("ferrite-cell-muted");
-    vol_lbl.set_size_request(38, -1);
+    vol_lbl.add_css_class("sh-slider-val");
     vol_lbl.set_xalign(1.0);
+    vol_lbl.set_valign(gtk4::Align::Center);
 
     vol_box.append(&mute_btn);
     vol_box.append(&vol_scale);
@@ -209,15 +212,17 @@ pub fn build_sound_page() -> gtk4::ScrolledWindow {
         mic_vol.get().muted,
         mic_vol.get().available,
     )));
-    let mic_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let mic_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    mic_box.set_valign(gtk4::Align::Center);
     let mic_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
     mic_scale.set_draw_value(false);
-    mic_scale.set_size_request(185, -1);
+    mic_scale.set_size_request(260, -1);
+    mic_scale.set_valign(gtk4::Align::Center);
     mic_scale.set_value(mic_vol.get().pct as f64);
     let mic_lbl = gtk4::Label::new(Some(&format!("{}%", mic_vol.get().pct)));
-    mic_lbl.add_css_class("ferrite-cell-muted");
-    mic_lbl.set_size_request(38, -1);
+    mic_lbl.add_css_class("sh-slider-val");
     mic_lbl.set_xalign(1.0);
+    mic_lbl.set_valign(gtk4::Align::Center);
     mic_box.append(&mic_scale);
     mic_box.append(&mic_lbl);
     append_row(&w_in, "Input Gain", None, &mic_box, true);
@@ -248,7 +253,7 @@ pub fn build_sound_page() -> gtk4::ScrolledWindow {
     let mon_status = Arc::new(Mutex::new(String::from("Idle")));
 
     let meter = gtk4::ProgressBar::new();
-    meter.set_size_request(190, -1);
+    meter.set_size_request(220, -1);
     meter.set_valign(gtk4::Align::Center);
     let mon_sw = gtk4::Switch::new();
     let hear_sw = gtk4::Switch::new();
@@ -461,8 +466,11 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
 
     let chord_lbl = gtk4::Label::new(Some(&yapyap::format_chord_human(&chord_rc.borrow())));
     chord_lbl.add_css_class("sh-keycap");
+    chord_lbl.set_valign(gtk4::Align::Center);
     let rec_btn = gtk4::Button::with_label("Record Hotkey");
+    rec_btn.set_valign(gtk4::Align::Center);
     let hk_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    hk_box.set_valign(gtk4::Align::Center);
     hk_box.append(&chord_lbl);
     hk_box.append(&rec_btn);
     append_row(
@@ -555,7 +563,7 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
             } else {
                 ""
             };
-            format!("{} ({}){inst}", m.label, m.size_label)
+            format!("{}{inst}", m.label)
         })
         .collect();
     let model_strs: Vec<&str> = model_labels.iter().map(|s| s.as_str()).collect();
