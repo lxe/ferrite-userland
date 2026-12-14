@@ -746,6 +746,18 @@ paned.ferrite-split > separator {
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes ferrite-skeleton-pulse {
+  0%   { opacity: 0.45; }
+  50%  { opacity: 0.90; }
+  100% { opacity: 0.45; }
+}
+
+.ferrite-skeleton {
+  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.11);
+  animation: ferrite-skeleton-pulse 1.2s ease-in-out infinite;
+}
+
 .ferrite-statusbar {
   min-height: 28px;
   padding: 4px 14px;

@@ -137,6 +137,12 @@ fn submit_preview_job(job: PreviewJob) {
     }
 }
 
+enum ImgDimsState {
+    None,
+    Loading,
+    Ready(i32, i32),
+}
+
 fn apply_hidden_class(widget: &impl IsA<gtk4::Widget>, is_hidden: bool) {
     if is_hidden {
         widget.add_css_class("ferrite-hidden-item");
@@ -939,13 +945,56 @@ impl FilePane {
         self.preview_stats_well.append(&row);
     }
 
-    fn populate_item_stats(&self, item: &FileItem, img_dims: Option<(i32, i32)>) {
+    fn populate_item_stats(
+        &self,
+        item: &FileItem,
+        img_dims: ImgDimsState,
+    ) -> Option<(gtk4::Stack, gtk4::Label)> {
         self.clear_preview_stats();
         let path = item.path();
         self.push_stat_row("Kind", &item.mime_desc(), false);
-        if let Some((w, h)) = img_dims {
-            self.push_stat_row("Dimensions", &format!("{w} × {h}"), true);
-        }
+
+        let dim_slot = match img_dims {
+            ImgDimsState::None => None,
+            ImgDimsState::Ready(w, h) => {
+                self.push_stat_row("Dimensions", &format!("{w} × {h}"), true);
+                None
+            }
+            ImgDimsState::Loading => {
+                let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                row.add_css_class("ferrite-preview-stat-row");
+                row.add_css_class("sh-well-row-sep");
+                let k = gtk4::Label::new(Some("Dimensions"));
+                k.add_css_class("ferrite-preview-stat-key");
+                k.set_halign(gtk4::Align::Start);
+
+                let vstack = gtk4::Stack::new();
+                vstack.set_halign(gtk4::Align::End);
+                vstack.set_valign(gtk4::Align::Center);
+                vstack.set_hexpand(true);
+
+                let skel = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+                skel.add_css_class("ferrite-skeleton");
+                skel.set_size_request(76, 13);
+                skel.set_halign(gtk4::Align::End);
+                skel.set_valign(gtk4::Align::Center);
+
+                let val_lbl = gtk4::Label::new(Some("—"));
+                val_lbl.add_css_class("ferrite-preview-stat-val");
+                val_lbl.set_halign(gtk4::Align::End);
+                val_lbl.set_valign(gtk4::Align::Center);
+
+                vstack.add_named(&skel, Some("skel"));
+                vstack.add_named(&val_lbl, Some("val"));
+                vstack.set_visible_child_name("skel");
+
+                row.append(&k);
+                row.append(&vstack);
+                self.preview_stats_well.append(&row);
+                Some((vstack, val_lbl))
+            }
+        };
+
         if item.is_dir() {
             let count = fs::read_dir(&path)
                 .map(|rd| rd.count())
@@ -970,6 +1019,7 @@ impl FilePane {
             }
         }
         self.preview_stats_well.set_visible(true);
+        dim_slot
     }
 
     fn update_preview(&self) {
@@ -1025,14 +1075,14 @@ impl FilePane {
             if let Some(cached) = self.preview_cache.borrow().get(&key) {
                 self.preview_picture.set_paintable(Some(&cached.texture));
                 self.preview_visual_stack.set_visible_child_name("image");
-                self.populate_item_stats(item, Some((cached.orig_w, cached.orig_h)));
+                self.populate_item_stats(item, ImgDimsState::Ready(cached.orig_w, cached.orig_h));
                 return;
             }
 
-            // Show immediate non-blocking stats + loading state while worker decodes off-thread
+            // Show immediate non-blocking stats with an in-place Dimensions skeleton (zero layout shift)
             self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
             self.preview_visual_stack.set_visible_child_name("loading");
-            self.populate_item_stats(item, None);
+            let dim_slot = self.populate_item_stats(item, ImgDimsState::Loading);
 
             let result_slot: Arc<Mutex<Option<Option<DecodedPreview>>>> =
                 Arc::new(Mutex::new(None));
@@ -1049,7 +1099,6 @@ impl FilePane {
             let pic = self.preview_picture.clone();
             let picon = self.preview_icon.clone();
             let vstack = self.preview_visual_stack.clone();
-            let stats_well = self.preview_stats_well.clone();
             let cache_rc = self.preview_cache.clone();
             let order_rc = self.preview_cache_order.clone();
             let item_clone = item.clone();
@@ -1072,6 +1121,10 @@ impl FilePane {
                         picon.set_icon_name(Some(&iname));
                     }
                     vstack.set_visible_child_name("icon");
+                    if let Some((ref ds, ref dl)) = dim_slot {
+                        dl.set_text("—");
+                        ds.set_visible_child_name("val");
+                    }
                     return glib::ControlFlow::Break;
                 };
                 let fmt = if dec.has_alpha {
@@ -1084,23 +1137,10 @@ impl FilePane {
                 pic.set_paintable(Some(&tex));
                 vstack.set_visible_child_name("image");
 
-                // Insert Dimensions row right after Kind in the stats well
-                let dim_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-                dim_row.add_css_class("ferrite-preview-stat-row");
-                dim_row.add_css_class("sh-well-row-sep");
-                let k = gtk4::Label::new(Some("Dimensions"));
-                k.add_css_class("ferrite-preview-stat-key");
-                k.set_halign(gtk4::Align::Start);
-                let v = gtk4::Label::new(Some(&format!("{} × {}", dec.orig_w, dec.orig_h)));
-                v.add_css_class("ferrite-preview-stat-val");
-                v.set_halign(gtk4::Align::End);
-                v.set_hexpand(true);
-                dim_row.append(&k);
-                dim_row.append(&v);
-                if let Some(first) = stats_well.first_child() {
-                    stats_well.insert_child_after(&dim_row, Some(&first));
-                } else {
-                    stats_well.append(&dim_row);
+                // Swap skeleton in-place to actual dimensions without shifting rows
+                if let Some((ref ds, ref dl)) = dim_slot {
+                    dl.set_text(&format!("{} × {}", dec.orig_w, dec.orig_h));
+                    ds.set_visible_child_name("val");
                 }
 
                 // Store in bounded LRU cache
@@ -1125,7 +1165,6 @@ impl FilePane {
                         orig_h: dec.orig_h,
                     },
                 );
-                let _ = item_clone;
                 glib::ControlFlow::Break
             });
             return;
@@ -1140,7 +1179,7 @@ impl FilePane {
             self.preview_icon.set_icon_name(Some(&iname));
         }
         self.preview_visual_stack.set_visible_child_name("icon");
-        self.populate_item_stats(item, None);
+        self.populate_item_stats(item, ImgDimsState::None);
     }
 }
 
