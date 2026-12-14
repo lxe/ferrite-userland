@@ -461,68 +461,22 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     // ---- Hotkey & Behavior ----
     let (g_hk, w_hk) = make_group("Hotkey & Output");
     let chord_rc = Rc::new(RefCell::new(cfg.borrow().hotkey_chord.clone()));
-    let recording_chord = Rc::new(Cell::new(false));
-    let captured_keys: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-
-    let chord_lbl = gtk4::Label::new(Some(&yapyap::format_chord_human(&chord_rc.borrow())));
-    chord_lbl.add_css_class("sh-keycap");
-    chord_lbl.set_valign(gtk4::Align::Center);
-    let rec_btn = gtk4::Button::with_label("Record Hotkey");
-    rec_btn.set_valign(gtk4::Align::Center);
-    let hk_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-    hk_box.set_valign(gtk4::Align::Center);
-    hk_box.append(&chord_lbl);
-    hk_box.append(&rec_btn);
+    let ch_on_change = chord_rc.clone();
+    let hotkey_btn = ferrite_ui::components::FerHotkeyButton::new(
+        chord_rc.borrow().clone(),
+        |kc| yapyap::evdev_key_from_xkb_keycode(kc).map(String::from),
+        |keys| yapyap::format_chord_human(keys),
+        move |keys| {
+            *ch_on_change.borrow_mut() = keys.to_vec();
+        },
+    );
     append_row(
         &w_hk,
         "Push-to-Talk Chord",
-        Some("Click Record, hold your desired key combination, then click Done."),
-        &hk_box,
+        Some("Click to record a new key combination (Esc to cancel)."),
+        &hotkey_btn.button,
         false,
     );
-
-    {
-        let rec_f = recording_chord.clone();
-        let cap_k = captured_keys.clone();
-        let ch_r = chord_rc.clone();
-        let ch_l = chord_lbl.clone();
-        rec_btn.connect_clicked(move |b| {
-            if !rec_f.get() {
-                rec_f.set(true);
-                cap_k.borrow_mut().clear();
-                b.set_label("Press keys… (Done)");
-                ch_l.set_text("Waiting…");
-            } else {
-                rec_f.set(false);
-                b.set_label("Record Hotkey");
-                let cap = cap_k.borrow().clone();
-                if !cap.is_empty() {
-                    *ch_r.borrow_mut() = cap;
-                }
-                ch_l.set_text(&yapyap::format_chord_human(&ch_r.borrow()));
-            }
-        });
-
-        let key_ctl = gtk4::EventControllerKey::new();
-        let rec_k = recording_chord.clone();
-        let cap_k2 = captured_keys.clone();
-        let ch_l2 = chord_lbl.clone();
-        key_ctl.connect_key_pressed(move |_, _, keycode, _| {
-            if !rec_k.get() {
-                return glib::Propagation::Proceed;
-            }
-            if let Some(ev_name) = yapyap::evdev_key_from_xkb_keycode(keycode as u16) {
-                let mut v = cap_k2.borrow_mut();
-                if !v.iter().any(|k| k == ev_name) {
-                    v.push(ev_name.to_string());
-                }
-                ch_l2.set_text(&yapyap::format_chord_human(&v));
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        rec_btn.add_controller(key_ctl);
-    }
 
     let out_modes = ["type", "clipboard", "both"];
     let cur_om = out_modes

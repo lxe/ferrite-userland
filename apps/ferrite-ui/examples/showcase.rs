@@ -4,7 +4,7 @@
 
 use ferrite_ui::components::{
     append_setting_row, make_dropdown, make_menu_row, make_pill, make_section_group,
-    FerResizableShell, FerSearchPill, FerToggleMenuItem, PillVariant,
+    FerHotkeyButton, FerResizableShell, FerSearchPill, FerToggleMenuItem, PillVariant,
 };
 use ferrite_ui::{configure_window, init_ferrite_env, init_ferrite_theme, make_close_button, make_tool_button};
 use gtk4::gio;
@@ -151,6 +151,21 @@ fn main() {
                 }
             });
         }
+
+        let hk = FerHotkeyButton::new(
+            vec!["Left Ctrl".into(), "Left Alt".into()],
+            |kc| Some(format!("Key {kc}")),
+            |ks| ks.join(" + "),
+            |_| {},
+        );
+        append_setting_row(
+            &w1,
+            "Push-to-Talk Hotkey",
+            Some("Click the recessed monospace keycap to record a new chord."),
+            None,
+            &hk.button,
+            true,
+        );
 
         let btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let b_sec = gtk4::Button::with_label("Cancel");

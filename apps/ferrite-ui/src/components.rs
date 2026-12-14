@@ -5,7 +5,7 @@
 //! theme/component verification tests and an interactive showcase example.
 
 use gtk4::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Semantic pill color variant.
@@ -203,6 +203,215 @@ pub fn make_slider_control(
     h.append(&sc);
     h.append(&val_lbl);
     (h, sc, val_lbl)
+}
+
+/// Unified recessed-keycap hotkey recorder button.
+///
+/// Displays the current shortcut chord in monospace inside a tactile keycap button
+/// matching static shortcut badges. Clicking enters live recording mode (rose ring +
+/// recording dot); holding a chord and releasing commits automatically, clicking again
+/// commits/cancels, and pressing `Esc` restores the previous chord.
+pub struct FerHotkeyButton {
+    pub button: gtk4::Button,
+    label: gtk4::Label,
+    keys: Rc<RefCell<Vec<String>>>,
+    recording: Rc<Cell<bool>>,
+    format_keys: Rc<dyn Fn(&[String]) -> String>,
+}
+
+impl FerHotkeyButton {
+    pub fn new<FMap, FFmt, FChange>(
+        initial_keys: Vec<String>,
+        map_keycode: FMap,
+        format_keys: FFmt,
+        on_change: FChange,
+    ) -> Self
+    where
+        FMap: Fn(u16) -> Option<String> + 'static,
+        FFmt: Fn(&[String]) -> String + 'static,
+        FChange: Fn(&[String]) + 'static,
+    {
+        let format_rc: Rc<dyn Fn(&[String]) -> String> = Rc::new(format_keys);
+        let map_rc: Rc<dyn Fn(u16) -> Option<String>> = Rc::new(map_keycode);
+        let change_rc: Rc<dyn Fn(&[String])> = Rc::new(on_change);
+
+        let keys = Rc::new(RefCell::new(initial_keys));
+        let recording = Rc::new(Cell::new(false));
+        let captured: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let held: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+
+        let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 7);
+        content.set_halign(gtk4::Align::Center);
+        content.set_valign(gtk4::Align::Center);
+
+        let dot = gtk4::Label::new(Some("●"));
+        dot.add_css_class("ferrite-hotkey-dot");
+        dot.set_valign(gtk4::Align::Center);
+        dot.set_visible(false);
+
+        let label = gtk4::Label::new(Some(&format_rc(&keys.borrow())));
+        label.add_css_class("ferrite-hotkey-label");
+        label.set_valign(gtk4::Align::Center);
+
+        content.append(&dot);
+        content.append(&label);
+
+        let button = gtk4::Button::new();
+        button.add_css_class("ferrite-hotkey-btn");
+        button.set_valign(gtk4::Align::Center);
+        button.set_tooltip_text(Some("Click to record hotkey"));
+        button.set_child(Some(&content));
+
+        let finish_recording = {
+            let button = button.clone();
+            let label = label.clone();
+            let dot = dot.clone();
+            let keys = keys.clone();
+            let recording = recording.clone();
+            let captured = captured.clone();
+            let held = held.clone();
+            let format_rc = format_rc.clone();
+            let change_rc = change_rc.clone();
+            Rc::new(move |commit: bool| {
+                if !recording.replace(false) {
+                    return;
+                }
+                button.remove_css_class("recording");
+                dot.set_visible(false);
+                held.borrow_mut().clear();
+                let cap = captured.borrow().clone();
+                captured.borrow_mut().clear();
+                if commit && !cap.is_empty() {
+                    *keys.borrow_mut() = cap;
+                    let k = keys.borrow().clone();
+                    change_rc(&k);
+                }
+                label.remove_css_class("placeholder");
+                label.set_text(&format_rc(&keys.borrow()));
+            })
+        };
+
+        // Click toggles recording mode
+        {
+            let recording = recording.clone();
+            let captured = captured.clone();
+            let held = held.clone();
+            let label = label.clone();
+            let dot = dot.clone();
+            let finish = finish_recording.clone();
+            button.connect_clicked(move |b| {
+                if !recording.get() {
+                    recording.set(true);
+                    captured.borrow_mut().clear();
+                    held.borrow_mut().clear();
+                    b.add_css_class("recording");
+                    dot.set_visible(true);
+                    label.add_css_class("placeholder");
+                    label.set_text("Press keys…");
+                    b.grab_focus();
+                } else {
+                    finish(true);
+                }
+            });
+        }
+
+        // Capture-phase keyboard listener so modifiers, Space, Tab, and Esc are captured cleanly
+        {
+            let key_ctl = gtk4::EventControllerKey::new();
+            key_ctl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+
+            let rec_p = recording.clone();
+            let cap_p = captured.clone();
+            let held_p = held.clone();
+            let lbl_p = label.clone();
+            let map_p = map_rc.clone();
+            let fmt_p = format_rc.clone();
+            let fin_p = finish_recording.clone();
+            key_ctl.connect_key_pressed(move |_, key, keycode, _| {
+                if !rec_p.get() {
+                    return gtk4::glib::Propagation::Proceed;
+                }
+                if key == gtk4::gdk::Key::Escape && cap_p.borrow().is_empty() {
+                    fin_p(false);
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if let Some(ev_name) = map_p(keycode as u16) {
+                    {
+                        let mut c = cap_p.borrow_mut();
+                        if !c.iter().any(|k| k == &ev_name) {
+                            c.push(ev_name.clone());
+                        }
+                    }
+                    {
+                        let mut h = held_p.borrow_mut();
+                        if !h.iter().any(|k| k == &ev_name) {
+                            h.push(ev_name);
+                        }
+                    }
+                    lbl_p.remove_css_class("placeholder");
+                    lbl_p.set_text(&fmt_p(&cap_p.borrow()));
+                    return gtk4::glib::Propagation::Stop;
+                }
+                gtk4::glib::Propagation::Stop
+            });
+
+            let rec_r = recording.clone();
+            let cap_r = captured.clone();
+            let held_r = held.clone();
+            let map_r = map_rc.clone();
+            let fin_r = finish_recording.clone();
+            key_ctl.connect_key_released(move |_, _, keycode, _| {
+                if !rec_r.get() {
+                    return;
+                }
+                if let Some(ev_name) = map_r(keycode as u16) {
+                    held_r.borrow_mut().retain(|k| k != &ev_name);
+                    if held_r.borrow().is_empty() && !cap_r.borrow().is_empty() {
+                        fin_r(true);
+                    }
+                }
+            });
+
+            button.add_controller(key_ctl);
+        }
+
+        // Exit recording cleanly if focus leaves the button
+        {
+            let rec_f = recording.clone();
+            let fin_f = finish_recording.clone();
+            button.connect_has_focus_notify(move |b| {
+                if rec_f.get() && !b.has_focus() {
+                    fin_f(true);
+                }
+            });
+        }
+
+        Self {
+            button,
+            label,
+            keys,
+            recording,
+            format_keys: format_rc,
+        }
+    }
+
+    /// Programmatically update the displayed chord (e.g. reset to default).
+    pub fn set_keys(&self, keys: Vec<String>) {
+        *self.keys.borrow_mut() = keys;
+        if !self.recording.get() {
+            let txt = (self.format_keys)(&self.keys.borrow());
+            self.label.remove_css_class("placeholder");
+            self.label.set_text(&txt);
+        }
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.keys.borrow().clone()
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.get()
+    }
 }
 
 /// Build a monochrome squircle `gtk4::DropDown` with right-aligned checkmarks in its popover.
@@ -434,6 +643,7 @@ mod tests {
         assert!(FERRITE_GTK4_CSS.contains("paned.ferrite-shell-paned"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-preview-frame"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-rail-sub-right"));
+        assert!(FERRITE_GTK4_CSS.contains("button.ferrite-hotkey-btn"));
     }
 
     #[test]
@@ -494,6 +704,21 @@ mod tests {
         mi.button.emit_clicked();
         assert!(mi.is_active());
         assert!(toggled.get());
+
+        let hk = FerHotkeyButton::new(
+            vec!["KEY_LEFTCTRL".into(), "KEY_LEFTALT".into()],
+            |kc| Some(format!("KEY_{kc}")),
+            |ks| ks.join(" + "),
+            |_| {},
+        );
+        assert!(hk.button.has_css_class("ferrite-hotkey-btn"));
+        assert!(!hk.is_recording());
+        hk.button.emit_clicked();
+        assert!(hk.is_recording());
+        assert!(hk.button.has_css_class("recording"));
+        hk.button.emit_clicked();
+        assert!(!hk.is_recording());
+        assert!(!hk.button.has_css_class("recording"));
 
         let left = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         let right = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
