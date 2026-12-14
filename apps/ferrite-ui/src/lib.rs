@@ -1,6 +1,7 @@
 //! Shared GTK4 UI foundation for Ferrite OS desktop applications (`ferrite-files`,
 //! `ferrite-picker`, `ferrite-settings`).
 
+pub mod components;
 pub mod file_item;
 pub mod file_pane;
 pub mod file_ops;
@@ -94,6 +95,7 @@ pub fn make_tool_button(icon_name: &str, tooltip: &str) -> gtk4::Button {
     btn.add_css_class("flat");
     btn.add_css_class("ferrite-tool-btn");
     btn.set_tooltip_text(Some(tooltip));
+    btn.set_valign(gtk4::Align::Center);
     btn.set_focusable(false);
     btn
 }
@@ -103,6 +105,7 @@ pub fn make_close_button() -> gtk4::Button {
     let btn = gtk4::Button::from_icon_name("window-close-symbolic");
     btn.add_css_class("ferrite-close-btn");
     btn.set_tooltip_text(Some("Close"));
+    btn.set_valign(gtk4::Align::Center);
     btn.set_focusable(false);
     btn
 }

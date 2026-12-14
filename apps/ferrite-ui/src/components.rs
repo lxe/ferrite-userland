@@ -1,0 +1,412 @@
+//! Shared Ferrite GTK4 visual component library (`ferrite-ui::components`).
+//!
+//! Provides consistent, monochrome Obsidian + Porcelain components shared across
+//! `ferrite-files`, `ferrite-picker`, and `ferrite-settings`, along with automated
+//! theme/component verification tests and an interactive showcase example.
+
+use gtk4::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Semantic pill color variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillVariant {
+    Neutral,
+    Ok,
+    Info,
+    Warn,
+    Err,
+}
+
+impl PillVariant {
+    pub fn from_str_name(s: &str) -> Self {
+        match s {
+            "ok" | "success" => Self::Ok,
+            "info" => Self::Info,
+            "warn" | "warning" => Self::Warn,
+            "err" | "error" | "danger" => Self::Err,
+            _ => Self::Neutral,
+        }
+    }
+}
+
+/// Resizable two-pane application shell (`sidebar | content`) using `gtk4::Paned`.
+pub struct FerResizableShell {
+    pub paned: gtk4::Paned,
+}
+
+impl FerResizableShell {
+    pub fn new(
+        sidebar: &impl IsA<gtk4::Widget>,
+        content: &impl IsA<gtk4::Widget>,
+        default_sidebar_width: i32,
+        min_sidebar_width: i32,
+    ) -> Self {
+        sidebar.set_size_request(min_sidebar_width, -1);
+        let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+        paned.add_css_class("ferrite-shell-paned");
+        paned.set_hexpand(true);
+        paned.set_vexpand(true);
+        paned.set_start_child(Some(sidebar));
+        paned.set_end_child(Some(content));
+        paned.set_position(default_sidebar_width);
+        paned.set_resize_start_child(false);
+        paned.set_resize_end_child(true);
+        paned.set_shrink_start_child(false);
+        paned.set_shrink_end_child(false);
+        Self { paned }
+    }
+}
+
+/// Recessed search pill (`[🔍] [entry] [keycap]`) used in Ferrite Settings & dialogs.
+pub struct FerSearchPill {
+    pub root: gtk4::Box,
+    pub entry: gtk4::Entry,
+}
+
+impl FerSearchPill {
+    pub fn new(placeholder: &str, shortcut_hint: Option<&str>) -> Self {
+        let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        root.add_css_class("ferrite-search-pill");
+        root.set_valign(gtk4::Align::Center);
+
+        let ico = gtk4::Image::from_icon_name("ferrite-search-symbolic");
+        ico.set_pixel_size(14);
+        ico.set_valign(gtk4::Align::Center);
+
+        let entry = gtk4::Entry::new();
+        entry.set_placeholder_text(Some(placeholder));
+        entry.set_hexpand(true);
+        entry.set_valign(gtk4::Align::Center);
+
+        root.append(&ico);
+        root.append(&entry);
+
+        if let Some(hint) = shortcut_hint {
+            let cap = gtk4::Label::new(Some(hint));
+            cap.add_css_class("ferrite-keycap");
+            cap.set_valign(gtk4::Align::Center);
+            root.append(&cap);
+        }
+
+        Self { root, entry }
+    }
+}
+
+/// Titled section + recessed `.sh-well` card container.
+pub fn make_section_group(title: &str) -> (gtk4::Box, gtk4::Box) {
+    let outer = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    let lbl = gtk4::Label::new(Some(title));
+    lbl.add_css_class("sh-section-title");
+    lbl.set_halign(gtk4::Align::Start);
+    lbl.set_margin_start(2);
+    outer.append(&lbl);
+
+    let well = crate::make_well();
+    outer.append(&well);
+    (outer, well)
+}
+
+/// Append a standard horizontal setting row inside a `.sh-well` card.
+/// If `title_badge` is provided, it is placed inline directly to the right of the row title.
+pub fn append_setting_row(
+    well: &gtk4::Box,
+    title: &str,
+    subtitle: Option<&str>,
+    title_badge: Option<&gtk4::Widget>,
+    control: &impl IsA<gtk4::Widget>,
+    sep: bool,
+) -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
+    row.add_css_class("sh-well-row");
+    if sep {
+        row.add_css_class("sh-well-row-sep");
+    }
+
+    let left = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    left.set_hexpand(true);
+    left.set_valign(gtk4::Align::Center);
+
+    let title_line = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    title_line.set_halign(gtk4::Align::Start);
+    let tl = gtk4::Label::new(Some(title));
+    tl.add_css_class("sh-row-title");
+    tl.set_halign(gtk4::Align::Start);
+    title_line.append(&tl);
+    if let Some(badge) = title_badge {
+        badge.set_valign(gtk4::Align::Center);
+        title_line.append(badge);
+    }
+    left.append(&title_line);
+
+    if let Some(sub) = subtitle {
+        let sl = gtk4::Label::new(Some(sub));
+        sl.add_css_class("sh-row-sub");
+        sl.set_halign(gtk4::Align::Start);
+        sl.set_wrap(true);
+        left.append(&sl);
+    }
+
+    control.set_valign(gtk4::Align::Center);
+    row.append(&left);
+    row.append(control);
+    well.append(&row);
+    row
+}
+
+/// Build a semantic pill badge (`.sh-pill`).
+pub fn make_pill(text: &str, variant: PillVariant) -> gtk4::Label {
+    let l = gtk4::Label::new(Some(text));
+    l.add_css_class("sh-pill");
+    set_pill_variant(&l, text, variant);
+    l.set_valign(gtk4::Align::Center);
+    l
+}
+
+/// Update an existing `.sh-pill` label's text and semantic variant.
+pub fn set_pill_variant(l: &gtk4::Label, text: &str, variant: PillVariant) {
+    l.set_text(text);
+    for cls in ["sh-pill-ok", "sh-pill-info", "sh-pill-warn", "sh-pill-err"] {
+        l.remove_css_class(cls);
+    }
+    match variant {
+        PillVariant::Ok => l.add_css_class("sh-pill-ok"),
+        PillVariant::Info => l.add_css_class("sh-pill-info"),
+        PillVariant::Warn => l.add_css_class("sh-pill-warn"),
+        PillVariant::Err => l.add_css_class("sh-pill-err"),
+        PillVariant::Neutral => {}
+    }
+}
+
+/// Build a monochrome squircle `gtk4::DropDown`.
+pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
+    let dd = gtk4::DropDown::from_strings(items);
+    if !items.is_empty() {
+        dd.set_selected(active.min((items.len() - 1) as u32));
+    }
+    dd
+}
+
+/// Inline status feedback label (`ok` jade / `err` rose).
+pub fn make_status_banner() -> gtk4::Label {
+    let l = gtk4::Label::new(None);
+    l.add_css_class("sh-row-sub");
+    l.set_halign(gtk4::Align::Start);
+    l.set_visible(false);
+    l
+}
+
+pub fn show_status_banner(lbl: &gtk4::Label, msg: &str, ok: bool) {
+    lbl.set_text(msg);
+    lbl.remove_css_class("sh-text-ok");
+    lbl.remove_css_class("sh-text-err");
+    lbl.add_css_class(if ok { "sh-text-ok" } else { "sh-text-err" });
+    lbl.set_visible(true);
+}
+
+/// Standard popover menu row matching Thunar GTK3 menu styling.
+pub fn make_menu_row(label: &str, shortcut: &str, on_click: impl Fn() + 'static) -> gtk4::Button {
+    let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
+    let l = gtk4::Label::new(Some(label));
+    l.set_halign(gtk4::Align::Start);
+    l.set_hexpand(true);
+    h.append(&l);
+    if !shortcut.is_empty() {
+        let s = gtk4::Label::new(Some(shortcut));
+        s.add_css_class("ferrite-menu-shortcut");
+        s.set_halign(gtk4::Align::End);
+        h.append(&s);
+    }
+    let btn = gtk4::Button::new();
+    btn.add_css_class("ferrite-menu-item");
+    btn.set_child(Some(&h));
+    btn.connect_clicked(move |_| on_click());
+    btn
+}
+
+/// Popover menu row with a checkmark toggle indicator (`✓`) and optional right-aligned shortcut.
+pub struct FerToggleMenuItem {
+    pub button: gtk4::Button,
+    check_lbl: gtk4::Label,
+    state: Rc<Cell<bool>>,
+}
+
+impl FerToggleMenuItem {
+    pub fn new(
+        label: &str,
+        shortcut: &str,
+        initial: bool,
+        on_toggle: impl Fn(bool) + 'static,
+    ) -> Self {
+        let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let check_lbl = gtk4::Label::new(Some("✓"));
+        apply_check_style(&check_lbl, initial);
+        check_lbl.set_halign(gtk4::Align::Center);
+
+        let l = gtk4::Label::new(Some(label));
+        l.set_halign(gtk4::Align::Start);
+        l.set_hexpand(true);
+
+        h.append(&check_lbl);
+        h.append(&l);
+        if !shortcut.is_empty() {
+            let s = gtk4::Label::new(Some(shortcut));
+            s.add_css_class("ferrite-menu-shortcut");
+            s.set_halign(gtk4::Align::End);
+            h.append(&s);
+        }
+
+        let button = gtk4::Button::new();
+        button.add_css_class("ferrite-menu-item");
+        button.set_child(Some(&h));
+
+        let state = Rc::new(Cell::new(initial));
+        let st_c = state.clone();
+        let chk_c = check_lbl.clone();
+        button.connect_clicked(move |_| {
+            let next = !st_c.get();
+            st_c.set(next);
+            apply_check_style(&chk_c, next);
+            on_toggle(next);
+        });
+
+        Self {
+            button,
+            check_lbl,
+            state,
+        }
+    }
+
+    pub fn set_active(&self, v: bool) {
+        self.state.set(v);
+        apply_check_style(&self.check_lbl, v);
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.state.get()
+    }
+}
+
+fn apply_check_style(lbl: &gtk4::Label, active: bool) {
+    lbl.remove_css_class("ferrite-menu-check");
+    lbl.remove_css_class("ferrite-menu-check-off");
+    lbl.add_css_class(if active {
+        "ferrite-menu-check"
+    } else {
+        "ferrite-menu-check-off"
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{format_size, FERRITE_GTK4_CSS};
+
+    #[test]
+    fn theme_has_zero_orange_accents() {
+        let lower = FERRITE_GTK4_CSS.to_ascii_lowercase();
+        assert!(
+            !lower.contains("#f06a35"),
+            "GTK4 theme must not contain orange #f06a35 anywhere"
+        );
+        assert!(
+            !lower.contains("240, 106, 53"),
+            "GTK4 theme must not contain rgba orange anywhere"
+        );
+        assert!(
+            !lower.contains("#f67c4b"),
+            "GTK4 theme must not contain hover orange #f67c4b anywhere"
+        );
+        assert!(
+            !lower.contains("sh_ember"),
+            "GTK4 theme must not define or reference sh_ember"
+        );
+    }
+
+    #[test]
+    fn theme_defines_monochrome_controls_and_menu_parity() {
+        assert!(FERRITE_GTK4_CSS.contains("switch:checked"));
+        assert!(FERRITE_GTK4_CSS.contains("button.suggested-action"));
+        assert!(FERRITE_GTK4_CSS.contains("button.ferrite-menu-item"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-search-pill"));
+        assert!(FERRITE_GTK4_CSS.contains("paned.ferrite-shell-paned"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-preview-frame"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-rail-sub-right"));
+    }
+
+    #[test]
+    fn format_size_matches_iec_units() {
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1536), "1.5 KiB");
+        assert_eq!(format_size(2 * 1024 * 1024), "2.0 MiB");
+    }
+
+    #[test]
+    fn gtk_components_construct_and_toggle_cleanly() {
+        // Initialize GTK only if a display is available (Wayland/X11)
+        if gtk4::init().is_err() {
+            return;
+        }
+        crate::init_ferrite_theme();
+
+        let sp = FerSearchPill::new("Search settings", Some("/"));
+        assert!(sp.root.has_css_class("ferrite-search-pill"));
+
+        let (grp, well) = make_section_group("General");
+        assert!(grp.first_child().is_some());
+
+        let badge = make_pill("Running", PillVariant::Ok);
+        assert!(badge.has_css_class("sh-pill-ok"));
+        set_pill_variant(&badge, "Recording", PillVariant::Err);
+        assert!(!badge.has_css_class("sh-pill-ok"));
+        assert!(badge.has_css_class("sh-pill-err"));
+
+        let sw = gtk4::Switch::new();
+        let row = append_setting_row(
+            &well,
+            "Dictation Daemon",
+            Some("Hold hotkey to dictate"),
+            Some(badge.upcast_ref()),
+            &sw,
+            false,
+        );
+        assert!(row.has_css_class("sh-well-row"));
+
+        let toggled = Rc::new(Cell::new(false));
+        let t_c = toggled.clone();
+        let mi = FerToggleMenuItem::new("Split View", "F3", false, move |v| t_c.set(v));
+        assert!(!mi.is_active());
+        mi.button.emit_clicked();
+        assert!(mi.is_active());
+        assert!(toggled.get());
+
+        let left = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let right = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let shell = FerResizableShell::new(&left, &right, 220, 160);
+        assert_eq!(shell.paned.position(), 220);
+
+        // Verify FilePane defaults to folders_first = false (intermingled date groups)
+        let cfg = crate::file_pane::FilePaneConfig::default();
+        assert!(!cfg.folders_first, "folders_first must default to false");
+        let pane_left = crate::file_pane::FilePane::new(cfg);
+        let pane_right = crate::file_pane::FilePane::new(crate::file_pane::FilePaneConfig::default());
+        pane_left.load_dir(std::path::Path::new("/tmp"));
+        pane_left.set_show_preview(true);
+        assert!(
+            pane_left.is_preview_visible(),
+            "Preview pane must stay visible even when nothing is selected"
+        );
+
+        // Verify Split View attach/detach lifecycle on GtkPaned never panics
+        let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+        split.set_start_child(Some(&pane_left.root));
+        split.set_end_child(None::<&gtk4::Widget>);
+        pane_right.load_dir(std::path::Path::new("/tmp"));
+        pane_right.root.set_visible(true);
+        split.set_end_child(Some(&pane_right.root));
+        assert!(split.end_child().is_some());
+        split.set_end_child(None::<&gtk4::Widget>);
+        pane_right.root.set_visible(false);
+        assert!(split.end_child().is_none());
+    }
+}

@@ -1,8 +1,8 @@
-/* Ferrite-Dark — GTK4 Theme (Unified OKLCH Hue-268 Obsidian + Forge Ember palette).
+/* Ferrite-Dark — GTK4 Theme (Monochrome Obsidian + Porcelain, matching Ferrite-Dark GTK3).
  * Surfaces: #0d0f14 (void) -> #101218 (rail) -> #15171e (canvas) -> #191c24 (subtle)
  *           -> #1d2029 (popover) -> #232630 (raised) -> #2c2f3a (hover)
  * Ink:      #eef0f6 (primary) -> #c5c8d2 (secondary) -> #8d919e (muted) -> #636773 (faint)
- * Accents:  #f06a35 (ember) / #8b88f9 (iris) / #5aa0f8 (cobalt) / #3cd49b (jade) / #f2b949 (amber) / #f56982 (rose)
+ * Semantic: #3cd49b (jade) / #5aa0f8 (cobalt) / #f2b949 (amber) / #f56982 (rose) / #8b88f9 (iris)
  */
 
 @define-color sh_surface_void #0d0f14;
@@ -18,15 +18,14 @@
 @define-color sh_ink_muted #8d919e;
 @define-color sh_ink_faint #636773;
 
-@define-color sh_ember #f06a35;
 @define-color sh_iris #8b88f9;
 @define-color sh_cobalt #5aa0f8;
 @define-color sh_jade #3cd49b;
 @define-color sh_amber #f2b949;
 @define-color sh_rose #f56982;
 
-@define-color accent_color @sh_ember;
-@define-color accent_bg_color @sh_ember;
+@define-color accent_color @sh_ink_primary;
+@define-color accent_bg_color #2c303d;
 @define-color accent_fg_color #ffffff;
 @define-color window_bg_color @sh_surface_canvas;
 @define-color window_fg_color @sh_ink_primary;
@@ -55,8 +54,8 @@ window.csd {
 
 headerbar,
 .ferrite-topbar {
-  min-height: 36px;
-  padding: 0 10px;
+  min-height: 40px;
+  padding: 5px 10px;
   background-color: @sh_surface_rail;
   background-image: none;
   color: @sh_ink_primary;
@@ -65,59 +64,61 @@ headerbar,
   box-shadow: none;
 }
 
-.ferrite-topbar {
-  padding: 3px 10px;
-}
-
-/* ---------------- Buttons ---------------- */
+/* ---------------- Buttons (Squircle Obsidian + Porcelain, matching GTK3) ---------------- */
 
 button {
-  min-height: 28px;
-  padding: 4px 12px;
-  border-radius: 8px;
-  background-color: rgba(255, 255, 255, 0.055);
+  min-height: 30px;
+  padding: 5px 13px;
+  border-radius: 10px;
+  background-color: #20232c;
   background-image: none;
   color: @sh_ink_primary;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   font-weight: 500;
   transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
 button:hover {
-  background-color: rgba(255, 255, 255, 0.095);
-  border-color: rgba(255, 255, 255, 0.13);
+  background-color: #272b36;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
 }
 
 button:active {
-  background-color: rgba(255, 255, 255, 0.13);
+  background-color: #1c1f28;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
 button:disabled {
   background-color: rgba(255, 255, 255, 0.025);
   border-color: rgba(255, 255, 255, 0.04);
+  box-shadow: none;
   color: @sh_ink_faint;
   opacity: 0.72;
 }
 
+/* Topbar icon buttons: exact 28px height to match entry.ferrite-path-entry */
 button.flat,
 .ferrite-tool-btn,
 menubutton.ferrite-menu-btn > button {
   background-color: transparent;
   background-image: none;
-  border: none;
+  border: 1px solid transparent;
   box-shadow: none;
   color: @sh_ink_secondary;
-  padding: 2px 6px;
+  padding: 0 6px;
+  margin: 0;
   min-width: 28px;
   min-height: 28px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
 button.flat:hover,
 .ferrite-tool-btn:hover,
 menubutton.ferrite-menu-btn > button:hover {
   background-color: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.05);
   color: @sh_ink_primary;
 }
 
@@ -127,6 +128,7 @@ button.flat:checked,
 menubutton.ferrite-menu-btn > button:checked,
 menubutton.ferrite-menu-btn > button:active {
   background-color: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.08);
   color: @sh_ink_primary;
 }
 
@@ -134,89 +136,114 @@ button.flat:disabled,
 .ferrite-tool-btn:disabled {
   background-color: transparent;
   border-color: transparent;
+  box-shadow: none;
   color: @sh_ink_faint;
-  opacity: 0.45;
+  opacity: 0.42;
 }
 
 button.ferrite-close-btn {
   background-color: transparent;
-  border-color: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  box-shadow: none;
   color: @sh_ink_muted;
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
+  margin: 0;
   border-radius: 8px;
 }
 
 button.ferrite-close-btn:hover {
   background-color: rgba(245, 105, 130, 0.18);
+  border-color: rgba(245, 105, 130, 0.24);
   color: @sh_rose;
 }
 
+/* Primary action button: monochrome slate + crisp porcelain specular rim (ZERO orange) */
 button.suggested-action {
-  background-color: @sh_ember;
-  border-color: rgba(255, 255, 255, 0.12);
+  background-color: #292d3a;
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   color: #ffffff;
   font-weight: 600;
 }
 
 button.suggested-action:hover {
-  background-color: #f67c4b;
+  background-color: #333848;
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+button.suggested-action:active {
+  background-color: #222631;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 button.suggested-action:disabled {
-  background-color: rgba(240, 106, 53, 0.28);
-  border-color: transparent;
-  color: rgba(255, 255, 255, 0.45);
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.05);
+  box-shadow: none;
+  color: @sh_ink_faint;
+  opacity: 0.72;
 }
 
 button.destructive-action {
-  background-color: rgba(245, 105, 130, 0.16);
-  border-color: rgba(245, 105, 130, 0.28);
+  background-color: rgba(245, 105, 130, 0.15);
+  border: 1px solid rgba(245, 105, 130, 0.28);
+  box-shadow: none;
   color: #ff9eb0;
 }
 
 button.destructive-action:hover {
-  background-color: rgba(245, 105, 130, 0.26);
+  background-color: rgba(245, 105, 130, 0.25);
+  border-color: rgba(245, 105, 130, 0.38);
   color: #ffffff;
 }
 
-/* ---------------- Entries & Path Bar ---------------- */
+/* ---------------- Entries, PasswordEntry, Search Pill & Path Bar ---------------- */
 
-entry {
+entry,
+passwordentry {
   min-height: 30px;
   padding: 2px 10px;
-  border-radius: 8px;
+  border-radius: 10px;
   background-color: @sh_surface_subtle;
+  background-image: none;
   color: @sh_ink_primary;
   border: 1px solid rgba(255, 255, 255, 0.085);
-  box-shadow: none;
-  caret-color: @sh_ember;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+  caret-color: @sh_ink_primary;
 }
 
-entry:focus-within {
-  border-color: rgba(139, 136, 249, 0.65);
+entry:focus-within,
+passwordentry:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
   background-color: #1c1f29;
 }
 
-entry selection {
-  background-color: rgba(139, 136, 249, 0.35);
+entry selection,
+passwordentry selection {
+  background-color: rgba(238, 240, 246, 0.22);
   color: @sh_ink_primary;
 }
 
+/* Address bar: exact 28px total height matching .ferrite-tool-btn */
 entry.ferrite-path-entry {
-  min-height: 26px;
-  padding: 0 9px;
-  margin: 1px 0;
-  border-radius: 7px;
+  min-height: 28px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 8px;
   background-color: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: none;
   color: @sh_ink_primary;
   font-size: 13px;
 }
 
 entry.ferrite-path-entry > text {
-  min-height: 22px;
+  min-height: 24px;
 }
 
 entry.ferrite-path-entry > image.left {
@@ -226,14 +253,68 @@ entry.ferrite-path-entry > image.left {
 
 entry.ferrite-path-entry:focus-within {
   background-color: @sh_surface_subtle;
-  border-color: rgba(139, 136, 249, 0.55);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
-/* ---------------- Sidebar Navigation Rail (Places / Devices / Network / Settings) ---------------- */
+/* Recessed sidebar search pill (FerSearchPill) */
+.ferrite-search-pill {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 10px;
+  background-color: #161820;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.ferrite-search-pill:focus-within {
+  background-color: #1a1d26;
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.ferrite-search-pill > image {
+  color: @sh_ink_faint;
+}
+
+.ferrite-search-pill > entry {
+  border: none;
+  background-color: transparent;
+  box-shadow: none;
+  padding: 0 4px;
+  min-height: 28px;
+  font-size: 12.5px;
+}
+
+.ferrite-search-pill > entry:focus-within {
+  border: none;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.ferrite-keycap {
+  padding: 1px 6px 2px 6px;
+  border-radius: 5px;
+  background-color: #101218;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: @sh_ink_faint;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---------------- Resizable Shell Paned & Sidebar Navigation Rail ---------------- */
+
+paned.ferrite-shell-paned > separator {
+  min-width: 1px;
+  background-color: rgba(255, 255, 255, 0.065);
+  transition: background-color 120ms ease;
+}
+
+paned.ferrite-shell-paned > separator:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
 
 .ferrite-rail {
   background-color: @sh_surface_rail;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .ferrite-rail-list {
@@ -296,7 +377,21 @@ entry.ferrite-path-entry:focus-within {
   font-size: 13px;
 }
 
-/* ---------------- GTK4 ColumnView (Virtualized File List + Native Section Headers) ---------------- */
+.ferrite-rail-sub-right {
+  color: @sh_ink_faint;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ferrite-rail-footer {
+  padding: 9px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  color: @sh_ink_faint;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* ---------------- GTK4 ColumnView (Virtualized File List + Native Date Groups) ---------------- */
 
 columnview.ferrite-file-view {
   background-color: @sh_surface_canvas;
@@ -310,9 +405,11 @@ columnview.ferrite-file-view > header {
 
 columnview.ferrite-file-view > header > button {
   background-color: transparent;
+  background-image: none;
   border: none;
   border-radius: 0;
   border-right: 1px solid rgba(255, 255, 255, 0.04);
+  box-shadow: none;
   color: @sh_ink_muted;
   font-size: 12px;
   font-weight: 500;
@@ -352,7 +449,7 @@ columnview.ferrite-file-view > listview {
 /* Native GtkListHeader (Finder-style Date Group headers!) */
 columnview.ferrite-file-view > listview > header {
   background-color: @sh_surface_canvas;
-  margin: 10px 0 0 0;
+  margin: 12px 0 0 0;
   padding: 10px 14px 4px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.065);
 }
@@ -400,8 +497,8 @@ columnview.ferrite-file-view > listview > row > cell:first-child {
 }
 
 columnview.ferrite-file-view > rubberband {
-  background-color: rgba(139, 136, 249, 0.16);
-  border: 1px solid rgba(139, 136, 249, 0.55);
+  background-color: rgba(238, 240, 246, 0.12);
+  border: 1px solid rgba(238, 240, 246, 0.35);
   border-radius: 4px;
 }
 
@@ -427,7 +524,7 @@ columnview.ferrite-file-view > rubberband {
 .ferrite-tabbar {
   background-color: @sh_surface_void;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  padding: 3px 8px;
+  padding: 2px 8px;
 }
 
 button.ferrite-tab {
@@ -436,12 +533,14 @@ button.ferrite-tab {
   border-radius: 6px;
   background-color: transparent;
   border: 1px solid transparent;
+  box-shadow: none;
   color: @sh_ink_muted;
   font-size: 12px;
 }
 
 button.ferrite-tab:hover {
   background-color: rgba(255, 255, 255, 0.05);
+  border-color: transparent;
   color: @sh_ink_secondary;
 }
 
@@ -457,6 +556,7 @@ button.ferrite-tab-close {
   min-height: 18px;
   padding: 0;
   border: none;
+  box-shadow: none;
   border-radius: 4px;
   background-color: transparent;
   color: @sh_ink_muted;
@@ -477,39 +577,54 @@ paned.ferrite-split > separator {
 }
 
 .ferrite-split-pane-active {
-  border-top: 2px solid rgba(139, 136, 249, 0.72);
+  border-top: 2px solid rgba(238, 240, 246, 0.45);
 }
 
-.ferrite-menu-check {
-  min-width: 16px;
-  color: @sh_ink_primary;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.ferrite-menu-check-off {
-  min-width: 16px;
-  color: transparent;
-  font-size: 12px;
-}
-
-/* ---------------- Preview Rail & Statusbar ---------------- */
+/* ---------------- Persistent Inspector & Image Preview Rail ---------------- */
 
 .ferrite-preview-pane {
   background-color: @sh_surface_rail;
-  border-left: 1px solid rgba(255, 255, 255, 0.06);
-  padding: 18px 16px;
+  border-left: 1px solid rgba(255, 255, 255, 0.065);
+  padding: 14px;
+}
+
+.ferrite-preview-frame {
+  background-color: #13151c;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 8px;
+  min-height: 176px;
+}
+
+.ferrite-preview-empty-icon {
+  color: @sh_ink_faint;
+  opacity: 0.7;
 }
 
 .ferrite-preview-title {
   color: @sh_ink_primary;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .ferrite-preview-meta {
   color: @sh_ink_muted;
   font-size: 12px;
+}
+
+.ferrite-preview-stat-row {
+  padding: 6px 10px;
+}
+
+.ferrite-preview-stat-key {
+  color: @sh_ink_faint;
+  font-size: 11.5px;
+}
+
+.ferrite-preview-stat-val {
+  color: @sh_ink_secondary;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ferrite-statusbar {
@@ -521,95 +636,206 @@ paned.ferrite-split > separator {
   font-size: 12px;
 }
 
-/* ---------------- Popovers & Context Menus ---------------- */
+/* ---------------- Popovers & Context Menus (Exact Thunar GTK3 Menu Parity) ---------------- */
+
+popover {
+  background-color: transparent;
+}
 
 popover > contents {
   background-color: @sh_surface_popover;
-  border: 1px solid rgba(255, 255, 255, 0.095);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 12px;
   padding: 5px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: @sh_ink_secondary;
 }
 
 popover.menu modelbutton,
-.ferrite-menu-item {
+button.ferrite-menu-item {
   min-height: 28px;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 7px;
   background-color: transparent;
+  background-image: none;
   border: none;
-  color: @sh_ink_secondary;
+  box-shadow: none;
+  color: #d5d8e2;
+  font-size: 13px;
   font-weight: 400;
+  transition: background-color 80ms ease, color 80ms ease;
 }
 
 popover.menu modelbutton:hover,
-.ferrite-menu-item:hover {
+button.ferrite-menu-item:hover {
   background-color: rgba(255, 255, 255, 0.085);
+  border: none;
+  box-shadow: none;
   color: @sh_ink_primary;
+}
+
+popover.menu modelbutton:active,
+button.ferrite-menu-item:active {
+  background-color: rgba(255, 255, 255, 0.12);
+  border: none;
+  box-shadow: none;
+}
+
+popover.menu modelbutton:disabled,
+button.ferrite-menu-item:disabled {
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  color: #5b5f6c;
+  opacity: 0.72;
 }
 
 popover.menu accelerator,
 .ferrite-menu-shortcut {
-  color: @sh_ink_faint;
-  font-size: 11.5px;
-  margin-left: 24px;
+  color: #7c808e;
+  font-size: 12px;
+  margin-left: 26px;
+}
+
+.ferrite-menu-check {
+  min-width: 14px;
+  color: @sh_ink_primary;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ferrite-menu-check-off {
+  min-width: 14px;
+  color: transparent;
+  font-size: 12px;
 }
 
 popover separator {
-  background-color: rgba(255, 255, 255, 0.07);
+  background-color: rgba(255, 255, 255, 0.065);
   min-height: 1px;
-  margin: 4px 8px;
+  margin: 4px 6px;
 }
 
-/* ---------------- Switches, Scales, Dropdowns, Scrollbars ---------------- */
+/* ---------------- Switches, Scales, ProgressBars, CheckButtons, Dropdowns, Scrollbars ---------------- */
 
+/* Monochrome Obsidian + Porcelain Switches (matching GTK3 pixel-for-pixel, ZERO orange) */
 switch {
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  min-width: 42px;
-  min-height: 24px;
+  background-color: #232630;
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  min-width: 40px;
+  min-height: 22px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+switch:hover {
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 switch:checked {
-  background-color: @sh_ember;
-  border-color: rgba(255, 255, 255, 0.14);
+  background-color: @sh_ink_primary;
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 
 switch > slider {
   border-radius: 999px;
-  background-color: #eef0f6;
-  min-width: 18px;
-  min-height: 18px;
+  background-color: @sh_ink_muted;
+  min-width: 16px;
+  min-height: 16px;
   margin: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+  transition: background-color 140ms ease;
+}
+
+switch:checked > slider {
+  background-color: #101218;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+switch:disabled {
+  opacity: 0.45;
+}
+
+checkbutton > check {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 5px;
+  background-color: #232630;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #101218;
+}
+
+checkbutton > check:checked {
+  background-color: @sh_ink_primary;
+  border-color: @sh_ink_primary;
 }
 
 scale trough {
   min-height: 5px;
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.11);
+  background-color: #232630;
+  border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 scale highlight {
   border-radius: 999px;
-  background-color: @sh_ember;
+  background-color: @sh_ink_secondary;
 }
 
 scale slider {
   min-width: 16px;
   min-height: 16px;
   border-radius: 999px;
-  background-color: #eef0f6;
-  border: 1px solid rgba(0, 0, 0, 0.35);
+  background-color: @sh_ink_primary;
+  border: 2px solid #1d2029;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+progressbar trough {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: #232630;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+progressbar progress {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @sh_ink_secondary;
 }
 
 dropdown > button {
   min-height: 30px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background-color: @sh_surface_subtle;
+  padding: 4px 11px;
+  border-radius: 10px;
+  background-color: #20232c;
   border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+dropdown > button:hover {
+  background-color: #272b36;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+dropdown popover listview {
+  background-color: transparent;
+}
+
+dropdown popover listview > row {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  color: @sh_ink_secondary;
+}
+
+dropdown popover listview > row:hover,
+dropdown popover listview > row:selected {
+  background-color: rgba(255, 255, 255, 0.085);
+  color: @sh_ink_primary;
 }
 
 scrollbar {
@@ -661,6 +887,29 @@ scrollbar slider:hover {
 .sh-page-sub {
   color: @sh_ink_muted;
   font-size: 13px;
+}
+
+.sh-row-title {
+  color: @sh_ink_primary;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.sh-row-sub {
+  color: @sh_ink_muted;
+  font-size: 12px;
+}
+
+.sh-text-ok {
+  color: @sh_jade;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.sh-text-err {
+  color: @sh_rose;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .sh-pill {
