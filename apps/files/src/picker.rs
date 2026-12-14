@@ -221,24 +221,13 @@ pub fn run(opts: PickerOpts) -> i32 {
         handle.set_child(Some(&top));
         root_v.append(&handle);
 
-        // ---- Save filename row (only for SaveFile) ----
+        // ---- Save filename entry (placed in bottom footer bar next to Cancel/Save) ----
         let save_entry = gtk4::Entry::new();
         save_entry.set_hexpand(true);
+        save_entry.set_valign(gtk4::Align::Center);
         save_entry.set_placeholder_text(Some("Filename…"));
         if !opts.default_name.is_empty() {
             save_entry.set_text(&opts.default_name);
-        }
-        if opts.mode == PickerMode::SaveFile {
-            let save_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-            save_bar.set_margin_start(14);
-            save_bar.set_margin_end(14);
-            save_bar.set_margin_top(8);
-            save_bar.set_margin_bottom(8);
-            let lbl = gtk4::Label::new(Some("Name:"));
-            lbl.add_css_class("ferrite-cell-muted");
-            save_bar.append(&lbl);
-            save_bar.append(&save_entry);
-            root_v.append(&save_bar);
         }
 
         // ---- Body: Resizable Sidebar + Virtualized FilePane (with persistent Preview!) ----
@@ -264,12 +253,23 @@ pub fn run(opts: PickerOpts) -> i32 {
         // ---- Bottom Action Bar ----
         let footer = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         footer.add_css_class("ferrite-statusbar");
+        footer.add_css_class("ferrite-picker-footer");
         footer.set_margin_top(0);
 
         let status_lbl = gtk4::Label::new(None);
         status_lbl.set_halign(gtk4::Align::Start);
-        status_lbl.set_hexpand(true);
-        footer.append(&status_lbl);
+        status_lbl.set_valign(gtk4::Align::Center);
+
+        if opts.mode == PickerMode::SaveFile {
+            let name_lbl = gtk4::Label::new(Some("Name:"));
+            name_lbl.add_css_class("ferrite-cell-muted");
+            name_lbl.set_valign(gtk4::Align::Center);
+            footer.append(&name_lbl);
+            footer.append(&save_entry);
+        } else {
+            status_lbl.set_hexpand(true);
+            footer.append(&status_lbl);
+        }
 
         let has_filter = !opts.filter_exts.is_empty();
         let filter_label = if opts.filter_label.is_empty() {
@@ -278,12 +278,15 @@ pub fn run(opts: PickerOpts) -> i32 {
             opts.filter_label.clone()
         };
         let filter_btn = gtk4::Button::with_label(&filter_label);
+        filter_btn.set_valign(gtk4::Align::Center);
         if has_filter {
             footer.append(&filter_btn);
         }
 
         let cancel_btn = gtk4::Button::with_label("Cancel");
+        cancel_btn.set_valign(gtk4::Align::Center);
         let accept_btn = gtk4::Button::with_label(&opts.accept_label);
+        accept_btn.set_valign(gtk4::Align::Center);
         accept_btn.add_css_class("suggested-action");
         footer.append(&cancel_btn);
         footer.append(&accept_btn);

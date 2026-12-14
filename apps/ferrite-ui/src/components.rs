@@ -438,6 +438,100 @@ pub fn make_icon_button(icon_name: &str, label: &str) -> gtk4::Button {
     btn
 }
 
+/// Column definition for [`FerTable`].
+#[derive(Debug, Clone, Copy)]
+pub struct FerTableCol {
+    pub title: &'static str,
+    pub halign: gtk4::Align,
+    pub expand: bool,
+}
+
+impl FerTableCol {
+    pub const fn new(title: &'static str, halign: gtk4::Align, expand: bool) -> Self {
+        Self {
+            title,
+            halign,
+            expand,
+        }
+    }
+}
+
+/// Aligned, embedded GTK4 table view (`GtkGrid`) for structured lists inside `.sh-well` cards.
+/// Supports arbitrary interactive widgets inside cells with uniform row heights and clean column headers.
+pub struct FerTable {
+    pub grid: gtk4::Grid,
+    cols: Vec<FerTableCol>,
+    next_row: i32,
+}
+
+impl FerTable {
+    pub fn new(cols: &[FerTableCol]) -> Self {
+        let grid = gtk4::Grid::new();
+        grid.add_css_class("ferrite-table");
+        grid.set_hexpand(true);
+        grid.set_column_spacing(0);
+        grid.set_row_spacing(0);
+
+        let last = cols.len().saturating_sub(1);
+        for (i, col) in cols.iter().enumerate() {
+            let cell = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+            cell.add_css_class("ferrite-table-hdr-cell");
+            if i == 0 {
+                cell.add_css_class("ferrite-table-cell-first");
+            }
+            if i == last {
+                cell.add_css_class("ferrite-table-cell-last");
+            }
+            cell.set_hexpand(col.expand);
+            cell.set_valign(gtk4::Align::Fill);
+
+            let lbl = gtk4::Label::new(Some(col.title));
+            lbl.add_css_class("ferrite-table-hdr-label");
+            lbl.set_halign(col.halign);
+            lbl.set_hexpand(true);
+            lbl.set_valign(gtk4::Align::Center);
+            cell.append(&lbl);
+            grid.attach(&cell, i as i32, 0, 1, 1);
+        }
+
+        Self {
+            grid,
+            cols: cols.to_vec(),
+            next_row: 1,
+        }
+    }
+
+    pub fn append_row(&mut self, widgets: &[&gtk4::Widget]) {
+        let r = self.next_row;
+        self.next_row += 1;
+        let last = self.cols.len().saturating_sub(1);
+        for (i, col) in self.cols.iter().enumerate() {
+            let cell = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+            cell.add_css_class("ferrite-table-cell");
+            if i == 0 {
+                cell.add_css_class("ferrite-table-cell-first");
+            }
+            if i == last {
+                cell.add_css_class("ferrite-table-cell-last");
+            }
+            cell.set_hexpand(col.expand);
+            cell.set_valign(gtk4::Align::Fill);
+
+            if let Some(w) = widgets.get(i) {
+                w.set_halign(col.halign);
+                w.set_valign(gtk4::Align::Center);
+                if col.halign == gtk4::Align::Start || col.halign == gtk4::Align::Fill {
+                    w.set_hexpand(col.expand);
+                } else {
+                    w.set_hexpand(true);
+                }
+                cell.append(*w);
+            }
+            self.grid.attach(&cell, i as i32, r, 1, 1);
+        }
+    }
+}
+
 /// Build a joined horizontal button group (`.ferrite-btn-group`) where buttons share
 /// hairline dividers and only outer corners carry the squircle radius.
 pub fn make_button_group(buttons: &[&gtk4::Button]) -> gtk4::Box {
@@ -770,6 +864,7 @@ mod tests {
         assert!(FERRITE_GTK4_CSS.contains("button.ferrite-hotkey-btn"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-btn-group"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-seg-group"));
+        assert!(FERRITE_GTK4_CSS.contains(".ferrite-table"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-hidden-item"));
         assert!(FERRITE_GTK4_CSS.contains(".ferrite-search-hint"));
     }
@@ -840,6 +935,15 @@ mod tests {
 
         let bgrp = make_button_group(&[&ib, &iob]);
         assert!(bgrp.has_css_class("ferrite-btn-group"));
+
+        let mut tbl = FerTable::new(&[
+            FerTableCol::new("Share", gtk4::Align::Start, true),
+            FerTableCol::new("Status", gtk4::Align::Start, false),
+        ]);
+        let l1 = gtk4::Label::new(Some("art"));
+        let l2 = make_pill("Mounted", PillVariant::Ok);
+        tbl.append_row(&[l1.upcast_ref(), l2.upcast_ref()]);
+        assert!(tbl.grid.has_css_class("ferrite-table"));
 
         let seg_val = Rc::new(Cell::new(0usize));
         let sv_c = seg_val.clone();

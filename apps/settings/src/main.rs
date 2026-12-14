@@ -468,8 +468,8 @@ fn main() {
         let stack = gtk4::Stack::new();
         stack.set_hexpand(true);
         stack.set_vexpand(true);
-        stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
-        stack.set_transition_duration(90);
+        stack.set_transition_type(gtk4::StackTransitionType::None);
+        stack.set_transition_duration(0);
 
         let shared_input: Rc<RefCell<Option<Rc<RefCell<input::InputSettings>>>>> =
             Rc::new(RefCell::new(None));

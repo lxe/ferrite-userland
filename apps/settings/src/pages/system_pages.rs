@@ -278,23 +278,37 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
             }
             match res {
                 Ok(list) if !list.is_empty() => {
+                    let mut table = ferrite_ui::components::FerTable::new(&[
+                        ferrite_ui::components::FerTableCol::new("Share", gtk4::Align::Start, true),
+                        ferrite_ui::components::FerTableCol::new("Host", gtk4::Align::Start, false),
+                        ferrite_ui::components::FerTableCol::new("Status", gtk4::Align::Start, false),
+                        ferrite_ui::components::FerTableCol::new("Mount on Start", gtk4::Align::Center, false),
+                        ferrite_ui::components::FerTableCol::new("Actions", gtk4::Align::End, false),
+                    ]);
+
                     for m in list {
-                        let acts = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-                        acts.set_valign(gtk4::Align::Center);
+                        let share_name = if !m.share.is_empty() {
+                            m.share.clone()
+                        } else {
+                            m.label.clone()
+                        };
+                        let share_lbl = gtk4::Label::new(Some(&share_name));
+                        share_lbl.add_css_class("sh-row-title");
+                        share_lbl.set_xalign(0.0);
+                        share_lbl.set_ellipsize(pango::EllipsizeMode::End);
+
+                        let host_lbl = gtk4::Label::new(Some(&m.host));
+                        host_lbl.add_css_class("fp-mono-dim");
+                        host_lbl.set_xalign(0.0);
+
                         let pill = make_pill(
                             if m.mounted { "Mounted" } else { "Saved" },
                             if m.mounted { "ok" } else { "neutral" },
                         );
 
-                        // Auto-mount on startup toggle
-                        let auto_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-                        auto_box.set_valign(gtk4::Align::Center);
-                        auto_box.set_margin_end(6);
-                        auto_box.set_tooltip_text(Some("Automatically mount this share on login"));
-                        let auto_lbl = gtk4::Label::new(Some("Mount on start"));
-                        auto_lbl.add_css_class("sh-auto-label");
                         let auto_sw = gtk4::Switch::new();
                         auto_sw.set_valign(gtk4::Align::Center);
+                        auto_sw.set_tooltip_text(Some("Automatically mount this share on login"));
                         auto_sw.set_active(m.auto_mount);
                         {
                             let id_a = m.id.clone();
@@ -332,9 +346,6 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                 glib::Propagation::Proceed
                             });
                         }
-                        auto_box.append(&auto_lbl);
-                        auto_box.append(&auto_sw);
-                        acts.append(&auto_box);
 
                         // Delete / Forget share button (placed in joined button group)
                         let del_b = make_icon_only_btn("edit-delete-symbolic", "Delete & forget saved share");
@@ -372,7 +383,7 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                             });
                         }
 
-                        if m.mounted {
+                        let grp = if m.mounted {
                             let open_b = make_icon_btn("document-open-symbolic", "Open");
                             let mp = m.mount_point.clone();
                             open_b.connect_clicked(move |_| {
@@ -414,8 +425,7 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                     glib::ControlFlow::Continue
                                 });
                             });
-                            let grp = ferrite_ui::components::make_button_group(&[&open_b, &um_b, &del_b]);
-                            acts.append(&grp);
+                            ferrite_ui::components::make_button_group(&[&open_b, &um_b, &del_b])
                         } else {
                             let mnt_b = make_icon_btn("media-playback-start-symbolic", "Mount");
                             let host_m = m.host.clone();
@@ -460,17 +470,18 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                                     glib::ControlFlow::Continue
                                 });
                             });
-                            let grp = ferrite_ui::components::make_button_group(&[&mnt_b, &del_b]);
-                            acts.append(&grp);
-                        }
-
-                        let title = if m.label.is_empty() {
-                            format!("{} on {}", m.share, m.host)
-                        } else {
-                            m.label.clone()
+                            ferrite_ui::components::make_button_group(&[&mnt_b, &del_b])
                         };
-                        append_row_with_badge(&mounts_box, &title, None, &pill, &acts, true);
+
+                        table.append_row(&[
+                            share_lbl.upcast_ref(),
+                            host_lbl.upcast_ref(),
+                            pill.upcast_ref(),
+                            auto_sw.upcast_ref(),
+                            grp.upcast_ref(),
+                        ]);
                     }
+                    mounts_box.append(&table.grid);
                 }
                 Ok(_) => {
                     let lbl = gtk4::Label::new(Some("No network drives mounted yet."));
@@ -489,14 +500,41 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
             }
             match res {
                 Ok(hosts) if !hosts.is_empty() => {
+                    let mut table = ferrite_ui::components::FerTable::new(&[
+                        ferrite_ui::components::FerTableCol::new("Server", gtk4::Align::Start, true),
+                        ferrite_ui::components::FerTableCol::new("Address", gtk4::Align::Start, false),
+                        ferrite_ui::components::FerTableCol::new("Protocol", gtk4::Align::Start, false),
+                        ferrite_ui::components::FerTableCol::new("Action", gtk4::Align::End, false),
+                    ]);
                     for h in hosts {
+                        let name_lbl = gtk4::Label::new(Some(&h.name));
+                        name_lbl.add_css_class("sh-row-title");
+                        name_lbl.set_xalign(0.0);
+                        name_lbl.set_ellipsize(pango::EllipsizeMode::End);
+
+                        let addr_lbl = gtk4::Label::new(Some(&h.address));
+                        addr_lbl.add_css_class("fp-mono-dim");
+                        addr_lbl.set_xalign(0.0);
+
+                        let proto_txt = h.protocols.join(", ").to_ascii_uppercase();
+                        let proto_pill = make_pill(
+                            if proto_txt.is_empty() { "SMB" } else { &proto_txt },
+                            "neutral",
+                        );
+
                         let btn = make_icon_btn("network-server-symbolic", "Connect…");
                         let addr = h.address.clone();
                         let ocm = ocm_poll.clone();
                         btn.connect_clicked(move |_| ocm(Some(addr.clone())));
-                        let sub = format!("{}  ·  {}", h.address, h.protocols.join(", "));
-                        append_row(&hosts_box, &h.name, Some(&sub), &btn, true);
+
+                        table.append_row(&[
+                            name_lbl.upcast_ref(),
+                            addr_lbl.upcast_ref(),
+                            proto_pill.upcast_ref(),
+                            btn.upcast_ref(),
+                        ]);
                     }
+                    hosts_box.append(&table.grid);
                 }
                 _ => {
                     let lbl = gtk4::Label::new(Some("Click Scan LAN to search for SMB servers."));
