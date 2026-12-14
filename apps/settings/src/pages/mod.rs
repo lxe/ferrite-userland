@@ -1,10 +1,11 @@
-//! Shared GTK4 building blocks for Ferrite Settings pages.
+//! Shared GTK4 building blocks for Ferrite Settings pages (backed by `ferrite_ui::components`).
 
 pub mod audio_voice;
 pub mod display_appearance;
 pub mod input_pages;
 pub mod system_pages;
 
+use ferrite_ui::components::{self, PillVariant};
 use gtk4::prelude::*;
 
 /// Wrap a page content box inside a clean vertically-scrollable container.
@@ -42,16 +43,7 @@ pub fn wrap_page(title: &str, subtitle: Option<&str>) -> (gtk4::ScrolledWindow, 
 
 /// Create a titled section containing a recessed `.sh-well` card.
 pub fn make_group(title: &str) -> (gtk4::Box, gtk4::Box) {
-    let outer = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    let lbl = gtk4::Label::new(Some(title));
-    lbl.add_css_class("sh-section-title");
-    lbl.set_halign(gtk4::Align::Start);
-    lbl.set_margin_start(2);
-    outer.append(&lbl);
-
-    let well = ferrite_ui::make_well();
-    outer.append(&well);
-    (outer, well)
+    components::make_section_group(title)
 }
 
 /// Append a standard horizontal setting row (title + optional subtitle on left, widget on right).
@@ -62,76 +54,37 @@ pub fn append_row(
     control: &impl IsA<gtk4::Widget>,
     sep: bool,
 ) -> gtk4::Box {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
-    row.add_css_class("sh-well-row");
-    if sep {
-        row.add_css_class("sh-well-row-sep");
-    }
+    components::append_setting_row(well, title, subtitle, None, control, sep)
+}
 
-    let left = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-    left.set_hexpand(true);
-    left.set_valign(gtk4::Align::Center);
-    let tl = gtk4::Label::new(Some(title));
-    tl.add_css_class("sh-row-title");
-    tl.set_halign(gtk4::Align::Start);
-    left.append(&tl);
-    if let Some(sub) = subtitle {
-        let sl = gtk4::Label::new(Some(sub));
-        sl.add_css_class("sh-row-sub");
-        sl.set_halign(gtk4::Align::Start);
-        sl.set_wrap(true);
-        left.append(&sl);
-    }
-
-    control.set_valign(gtk4::Align::Center);
-    row.append(&left);
-    row.append(control);
-    well.append(&row);
-    row
+/// Append a horizontal setting row with an inline badge placed directly to the right of `title`.
+pub fn append_row_with_badge(
+    well: &gtk4::Box,
+    title: &str,
+    subtitle: Option<&str>,
+    badge: &impl IsA<gtk4::Widget>,
+    control: &impl IsA<gtk4::Widget>,
+    sep: bool,
+) -> gtk4::Box {
+    components::append_setting_row(well, title, subtitle, Some(badge.upcast_ref()), control, sep)
 }
 
 pub fn make_pill(text: &str, variant: &str) -> gtk4::Label {
-    let l = gtk4::Label::new(Some(text));
-    l.add_css_class("sh-pill");
-    set_pill(&l, text, variant);
-    l.set_valign(gtk4::Align::Center);
-    l
+    components::make_pill(text, PillVariant::from_str_name(variant))
 }
 
 pub fn set_pill(l: &gtk4::Label, text: &str, variant: &str) {
-    l.set_text(text);
-    for cls in ["sh-pill-ok", "sh-pill-info", "sh-pill-warn", "sh-pill-err"] {
-        l.remove_css_class(cls);
-    }
-    match variant {
-        "ok" | "success" => l.add_css_class("sh-pill-ok"),
-        "info" => l.add_css_class("sh-pill-info"),
-        "warn" => l.add_css_class("sh-pill-warn"),
-        "err" | "danger" => l.add_css_class("sh-pill-err"),
-        _ => {}
-    }
+    components::set_pill_variant(l, text, PillVariant::from_str_name(variant));
 }
 
 pub fn make_dropdown(items: &[&str], active: u32) -> gtk4::DropDown {
-    let dd = gtk4::DropDown::from_strings(items);
-    if !items.is_empty() {
-        dd.set_selected(active.min((items.len() - 1) as u32));
-    }
-    dd
+    components::make_dropdown(items, active)
 }
 
 pub fn make_status_banner() -> gtk4::Label {
-    let l = gtk4::Label::new(None);
-    l.add_css_class("sh-row-sub");
-    l.set_halign(gtk4::Align::Start);
-    l.set_visible(false);
-    l
+    components::make_status_banner()
 }
 
 pub fn show_banner(lbl: &gtk4::Label, msg: &str, ok: bool) {
-    lbl.set_text(msg);
-    lbl.remove_css_class("sh-text-ok");
-    lbl.remove_css_class("sh-text-err");
-    lbl.add_css_class(if ok { "sh-text-ok" } else { "sh-text-err" });
-    lbl.set_visible(true);
+    components::show_status_banner(lbl, msg, ok);
 }

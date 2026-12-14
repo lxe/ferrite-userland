@@ -1,5 +1,6 @@
 //! Native GTK4 File Picker & Wallpaper Picker mode (also backs `ferrite-portal`).
 
+use ferrite_ui::components::FerResizableShell;
 use ferrite_ui::file_item::FileItem;
 use ferrite_ui::file_pane::{FilePane, FilePaneConfig, SelectionKind};
 use ferrite_ui::places::PlacesSidebar;
@@ -199,8 +200,9 @@ pub fn run(opts: PickerOpts) -> i32 {
         let path_entry = gtk4::Entry::new();
         path_entry.add_css_class("ferrite-path-entry");
         path_entry.set_hexpand(true);
-        path_entry.set_margin_start(8);
-        path_entry.set_margin_end(8);
+        path_entry.set_valign(gtk4::Align::Center);
+        path_entry.set_margin_start(28);
+        path_entry.set_margin_end(28);
 
         let title_lbl = gtk4::Label::new(Some(&opts.title));
         title_lbl.add_css_class("ferrite-cell-muted");
@@ -238,15 +240,11 @@ pub fn run(opts: PickerOpts) -> i32 {
             root_v.append(&save_bar);
         }
 
-        // ---- Body: Sidebar + Virtualized FilePane (with Preview!) ----
-        let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        body.set_hexpand(true);
-        body.set_vexpand(true);
-
+        // ---- Body: Resizable Sidebar + Virtualized FilePane (with persistent Preview!) ----
         let pane = FilePane::new(FilePaneConfig {
             selection: SelectionKind::Single,
             show_image_preview: opts.show_preview,
-            folders_first: true,
+            folders_first: false,
             show_hidden: false,
             filter_exts: opts.filter_exts.clone(),
         });
@@ -259,9 +257,8 @@ pub fn run(opts: PickerOpts) -> i32 {
             }
         }));
 
-        body.append(&sidebar.root);
-        body.append(&pane.root);
-        root_v.append(&body);
+        let shell = FerResizableShell::new(&sidebar.root, &pane.root, 200, 156);
+        root_v.append(&shell.paned);
 
         // ---- Bottom Action Bar ----
         let footer = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);

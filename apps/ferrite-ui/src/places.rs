@@ -10,6 +10,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone)]
 pub struct PlaceEntry {
     pub label: String,
+    pub sub_label: Option<String>,
     pub icon: String,
     pub path: Option<PathBuf>, // None => "Browse Network" action
 }
@@ -32,10 +33,10 @@ impl PlacesSidebar {
         let root = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
-            .width_request(184)
             .child(&list)
             .build();
         root.add_css_class("ferrite-rail");
+        root.set_size_request(156, -1);
 
         let entries: Rc<RefCell<Vec<Option<PlaceEntry>>>> = Rc::new(RefCell::new(Vec::new()));
         let updating = Rc::new(RefCell::new(false));
@@ -128,11 +129,13 @@ impl PlacesSidebar {
         let mut places = vec![
             PlaceEntry {
                 label: "Home".into(),
+                sub_label: None,
                 icon: "user-home".into(),
                 path: Some(home.clone()),
             },
             PlaceEntry {
                 label: "Downloads".into(),
+                sub_label: None,
                 icon: "folder-download".into(),
                 path: Some(dl),
             },
@@ -140,12 +143,14 @@ impl PlacesSidebar {
         if pics.is_dir() {
             places.push(PlaceEntry {
                 label: "Pictures".into(),
+                sub_label: None,
                 icon: "folder-pictures".into(),
                 path: Some(pics),
             });
         }
         places.push(PlaceEntry {
             label: "Applications".into(),
+            sub_label: None,
             icon: "folder-applications".into(),
             path: Some(PathBuf::from("/usr/share/applications")),
         });
@@ -153,28 +158,32 @@ impl PlacesSidebar {
         // 2. Devices
         let mut devices = vec![PlaceEntry {
             label: "File System".into(),
+            sub_label: None,
             icon: "drive-harddisk".into(),
             path: Some(PathBuf::from("/")),
         }];
         for (lbl, mp) in discover_extra_mounts() {
             devices.push(PlaceEntry {
                 label: lbl,
+                sub_label: None,
                 icon: "drive-harddisk".into(),
                 path: Some(mp),
             });
         }
 
-        // 3. Network (ferrite-netfs mounted shares + Browse Network)
+        // 3. Network (ferrite-netfs mounted shares with right-aligned muted host + Browse Network)
         let mut network = Vec::new();
-        for (lbl, mp) in discover_netfs_mounts() {
+        for (share, host, mp) in discover_netfs_mounts() {
             network.push(PlaceEntry {
-                label: lbl,
+                label: share,
+                sub_label: host,
                 icon: "folder-remote".into(),
                 path: Some(mp),
             });
         }
         network.push(PlaceEntry {
             label: "Browse Network".into(),
+            sub_label: None,
             icon: "network-workgroup".into(),
             path: None,
         });
@@ -211,6 +220,13 @@ impl PlacesSidebar {
 
                 h.append(&img);
                 h.append(&l);
+                if let Some(ref host) = pe.sub_label {
+                    let sub = gtk4::Label::new(Some(host));
+                    sub.add_css_class("ferrite-rail-sub-right");
+                    sub.set_halign(gtk4::Align::End);
+                    sub.set_ellipsize(pango::EllipsizeMode::End);
+                    h.append(&sub);
+                }
                 row.set_child(Some(&h));
                 self.list.append(&row);
                 map.push(Some(pe));
@@ -275,7 +291,7 @@ fn discover_extra_mounts() -> Vec<(String, PathBuf)> {
     out
 }
 
-fn discover_netfs_mounts() -> Vec<(String, PathBuf)> {
+fn discover_netfs_mounts() -> Vec<(String, Option<String>, PathBuf)> {
     let mut out = Vec::new();
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".into());
     let base_prefix = format!("{}/ferrite-netfs/", runtime.trim_end_matches('/'));
@@ -289,23 +305,24 @@ fn discover_netfs_mounts() -> Vec<(String, PathBuf)> {
         if !mp.starts_with(&base_prefix) {
             continue;
         }
-        // Unescape octal spaces in /proc/mounts (`\040`)
         let mp_clean = mp.replace("\\040", " ");
         let path = PathBuf::from(&mp_clean);
-        // Prefer clean label from SMB device spec (`//192.168.1.10/share` -> `share (192.168.1.10)`)
-        let label = if let Some(rest) = dev.strip_prefix("//") {
+        // Split SMB device spec (`//192.168.0.167/y` -> share="y", host=Some("192.168.0.167"))
+        let (share, host) = if let Some(rest) = dev.strip_prefix("//") {
             let clean_rest = rest.replace("\\040", " ");
-            if let Some((host, share)) = clean_rest.split_once('/') {
-                format!("{share} ({host})")
+            if let Some((h, s)) = clean_rest.split_once('/') {
+                (s.to_string(), Some(h.to_string()))
             } else {
-                clean_rest
+                (clean_rest, None)
             }
         } else {
-            path.file_name()
+            let name = path
+                .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or(mp_clean)
+                .unwrap_or(mp_clean);
+            (name, None)
         };
-        out.push((label, path));
+        out.push((share, host, path));
     }
     out
 }

@@ -26,10 +26,10 @@ window.ferrite-launcher.background {
 }
 
 .fl-card {
-  background: linear-gradient(180deg, rgba(30, 33, 42, 0.975), rgba(21, 23, 30, 0.985));
+  background: linear-gradient(180deg, #1d2029, #15171e);
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.50), 0 3px 8px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid #2e3240;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52), 0 3px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   margin: 32px 44px 54px 44px;
 }
 
@@ -107,8 +107,8 @@ list.fl-list > row.fl-app-row:hover {
 
 list.fl-list > row.fl-app-row:selected,
 list.fl-list > row.fl-app-row:selected:hover {
-  background-color: rgba(139, 136, 249, 0.14);
-  border-color: rgba(139, 136, 249, 0.28);
+  background-color: rgba(255, 255, 255, 0.095);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .fl-app-name {
@@ -329,11 +329,10 @@ struct LauncherState {
 impl LauncherState {
     fn rebuild(&self, query: &str) {
         let q = query.trim().to_ascii_lowercase();
+        self.visible_rows.borrow_mut().clear();
         while let Some(ch) = self.list_box.first_child() {
             self.list_box.remove(&ch);
         }
-        let mut vis = self.visible_rows.borrow_mut();
-        vis.clear();
         self.selected_pos.set(0);
 
         let mut matched: Vec<(u8, usize)> = Vec::new();
@@ -368,6 +367,7 @@ impl LauncherState {
             return;
         }
 
+        let mut new_vis: Vec<(gtk4::ListBoxRow, usize)> = Vec::with_capacity(matched.len());
         let mut last_sec = "";
         for &(_, idx) in &matched {
             let app = &self.all_apps[idx];
@@ -417,23 +417,27 @@ impl LauncherState {
             h.append(&col);
             row.set_child(Some(&h));
             self.list_box.append(&row);
-            vis.push((row, idx));
+            new_vis.push((row, idx));
         }
 
-        if let Some((first_row, _)) = vis.first() {
-            self.list_box.select_row(Some(first_row));
+        let first_row = new_vis.first().map(|(r, _)| r.clone());
+        *self.visible_rows.borrow_mut() = new_vis;
+        if let Some(ref r) = first_row {
+            self.list_box.select_row(Some(r));
         }
     }
 
     fn select_pos(&self, pos: usize) {
-        let vis = self.visible_rows.borrow();
-        if vis.is_empty() {
-            return;
-        }
-        let clamped = pos.min(vis.len() - 1);
-        self.selected_pos.set(clamped);
-        let (ref row, _) = vis[clamped];
-        self.list_box.select_row(Some(row));
+        let row = {
+            let vis = self.visible_rows.borrow();
+            if vis.is_empty() {
+                return;
+            }
+            let clamped = pos.min(vis.len() - 1);
+            self.selected_pos.set(clamped);
+            vis[clamped].0.clone()
+        };
+        self.list_box.select_row(Some(&row));
         row.grab_focus();
     }
 
@@ -568,12 +572,10 @@ pub fn run_launcher() {
         let st_rs = st.clone();
         list_box.connect_row_selected(move |_, row| {
             let Some(row) = row else { return };
-            let pos = st_rs
-                .visible_rows
-                .borrow()
-                .iter()
-                .position(|(r, _)| r == row);
-            if let Some(p) = pos {
+            let Ok(vis) = st_rs.visible_rows.try_borrow() else {
+                return;
+            };
+            if let Some(p) = vis.iter().position(|(r, _)| r == row) {
                 st_rs.selected_pos.set(p);
             }
         });
@@ -615,13 +617,9 @@ pub fn run_launcher() {
         });
         window.add_controller(key_ctl);
 
-        // Dismiss on focus lost after short grace window
-        let st_foc = st.clone();
-        window.connect_is_active_notify(move |w| {
-            if !w.is_active() && st_foc.opened_at.elapsed() >= Duration::from_millis(240) {
-                w.close();
-            }
-        });
+        // Note: Do NOT connect `is_active_notify` on a Wayland layer-shell Exclusive surface;
+        // `xdg_toplevel` activation does not apply to layer surfaces and closes prematurely.
+        // Launcher dismisses cleanly on Escape, Return, click, or Super+Space toggle IPC.
 
         // Poll toggle IPC socket
         let ipc_tick = ipc_act.clone();

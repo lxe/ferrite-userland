@@ -1,5 +1,6 @@
 //! Native GTK4 File Manager window (`ferrite-files`) with tabs and Split View (`F3`).
 
+use ferrite_ui::components::{make_menu_row, FerResizableShell, FerToggleMenuItem};
 use ferrite_ui::file_item::{DirStats, FileItem};
 use ferrite_ui::file_ops::{
     create_folder, delete_paths_permanently, load_file_clipboard, open_file_item, open_terminal_in,
@@ -45,77 +46,6 @@ impl TabState {
                 .unwrap_or_else(|| self.dir.to_string_lossy().into_owned())
         }
     }
-}
-
-struct ToggleMenuItem {
-    button: gtk4::Button,
-    check_lbl: gtk4::Label,
-    state: Rc<Cell<bool>>,
-}
-
-impl ToggleMenuItem {
-    fn new(label: &str, shortcut: &str, initial: bool, on_toggle: impl Fn(bool) + 'static) -> Self {
-        let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        let check_lbl = gtk4::Label::new(Some("✓"));
-        check_lbl.add_css_class(if initial {
-            "ferrite-menu-check"
-        } else {
-            "ferrite-menu-check-off"
-        });
-        check_lbl.set_halign(gtk4::Align::Center);
-
-        let l = gtk4::Label::new(Some(label));
-        l.set_halign(gtk4::Align::Start);
-        l.set_hexpand(true);
-
-        h.append(&check_lbl);
-        h.append(&l);
-        if !shortcut.is_empty() {
-            let s = gtk4::Label::new(Some(shortcut));
-            s.add_css_class("ferrite-menu-shortcut");
-            s.set_halign(gtk4::Align::End);
-            h.append(&s);
-        }
-
-        let button = gtk4::Button::new();
-        button.add_css_class("ferrite-menu-item");
-        button.set_child(Some(&h));
-
-        let state = Rc::new(Cell::new(initial));
-        let st_c = state.clone();
-        let chk_c = check_lbl.clone();
-        button.connect_clicked(move |_| {
-            let next = !st_c.get();
-            st_c.set(next);
-            apply_check_style(&chk_c, next);
-            on_toggle(next);
-        });
-
-        Self {
-            button,
-            check_lbl,
-            state,
-        }
-    }
-
-    fn set_active(&self, v: bool) {
-        self.state.set(v);
-        apply_check_style(&self.check_lbl, v);
-    }
-
-    fn is_active(&self) -> bool {
-        self.state.get()
-    }
-}
-
-fn apply_check_style(lbl: &gtk4::Label, active: bool) {
-    lbl.remove_css_class("ferrite-menu-check");
-    lbl.remove_css_class("ferrite-menu-check-off");
-    lbl.add_css_class(if active {
-        "ferrite-menu-check"
-    } else {
-        "ferrite-menu-check-off"
-    });
 }
 
 struct ManagerState {
@@ -274,18 +204,29 @@ impl ManagerState {
             let cur = self.pane_left.current_dir();
             *self.right_state.borrow_mut() = TabState::new(cur.clone());
             self.pane_right.set_show_hidden(self.pane_left.show_hidden());
+            self.pane_right.set_show_preview(self.pane_left.is_preview_visible());
             self.pane_right.load_dir(&cur);
             self.pane_right.root.set_visible(true);
-            let half = (self.paned.width() / 2).max(360);
+            if self.paned.end_child().is_none() {
+                self.paned.set_end_child(Some(&self.pane_right.root));
+            }
+            let half = (self.paned.width() / 2).max(260);
             self.paned.set_position(half);
             self.active_side.set(1);
             self.sync_pane_chrome();
-            self.pane_right.column_view.grab_focus();
+            let cv = self.pane_right.column_view.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                cv.grab_focus();
+            });
         } else {
+            self.paned.set_end_child(None::<&gtk4::Widget>);
             self.pane_right.root.set_visible(false);
             self.active_side.set(0);
             self.sync_pane_chrome();
-            self.pane_left.column_view.grab_focus();
+            let cv = self.pane_left.column_view.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                cv.grab_focus();
+            });
         }
     }
 
@@ -782,9 +723,14 @@ impl ManagerState {
         let has_clip = load_file_clipboard().is_some();
 
         let pop = gtk4::Popover::new();
-        pop.set_parent(&pane.column_view);
+        pop.set_parent(&pane.root);
         pop.set_has_arrow(false);
-        pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        pop.set_autohide(true);
+        let pt = pane
+            .column_view
+            .compute_point(&pane.root, &gtk4::graphene::Point::new(x as f32, y as f32))
+            .unwrap_or_else(|| gtk4::graphene::Point::new(x as f32, y as f32));
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(pt.x() as i32, pt.y() as i32, 1, 1)));
 
         let menu = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
@@ -899,28 +845,25 @@ impl ManagerState {
         }));
 
         pop.set_child(Some(&menu));
+        let st_cl = Rc::downgrade(self);
+        pop.connect_closed(move |p| {
+            let p_un = p.clone();
+            let st_w = st_cl.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                if let Some(st) = st_w.upgrade() {
+                    let mut slot = st.ctx_popover.borrow_mut();
+                    if slot.as_ref() == Some(&p_un) {
+                        slot.take();
+                    }
+                }
+                if p_un.parent().is_some() {
+                    p_un.unparent();
+                }
+            });
+        });
         *self.ctx_popover.borrow_mut() = Some(pop.clone());
         pop.popup();
     }
-}
-
-fn make_menu_row(label: &str, shortcut: &str, on_click: impl Fn() + 'static) -> gtk4::Button {
-    let h = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
-    let l = gtk4::Label::new(Some(label));
-    l.set_halign(gtk4::Align::Start);
-    l.set_hexpand(true);
-    h.append(&l);
-    if !shortcut.is_empty() {
-        let s = gtk4::Label::new(Some(shortcut));
-        s.add_css_class("ferrite-menu-shortcut");
-        s.set_halign(gtk4::Align::End);
-        h.append(&s);
-    }
-    let btn = gtk4::Button::new();
-    btn.add_css_class("ferrite-menu-item");
-    btn.set_child(Some(&h));
-    btn.connect_clicked(move |_| on_click());
-    btn
 }
 
 fn show_text_prompt(
@@ -1030,13 +973,14 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
     path_entry.add_css_class("ferrite-path-entry");
     path_entry.set_hexpand(true);
     path_entry.set_valign(gtk4::Align::Center);
-    path_entry.set_margin_start(8);
-    path_entry.set_margin_end(8);
+    path_entry.set_margin_start(36);
+    path_entry.set_margin_end(36);
 
     let menu_btn = gtk4::MenuButton::new();
     menu_btn.set_icon_name("open-menu-symbolic");
     menu_btn.add_css_class("ferrite-menu-btn");
     menu_btn.set_tooltip_text(Some("Menu"));
+    menu_btn.set_valign(gtk4::Align::Center);
     menu_btn.set_focusable(false);
 
     let close_btn = make_close_button();
@@ -1057,25 +1001,23 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
     tab_bar.set_visible(false);
     root_v.append(&tab_bar);
 
-    // ---- Main Body: Places Sidebar + Split-capable FilePane ----
-    let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    body.set_hexpand(true);
-    body.set_vexpand(true);
-
+    // ---- Main Body: Resizable Places Sidebar + Split-capable FilePane ----
     let pane_left = FilePane::new(FilePaneConfig {
         selection: SelectionKind::Multiple,
         show_image_preview: false,
-        folders_first: true,
+        folders_first: false,
         show_hidden: false,
         filter_exts: Vec::new(),
     });
+    pane_left.root.set_size_request(240, -1);
     let pane_right = FilePane::new(FilePaneConfig {
         selection: SelectionKind::Multiple,
         show_image_preview: false,
-        folders_first: true,
+        folders_first: false,
         show_hidden: false,
         filter_exts: Vec::new(),
     });
+    pane_right.root.set_size_request(240, -1);
     pane_right.root.set_visible(false);
 
     let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
@@ -1083,11 +1025,11 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
     paned.set_hexpand(true);
     paned.set_vexpand(true);
     paned.set_start_child(Some(&pane_left.root));
-    paned.set_end_child(Some(&pane_right.root));
+    paned.set_end_child(None::<&gtk4::Widget>);
     paned.set_resize_start_child(true);
     paned.set_resize_end_child(true);
-    paned.set_shrink_start_child(false);
-    paned.set_shrink_end_child(false);
+    paned.set_shrink_start_child(true);
+    paned.set_shrink_end_child(true);
 
     let state_slot: Rc<RefCell<Option<Rc<ManagerState>>>> = Rc::new(RefCell::new(None));
     let slot_sb = state_slot.clone();
@@ -1097,9 +1039,8 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
         }
     }));
 
-    body.append(&sidebar.root);
-    body.append(&paned);
-    root_v.append(&body);
+    let shell = FerResizableShell::new(&sidebar.root, &paned, 204, 156);
+    root_v.append(&shell.paned);
 
     // ---- Statusbar ----
     let statusbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
@@ -1141,6 +1082,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
 
     // ---- Overflow Popover Menu ----
     let menu_pop = gtk4::Popover::new();
+    menu_pop.set_has_arrow(false);
     let mbox = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
     let st_m1 = st.clone();
@@ -1167,27 +1109,36 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
 
     let st_sp = st.clone();
     let mp_sp = menu_pop.clone();
-    let split_toggle = Rc::new(ToggleMenuItem::new("Split View", "F3", false, move |on| {
+    let split_toggle = Rc::new(FerToggleMenuItem::new("Split View", "F3", false, move |on| {
         mp_sp.popdown();
-        st_sp.set_split_view(on);
+        let st_defer = st_sp.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            st_defer.set_split_view(on);
+        });
     }));
     mbox.append(&split_toggle.button);
 
     let st_pv = st.clone();
     let mp_pv = menu_pop.clone();
-    let preview_toggle = Rc::new(ToggleMenuItem::new("Image Preview", "Ctrl+P", false, move |on| {
+    let preview_toggle = Rc::new(FerToggleMenuItem::new("Image Preview", "Ctrl+P", false, move |on| {
         mp_pv.popdown();
-        st_pv.pane_left.set_show_preview(on);
-        st_pv.pane_right.set_show_preview(on);
+        let st_defer = st_pv.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            st_defer.pane_left.set_show_preview(on);
+            st_defer.pane_right.set_show_preview(on);
+        });
     }));
     mbox.append(&preview_toggle.button);
 
     let st_hd = st.clone();
     let mp_hd = menu_pop.clone();
-    let hidden_toggle = Rc::new(ToggleMenuItem::new("Show Hidden Files", "Ctrl+H", false, move |on| {
+    let hidden_toggle = Rc::new(FerToggleMenuItem::new("Show Hidden Files", "Ctrl+H", false, move |on| {
         mp_hd.popdown();
-        st_hd.pane_left.set_show_hidden(on);
-        st_hd.pane_right.set_show_hidden(on);
+        let st_defer = st_hd.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            st_defer.pane_left.set_show_hidden(on);
+            st_defer.pane_right.set_show_hidden(on);
+        });
     }));
     mbox.append(&hidden_toggle.button);
 
@@ -1233,9 +1184,10 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
             }
         });
 
-        // Clicking either pane activates it in Split View
+        // Clicking either pane activates it in Split View (Capture phase so GtkListView can't swallow it)
         let lclick = gtk4::GestureClick::new();
         lclick.set_button(1);
+        lclick.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let st_lc = st.clone();
         lclick.connect_pressed(move |_, _, _, _| {
             if st_lc.split_active.get() && st_lc.active_side.get() != side {
@@ -1244,12 +1196,16 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf) {
         });
         pane.column_view.add_controller(lclick);
 
-        // Right-click context menu
+        // Right-click context menu (Capture phase so GtkColumnView's internal ListView can't eat button 3)
         let rclick = gtk4::GestureClick::new();
         rclick.set_button(3);
+        rclick.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let st_rc = st.clone();
         rclick.connect_pressed(move |_, _, x, y| {
-            st_rc.show_context_menu(side, x, y);
+            let st_pop = st_rc.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                st_pop.show_context_menu(side, x, y);
+            });
         });
         pane.column_view.add_controller(rclick);
     }

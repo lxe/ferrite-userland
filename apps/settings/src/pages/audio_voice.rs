@@ -1,8 +1,8 @@
 //! Sound (ALSA / FerriteMix output + live mic meter) and Dictation (YapYap) pages.
 
 use super::{
-    append_row, make_dropdown, make_group, make_pill, make_status_banner, set_pill, show_banner,
-    wrap_page,
+    append_row, append_row_with_badge, make_dropdown, make_group, make_pill, make_status_banner,
+    set_pill, show_banner, wrap_page,
 };
 use crate::audio;
 use crate::yapyap::{self, DownloadProgress, WHISPER_MODELS};
@@ -398,14 +398,12 @@ pub fn build_dictation_page() -> gtk4::ScrolledWindow {
     let (g_run, w_run) = make_group("YapYap Service");
     let state_pill = make_pill("Stopped", "neutral");
     let ctl_btn = gtk4::Button::with_label("Start");
-    let ctl_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-    ctl_box.append(&state_pill);
-    ctl_box.append(&ctl_btn);
-    append_row(
+    append_row_with_badge(
         &w_run,
         "Dictation Daemon",
         Some("Hold your hotkey chord anywhere to dictate directly into the focused app."),
-        &ctl_box,
+        &state_pill,
+        &ctl_btn,
         false,
     );
 

@@ -1,5 +1,6 @@
 //! High-performance virtualized GTK4 `FilePane` built on `GtkColumnView` + `GioListStore`
-//! + `GtkSortListModel` (native `GtkSectionModel` Finder Date Groups!) + optional Image Preview.
+//! + `GtkSortListModel` (native `GtkSectionModel` Finder Date Groups!) + persistent fixed-width
+//! Inspector & Image Preview rail.
 
 use crate::file_item::{is_image_path, scan_directory, DirStats, FileItem};
 use crate::format_size;
@@ -7,6 +8,8 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -29,7 +32,7 @@ impl Default for FilePaneConfig {
         Self {
             selection: SelectionKind::Multiple,
             show_image_preview: false,
-            folders_first: true,
+            folders_first: false,
             show_hidden: false,
             filter_exts: Vec::new(),
         }
@@ -45,9 +48,11 @@ pub struct FilePane {
     date_col: gtk4::ColumnViewColumn,
     header_factory: gtk4::SignalListItemFactory,
     preview_pane: gtk4::Box,
+    preview_visual_stack: gtk4::Stack,
     preview_picture: gtk4::Picture,
+    preview_icon: gtk4::Image,
     preview_title: gtk4::Label,
-    preview_meta: gtk4::Label,
+    preview_stats_well: gtk4::Box,
     empty_label: gtk4::Label,
     stack: gtk4::Stack,
     current_dir: Rc<RefCell<PathBuf>>,
@@ -202,7 +207,7 @@ impl FilePane {
             }
         });
         let type_col = gtk4::ColumnViewColumn::new(Some("Type"), Some(type_factory));
-        type_col.set_fixed_width(150);
+        type_col.set_fixed_width(148);
         type_col.set_resizable(true);
         let ff_type = folders_first.clone();
         type_col.set_sorter(Some(&gtk4::CustomSorter::new(move |a, b| {
@@ -215,7 +220,7 @@ impl FilePane {
         })));
         col_view.append_column(&type_col);
 
-        // ---- Column 4: Date Modified (Default sort: Descending + Native Section Headers!) ----
+        // ---- Column 4: Date Modified (Default sort: Descending + Native Date Groups) ----
         let date_factory = gtk4::SignalListItemFactory::new();
         date_factory.connect_setup(|_, obj| {
             let Some(li) = obj.downcast_ref::<gtk4::ListItem>() else {
@@ -238,15 +243,13 @@ impl FilePane {
             }
         });
         let date_col = gtk4::ColumnViewColumn::new(Some("Date Modified"), Some(date_factory));
-        date_col.set_fixed_width(148);
+        date_col.set_fixed_width(142);
         date_col.set_resizable(true);
-        let ff_date = folders_first.clone();
         date_col.set_sorter(Some(&gtk4::CustomSorter::new(move |a, b| {
             let a = a.downcast_ref::<FileItem>().unwrap();
             let b = b.downcast_ref::<FileItem>().unwrap();
-            // Note: GTK's ColumnViewSorter automatically inverts this when order == Descending!
-            // Keep folder-first grouping handled by section_sorter when active.
-            let _ = ff_date.get();
+            // GTK's ColumnViewSorter automatically inverts this when order == Descending.
+            // Files and folders are strictly intermingled by Date Modified.
             a.mtime()
                 .cmp(&b.mtime())
                 .then_with(|| b.name_lower().cmp(&a.name_lower()))
@@ -254,7 +257,7 @@ impl FilePane {
         })));
         col_view.append_column(&date_col);
 
-        // ---- Native GTK4 Section Header Factory (GtkListHeader -> Finder Date Groups!) ----
+        // ---- Native GTK4 Section Header Factory (Finder Date Groups, files & folders intermingled) ----
         let header_factory = gtk4::SignalListItemFactory::new();
         header_factory.connect_setup(|_, obj| {
             let Some(hdr) = obj.downcast_ref::<gtk4::ListHeader>() else {
@@ -265,7 +268,6 @@ impl FilePane {
             lbl.set_halign(gtk4::Align::Start);
             hdr.set_child(Some(&lbl));
         });
-        let ff_hdr = folders_first.clone();
         header_factory.connect_bind(move |_, obj| {
             let Some(hdr) = obj.downcast_ref::<gtk4::ListHeader>() else {
                 return;
@@ -274,11 +276,7 @@ impl FilePane {
                 return;
             };
             if let Some(lbl) = hdr.child().and_downcast::<gtk4::Label>() {
-                if ff_hdr.get() && item.is_dir() {
-                    lbl.set_text("Folders");
-                } else {
-                    lbl.set_text(&item.date_group_label());
-                }
+                lbl.set_text(&item.date_group_label());
             }
         });
 
@@ -318,36 +316,96 @@ impl FilePane {
         stack.add_named(&empty_label, Some("empty"));
         stack.set_visible_child_name("list");
 
-        // Live Image Preview Rail (auto-shown when selecting an image if enabled)
-        let preview_pane = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        // ---- Persistent Fixed-Width Inspector & Image Preview Rail ----
+        // Once opened, stays open at a constant 284px width. Images scale inside the
+        // bounded preview frame and full file statistics appear below for all items.
+        let preview_pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         preview_pane.add_css_class("ferrite-preview-pane");
-        preview_pane.set_width_request(280);
+        preview_pane.set_size_request(284, -1);
+        preview_pane.set_hexpand(false);
         preview_pane.set_valign(gtk4::Align::Fill);
 
-        let pv_center = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-        pv_center.set_valign(gtk4::Align::Center);
-        pv_center.set_vexpand(true);
+        let pv_inner = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        pv_inner.set_hexpand(false);
+        pv_inner.set_valign(gtk4::Align::Start);
 
+        // Fixed-size preview frame (never resizes based on image dimensions)
+        let preview_frame = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        preview_frame.add_css_class("ferrite-preview-frame");
+        preview_frame.set_size_request(254, 176);
+        preview_frame.set_halign(gtk4::Align::Fill);
+        preview_frame.set_valign(gtk4::Align::Start);
+        preview_frame.set_hexpand(false);
+        preview_frame.set_vexpand(false);
+
+        let preview_visual_stack = gtk4::Stack::new();
+        preview_visual_stack.set_hexpand(true);
+        preview_visual_stack.set_vexpand(true);
+
+        // Visual 1: Empty placeholder ("Select a file to preview")
+        let empty_pv = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        empty_pv.set_halign(gtk4::Align::Center);
+        empty_pv.set_valign(gtk4::Align::Center);
+        let empty_ico = gtk4::Image::from_icon_name("document-open-symbolic");
+        empty_ico.set_pixel_size(34);
+        empty_ico.add_css_class("ferrite-preview-empty-icon");
+        let empty_ttl = gtk4::Label::new(Some("Select a file to preview"));
+        empty_ttl.add_css_class("ferrite-preview-title");
+        empty_ttl.set_halign(gtk4::Align::Center);
+        let empty_sub = gtk4::Label::new(Some("Images & file details appear here"));
+        empty_sub.add_css_class("ferrite-preview-meta");
+        empty_sub.set_halign(gtk4::Align::Center);
+        empty_pv.append(&empty_ico);
+        empty_pv.append(&empty_ttl);
+        empty_pv.append(&empty_sub);
+
+        // Visual 2: Scaled image inside bounded container
         let preview_picture = gtk4::Picture::new();
         preview_picture.set_can_shrink(true);
         preview_picture.set_content_fit(gtk4::ContentFit::Contain);
-        preview_picture.set_size_request(244, 150);
+        preview_picture.set_halign(gtk4::Align::Center);
+        preview_picture.set_valign(gtk4::Align::Center);
+        preview_picture.set_size_request(236, 158);
+        preview_picture.set_hexpand(false);
+        preview_picture.set_vexpand(false);
+
+        // Visual 3: Non-previewable file / folder / multi-select icon
+        let icon_wrap = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        icon_wrap.set_halign(gtk4::Align::Center);
+        icon_wrap.set_valign(gtk4::Align::Center);
+        let preview_icon = gtk4::Image::from_icon_name("text-plain");
+        preview_icon.set_pixel_size(48);
+        icon_wrap.append(&preview_icon);
+
+        preview_visual_stack.add_named(&empty_pv, Some("empty"));
+        preview_visual_stack.add_named(&preview_picture, Some("image"));
+        preview_visual_stack.add_named(&icon_wrap, Some("icon"));
+        preview_visual_stack.set_visible_child_name("empty");
+        preview_frame.append(&preview_visual_stack);
 
         let preview_title = gtk4::Label::new(None);
         preview_title.add_css_class("ferrite-preview-title");
-        preview_title.set_halign(gtk4::Align::Center);
+        preview_title.set_halign(gtk4::Align::Start);
         preview_title.set_ellipsize(pango::EllipsizeMode::Middle);
         preview_title.set_max_width_chars(28);
+        preview_title.set_visible(false);
 
-        let preview_meta = gtk4::Label::new(None);
-        preview_meta.add_css_class("ferrite-preview-meta");
-        preview_meta.set_halign(gtk4::Align::Center);
+        let preview_stats_well = crate::make_well();
+        preview_stats_well.set_visible(false);
 
-        pv_center.append(&preview_picture);
-        pv_center.append(&preview_title);
-        pv_center.append(&preview_meta);
-        preview_pane.append(&pv_center);
-        preview_pane.set_visible(false);
+        pv_inner.append(&preview_frame);
+        pv_inner.append(&preview_title);
+        pv_inner.append(&preview_stats_well);
+
+        let pv_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .vexpand(true)
+            .hexpand(false)
+            .child(&pv_inner)
+            .build();
+        preview_pane.append(&pv_scroll);
+        preview_pane.set_visible(cfg.show_image_preview);
 
         let root = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         root.set_hexpand(true);
@@ -364,9 +422,11 @@ impl FilePane {
             date_col,
             header_factory,
             preview_pane,
+            preview_visual_stack,
             preview_picture,
+            preview_icon,
             preview_title,
-            preview_meta,
+            preview_stats_well,
             empty_label,
             stack,
             current_dir: Rc::new(RefCell::new(PathBuf::from("/"))),
@@ -391,7 +451,7 @@ impl FilePane {
             });
         }
 
-        // Default sort: Date Modified descending (with Finder Date Groups!)
+        // Default sort: Date Modified descending (with Finder Date Groups, files & folders intermingled)
         pane.column_view
             .sort_by_column(Some(&pane.date_col), gtk4::SortType::Descending);
         if let Some(s) = pane
@@ -402,7 +462,7 @@ impl FilePane {
             pane.sync_date_grouping(&s);
         }
 
-        // Selection changed -> update preview & notify caller
+        // Selection changed -> update inspector/preview & notify caller
         let p_weak = Rc::downgrade(&pane);
         pane.selection_model
             .connect_selection_changed(move |_, _, _| {
@@ -420,18 +480,9 @@ impl FilePane {
             .is_some_and(|c| c == self.date_col);
         if is_date {
             let ascending = sorter.primary_sort_order() == gtk4::SortType::Ascending;
-            let ff = self.folders_first.get();
             let sec_sorter = gtk4::CustomSorter::new(move |a, b| {
                 let a = a.downcast_ref::<FileItem>().unwrap();
                 let b = b.downcast_ref::<FileItem>().unwrap();
-                if ff {
-                    match (a.is_dir(), b.is_dir()) {
-                        (true, false) => return Ordering::Less.into(),
-                        (false, true) => return Ordering::Greater.into(),
-                        (true, true) => return Ordering::Equal.into(),
-                        (false, false) => {}
-                    }
-                }
                 let ord = a.date_group_rank().cmp(&b.date_group_rank());
                 if ascending {
                     ord.reverse().into()
@@ -509,9 +560,16 @@ impl FilePane {
         self.reload();
     }
 
+    pub fn is_preview_visible(&self) -> bool {
+        self.preview_pane.is_visible()
+    }
+
     pub fn set_show_preview(&self, enabled: bool) {
         self.show_preview.set(enabled);
-        self.update_preview();
+        self.preview_pane.set_visible(enabled);
+        if enabled {
+            self.update_preview();
+        }
     }
 
     pub fn select_all(&self) {
@@ -613,38 +671,135 @@ impl FilePane {
         }
     }
 
+    fn clear_preview_stats(&self) {
+        while let Some(ch) = self.preview_stats_well.first_child() {
+            self.preview_stats_well.remove(&ch);
+        }
+    }
+
+    fn push_stat_row(&self, key: &str, value: &str, sep: bool) {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        row.add_css_class("ferrite-preview-stat-row");
+        if sep {
+            row.add_css_class("sh-well-row-sep");
+        }
+        let k = gtk4::Label::new(Some(key));
+        k.add_css_class("ferrite-preview-stat-key");
+        k.set_halign(gtk4::Align::Start);
+
+        let v = gtk4::Label::new(Some(value));
+        v.add_css_class("ferrite-preview-stat-val");
+        v.set_halign(gtk4::Align::End);
+        v.set_hexpand(true);
+        v.set_ellipsize(pango::EllipsizeMode::Middle);
+        v.set_max_width_chars(24);
+
+        row.append(&k);
+        row.append(&v);
+        self.preview_stats_well.append(&row);
+    }
+
     fn update_preview(&self) {
         if !self.show_preview.get() {
             self.preview_pane.set_visible(false);
             return;
         }
+        // Keep the inspector rail open continuously once enabled
+        self.preview_pane.set_visible(true);
+        self.clear_preview_stats();
+
         let sel = self.selected_items();
-        if sel.len() != 1 || sel[0].is_dir() {
-            self.preview_pane.set_visible(false);
+        if sel.is_empty() {
+            self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
+            self.preview_visual_stack.set_visible_child_name("empty");
+            self.preview_title.set_visible(false);
+            self.preview_stats_well.set_visible(false);
             return;
         }
+
+        if sel.len() > 1 {
+            let folders = sel.iter().filter(|i| i.is_dir()).count();
+            let files = sel.len() - folders;
+            let total_bytes: u64 = sel.iter().filter(|i| !i.is_dir()).map(|i| i.size()).sum();
+
+            self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
+            self.preview_icon.set_icon_name(Some("edit-copy-symbolic"));
+            self.preview_visual_stack.set_visible_child_name("icon");
+
+            self.preview_title
+                .set_text(&format!("{} items selected", sel.len()));
+            self.preview_title.set_visible(true);
+
+            self.push_stat_row("Selected", &format!("{} items", sel.len()), false);
+            if folders > 0 {
+                self.push_stat_row("Folders", &folders.to_string(), true);
+            }
+            if files > 0 {
+                self.push_stat_row("Files", &files.to_string(), true);
+                self.push_stat_row("Total Size", &format_size(total_bytes), true);
+            }
+            self.preview_stats_well.set_visible(true);
+            return;
+        }
+
         let item = &sel[0];
         let path = item.path();
-        if !is_image_path(&path) {
-            self.preview_pane.set_visible(false);
-            return;
-        }
-        // Query native image dimensions + load scaled thumbnail efficiently (instant even on 7680x2160!)
-        let dims = gdk_pixbuf::Pixbuf::file_info(&path).map(|(_, w, h)| (w, h));
-        if let Ok(pb) = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 520, 360, true) {
-            let tex = gtk4::gdk::Texture::for_pixbuf(&pb);
-            self.preview_picture.set_paintable(Some(&tex));
-            self.preview_title.set_text(&item.display_name());
-            let sz = format_size(item.size());
-            if let Some((w, h)) = dims {
-                self.preview_meta.set_text(&format!("{w} × {h}  ·  {sz}"));
-            } else {
-                self.preview_meta.set_text(&sz);
+        self.preview_title.set_text(&item.display_name());
+        self.preview_title.set_visible(true);
+
+        let mut img_dims: Option<(i32, i32)> = None;
+        let mut showed_image = false;
+
+        if !item.is_dir() && is_image_path(&path) {
+            img_dims = gdk_pixbuf::Pixbuf::file_info(&path).map(|(_, w, h)| (w, h));
+            if let Ok(pb) = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 480, 320, true) {
+                let tex = gtk4::gdk::Texture::for_pixbuf(&pb);
+                self.preview_picture.set_paintable(Some(&tex));
+                self.preview_visual_stack.set_visible_child_name("image");
+                showed_image = true;
             }
-            self.preview_pane.set_visible(true);
-        } else {
-            self.preview_pane.set_visible(false);
         }
+
+        if !showed_image {
+            self.preview_picture.set_paintable(None::<&gtk4::gdk::Paintable>);
+            let iname = item.icon_name();
+            if iname.starts_with('/') {
+                self.preview_icon.set_from_file(Some(&iname));
+            } else {
+                self.preview_icon.set_icon_name(Some(&iname));
+            }
+            self.preview_visual_stack.set_visible_child_name("icon");
+        }
+
+        // Always populate full file statistics below the preview / icon
+        self.push_stat_row("Kind", &item.mime_desc(), false);
+        if let Some((w, h)) = img_dims {
+            self.push_stat_row("Dimensions", &format!("{w} × {h}"), true);
+        }
+        if item.is_dir() {
+            let count = fs::read_dir(&path)
+                .map(|rd| rd.count())
+                .unwrap_or(0);
+            let txt = if count == 1 {
+                "1 item".to_string()
+            } else {
+                format!("{count} items")
+            };
+            self.push_stat_row("Contents", &txt, true);
+        } else {
+            self.push_stat_row("Size", &format_size(item.size()), true);
+        }
+        self.push_stat_row("Modified", &item.date_display(), true);
+        if let Ok(meta) = fs::metadata(&path) {
+            let mode = meta.permissions().mode() & 0o7777;
+            self.push_stat_row("Permissions", &format!("{mode:04o}"), true);
+        }
+        if item.is_symlink() {
+            if let Ok(target) = fs::read_link(&path) {
+                self.push_stat_row("Target", &target.to_string_lossy(), true);
+            }
+        }
+        self.preview_stats_well.set_visible(true);
     }
 }
 

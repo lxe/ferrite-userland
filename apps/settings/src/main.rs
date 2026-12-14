@@ -15,6 +15,7 @@ mod system;
 mod time_ntp;
 mod yapyap;
 
+use ferrite_ui::components::{FerResizableShell, FerSearchPill};
 use ferrite_ui::{configure_window, init_ferrite_env, init_ferrite_theme, make_close_button};
 use gtk4::gdk;
 use gtk4::gio;
@@ -32,34 +33,6 @@ use std::time::Duration;
 const SETTINGS_CSS: &str = r#"
 .sh-rail-search {
   margin: 10px 10px 6px 10px;
-}
-
-.sh-rail-search entry {
-  min-height: 28px;
-  font-size: 12.5px;
-}
-
-.sh-row-title {
-  color: #eef0f6;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.sh-row-sub {
-  color: #8d919e;
-  font-size: 12px;
-}
-
-.sh-text-ok {
-  color: #3cd49b;
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.sh-text-err {
-  color: #f56982;
-  font-size: 12.5px;
-  font-weight: 500;
 }
 
 .sh-keycap {
@@ -414,22 +387,14 @@ fn main() {
         let window = gtk4::ApplicationWindow::new(app);
         configure_window(&window, "Ferrite Settings", 960, 680);
 
-        let root_h = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        root_h.set_hexpand(true);
-        root_h.set_vexpand(true);
-
-        // ---- Left Navigation Rail ----
+        // ---- Left Navigation Rail (Resizable via FerResizableShell) ----
         let rail_v = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         rail_v.add_css_class("ferrite-rail");
-        rail_v.set_width_request(226);
 
-        let search_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        search_box.add_css_class("sh-rail-search");
-        let search_entry = gtk4::SearchEntry::new();
-        search_entry.set_placeholder_text(Some("Search settings…  (/)"));
-        search_entry.set_hexpand(true);
-        search_box.append(&search_entry);
-        rail_v.append(&search_box);
+        let search_pill = FerSearchPill::new("Search settings", Some("/"));
+        search_pill.root.add_css_class("sh-rail-search");
+        let search_entry = search_pill.entry.clone();
+        rail_v.append(&search_pill.root);
 
         let nav_list = gtk4::ListBox::new();
         nav_list.add_css_class("ferrite-rail-list");
@@ -443,6 +408,11 @@ fn main() {
             .child(&nav_list)
             .build();
         rail_v.append(&nav_scroll);
+
+        let rail_footer = gtk4::Label::new(Some("Ferrite OS"));
+        rail_footer.add_css_class("ferrite-rail-footer");
+        rail_footer.set_halign(gtk4::Align::Start);
+        rail_v.append(&rail_footer);
 
         // ---- Right Content Pane ----
         let right_v = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -507,9 +477,8 @@ fn main() {
         };
 
         right_v.append(&stack);
-        root_h.append(&rail_v);
-        root_h.append(&right_v);
-        window.set_child(Some(&root_h));
+        let shell = FerResizableShell::new(&rail_v, &right_v, 224, 176);
+        window.set_child(Some(&shell.paned));
 
         // Build sidebar items & live search filter
         let row_map: Rc<RefCell<Vec<(&'static str, gtk4::ListBoxRow, Option<gtk4::ListBoxRow>)>>> =
@@ -582,7 +551,7 @@ fn main() {
         });
 
         let rm_flt = row_map.clone();
-        search_entry.connect_search_changed(move |e| {
+        search_entry.connect_changed(move |e| {
             let q = e.text().trim().to_ascii_lowercase();
             for (i, p) in PAGES.iter().enumerate() {
                 let vis = q.is_empty()
