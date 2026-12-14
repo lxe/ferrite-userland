@@ -7,3 +7,27 @@ autoload -Uz compinit
 if [[ -f ~/.zcompdump ]]; then compinit -C; else compinit -u; fi
 PROMPT='%F{magenta}%n@ferrite%f %F{blue}%~%f %F{8}%#%f '
 alias ls='ls --color=auto' ll='ls -la' vim=nvim dmesg='cat /proc/kmsg'
+
+# Dynamic terminal title (OSC 0) & working directory reporting (OSC 7)
+if [[ -o interactive && $TERM == (foot*|xterm*|screen*|tmux*|rxvt*|alacritty|kitty) ]]; then
+    autoload -Uz add-zsh-hook
+    _ferrite_osc7() {
+        emulate -L zsh
+        setopt extendedglob
+        local LC_ALL=C
+        printf '\e]7;file://%s%s\e\\' "${HOST:-localhost}" "${PWD//(#m)([^@-Za-z&-;_~])/%${(l:2::0:)$(([##16]#MATCH))}}"
+    }
+    _ferrite_title_precmd() {
+        print -Pn '\e]0;%~\a'
+        _ferrite_osc7
+    }
+    _ferrite_title_preexec() {
+        local cmd=${${1%%$'\n'*}//[$'\e\a\r']/}
+        cmd=${cmd%% *}
+        print -Pn '\e]0;'
+        print -rn -- "${cmd:+${cmd} — }"
+        print -Pn '%~\a'
+    }
+    add-zsh-hook precmd _ferrite_title_precmd
+    add-zsh-hook preexec _ferrite_title_preexec
+fi

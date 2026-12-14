@@ -18,9 +18,14 @@ const POLLHUP: c_short = 0x0010;
 
 // Linux ioctl numbers for evdev on x86_64:
 // EVIOCGNAME(256) = _IOC(_IOC_READ, 'E', 0x06, 256) = 0x8100_4506
+// EVIOCGPHYS(256) = _IOC(_IOC_READ, 'E', 0x07, 256) = 0x8100_4507
+// EVIOCGBIT(0, 8) = _IOC(_IOC_READ, 'E', 0x20, 8)   = 0x8008_4520
 // EVIOCGBIT(EV_KEY=1, 96) = _IOC(_IOC_READ, 'E', 0x21, 96) = 0x8060_4521
 const EVIOCGNAME_256: c_ulong = 0x8100_4506;
+const EVIOCGPHYS_256: c_ulong = 0x8100_4507;
+const EVIOCGBIT_EV_8: c_ulong = 0x8008_4520;
 const EVIOCGBIT_KEY_96: c_ulong = 0x8060_4521;
+const EV_REL: usize = 0x02;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -95,7 +100,47 @@ pub fn device_name(fd: RawFd) -> String {
         .to_string()
 }
 
+pub fn device_phys(fd: RawFd) -> String {
+    let mut buf = [0u8; 256];
+    let rc = unsafe { ioctl(fd, EVIOCGPHYS_256, buf.as_mut_ptr() as *mut c_void) };
+    if rc < 0 {
+        return String::new();
+    }
+    buf[255] = 0;
+    unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) }
+        .to_string_lossy()
+        .trim()
+        .to_string()
+}
+
+fn device_has_rel(fd: RawFd) -> bool {
+    let mut bits = [0u8; 8];
+    let rc = unsafe { ioctl(fd, EVIOCGBIT_EV_8, bits.as_mut_ptr() as *mut c_void) };
+    rc >= 0 && (bits[0] & (1u8 << EV_REL)) != 0
+}
+
+fn is_non_keyboard_auxiliary(name: &str, phys: &str) -> bool {
+    let nl = name.to_ascii_lowercase();
+    if nl.contains("yapyap") || nl.contains("virtual") {
+        return true;
+    }
+    // Wireless mice, mouse docks, and USB mouse dongles expose secondary HID interfaces
+    // (input1/input2) for vendor sleep/battery/macro packets that are NOT real keyboards.
+    if nl.contains("mouse") || nl.contains("dock") || nl.contains("dongle") {
+        return true;
+    }
+    if let Some((_, suffix)) = phys.rsplit_once("/input") {
+        if suffix != "0" && (nl.contains("razer") || nl.contains("logitech") || nl.contains("receiver")) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn device_has_keys(fd: RawFd, needed: &HashSet<u16>) -> bool {
+    if device_has_rel(fd) {
+        return false;
+    }
     let mut bits = [0u8; 96];
     let rc = unsafe { ioctl(fd, EVIOCGBIT_KEY_96, bits.as_mut_ptr() as *mut c_void) };
     if rc < 0 {
@@ -129,7 +174,8 @@ pub fn list_matching_keyboards(chord: &[String]) -> Vec<(String, String)> {
         let fd = file.as_raw_fd();
         if device_has_keys(fd, &needed) {
             let name = device_name(fd);
-            if !name.contains("yapyap") && !name.contains("virtual") {
+            let phys = device_phys(fd);
+            if !is_non_keyboard_auxiliary(&name, &phys) {
                 out.push((path, name));
             }
         }
@@ -176,9 +222,11 @@ impl ChordListener {
     }
 
     fn chord_held(&self) -> bool {
-        self.chord
-            .iter()
-            .all(|k| self.devices.values().any(|d| d.held.contains(k)))
+        // Require all keys in the chord to be held on the SAME physical keyboard
+        // so a stray/stuck event on an auxiliary device can never combine with a normal key.
+        self.devices
+            .values()
+            .any(|d| self.chord.iter().all(|k| d.held.contains(k)))
     }
 
     fn clear_all_held(&mut self) {
@@ -212,7 +260,8 @@ impl ChordListener {
             };
             let fd = file.as_raw_fd();
             let name = device_name(fd);
-            if name.contains("yapyap") || name.contains("virtual") || !device_has_keys(fd, &self.chord) {
+            let phys = device_phys(fd);
+            if is_non_keyboard_auxiliary(&name, &phys) || !device_has_keys(fd, &self.chord) {
                 if ino != 0 {
                     self.ignored.insert(path, ino);
                 }

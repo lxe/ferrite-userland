@@ -770,9 +770,14 @@ popover modelbutton accelerator {
 
 /* ---------------- Sliders (Scale) & Progress / Level Bars ---------------- */
 
-scale {
+scale.horizontal {
   min-height: 20px;
   padding: 4px 0;
+}
+
+scale.vertical {
+  min-width: 20px;
+  padding: 0 4px;
 }
 
 scale trough {
@@ -809,17 +814,27 @@ scale:disabled {
 }
 
 progressbar trough {
-  min-height: 6px;
   border-radius: 9999px;
   background-color: rgba(255, 255, 255, 0.08);
   border: none;
 }
 
 progressbar progress {
-  min-height: 6px;
   border-radius: 9999px;
   background-color: @sh_success;
   border: none;
+}
+
+progressbar.horizontal trough,
+progressbar.horizontal progress {
+  min-height: 6px;
+  min-width: 0;
+}
+
+progressbar.vertical trough,
+progressbar.vertical progress {
+  min-width: 6px;
+  min-height: 0;
 }
 
 progressbar text {
@@ -828,11 +843,20 @@ progressbar text {
 }
 
 levelbar trough {
-  min-height: 6px;
   border-radius: 9999px;
   background-color: rgba(255, 255, 255, 0.08);
   border: none;
   padding: 0;
+}
+
+levelbar.horizontal trough {
+  min-height: 6px;
+  min-width: 0;
+}
+
+levelbar.vertical trough {
+  min-width: 6px;
+  min-height: 0;
 }
 
 levelbar block {
@@ -883,6 +907,11 @@ scrolledwindow {
   background-color: transparent;
 }
 
+scrolledwindow junction {
+  background-color: transparent;
+  border: none;
+}
+
 scrollbar {
   -GtkScrollbar-has-backward-stepper: false;
   -GtkScrollbar-has-forward-stepper: false;
@@ -899,14 +928,29 @@ scrollbar trough {
 
 scrollbar slider {
   min-width: 5px;
-  min-height: 24px;
+  min-height: 5px;
   margin: 2px;
   border-radius: 9999px;
-  background-color: rgba(255, 255, 255, 0.10);
+  background-color: rgba(255, 255, 255, 0.14);
+  transition: background-color 120ms ease-out;
+}
+
+scrollbar.vertical slider {
+  min-width: 5px;
+  min-height: 24px;
+}
+
+scrollbar.horizontal slider {
+  min-width: 24px;
+  min-height: 5px;
 }
 
 scrollbar slider:hover {
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.26);
+}
+
+scrollbar slider:active {
+  background-color: rgba(255, 255, 255, 0.38);
 }
 
 scrollbar button,
