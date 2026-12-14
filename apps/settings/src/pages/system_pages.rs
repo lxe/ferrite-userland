@@ -282,7 +282,7 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                         ferrite_ui::components::FerTableCol::new("Share", gtk4::Align::Start, true),
                         ferrite_ui::components::FerTableCol::new("Host", gtk4::Align::Start, false),
                         ferrite_ui::components::FerTableCol::new("Status", gtk4::Align::Start, false),
-                        ferrite_ui::components::FerTableCol::new("Mount on Start", gtk4::Align::Center, false),
+                        ferrite_ui::components::FerTableCol::new("Mount on Start", gtk4::Align::Start, false),
                         ferrite_ui::components::FerTableCol::new("Actions", gtk4::Align::End, false),
                     ]);
 

@@ -1278,7 +1278,7 @@ button.ferrite-icon-only-btn {
 
 /* Embedded aligned Table View (FerTable) inside recessed .sh-well cards */
 .ferrite-table-hdr-cell {
-  background-color: rgba(255, 255, 255, 0.02);
+  background-color: #13151c;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   padding: 6px 12px;
 }
