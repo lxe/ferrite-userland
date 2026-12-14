@@ -18,6 +18,27 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+const CARD_MARGIN_TOP: i32 = 28;
+const CARD_MARGIN_SIDE: i32 = 40;
+const CARD_MARGIN_BOTTOM: i32 = 48;
+const CARD_RADIUS: f64 = 16.0;
+
+fn squircle_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let p = (r * 1.32).min(w * 0.5).min(h * 0.5);
+    let k = p * 0.16;
+    cr.new_path();
+    cr.move_to(x + p, y);
+    cr.line_to(x + w - p, y);
+    cr.curve_to(x + w - k, y, x + w, y + k, x + w, y + p);
+    cr.line_to(x + w, y + h - p);
+    cr.curve_to(x + w, y + h - k, x + w - k, y + h, x + w - p, y + h);
+    cr.line_to(x + p, y + h);
+    cr.curve_to(x + k, y + h, x, y + h - k, x, y + h - p);
+    cr.line_to(x, y + p);
+    cr.curve_to(x, y + k, x + k, y, x + p, y);
+    cr.close_path();
+}
+
 const LAUNCHER_CSS: &str = r#"
 window.ferrite-launcher,
 window.ferrite-launcher.background {
@@ -26,14 +47,16 @@ window.ferrite-launcher.background {
 }
 
 .fl-card {
-  background: linear-gradient(180deg, #1d2029, #15171e);
+  background-color: transparent;
+  background-image: none;
+  border: none;
   border-radius: 16px;
-  border: 1px solid #2e3240;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52), 0 3px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  margin: 32px 44px 54px 44px;
+  box-shadow: none;
+  margin: 28px 40px 48px 40px;
 }
 
 .fl-search-bar {
+  margin: 0 1px;
   padding: 12px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.065);
 }
@@ -503,9 +526,76 @@ pub fn run_launcher() {
             window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
 
+        let overlay = gtk4::Overlay::new();
+
+        // Crisp Cairo-rendered G2-continuous superellipse squircle backdrop + multi-layer shadow
+        let bg = gtk4::DrawingArea::new();
+        bg.set_content_width(480 + CARD_MARGIN_SIDE * 2);
+        bg.set_content_height(480 + CARD_MARGIN_TOP + CARD_MARGIN_BOTTOM);
+        bg.set_hexpand(true);
+        bg.set_vexpand(true);
+        bg.set_can_target(false);
+        bg.set_draw_func(|_, cr, w, h| {
+            let aw = w as f64;
+            let ah = h as f64;
+            let bx = CARD_MARGIN_SIDE as f64;
+            let by = CARD_MARGIN_TOP as f64;
+            let bw = aw - (CARD_MARGIN_SIDE * 2) as f64;
+            let bh = ah - (CARD_MARGIN_TOP + CARD_MARGIN_BOTTOM) as f64;
+            if bw < 32.0 || bh < 32.0 {
+                return;
+            }
+
+            // Clear to full transparency
+            let _ = cr.save();
+            cr.set_operator(gtk4::cairo::Operator::Clear);
+            let _ = cr.paint();
+            let _ = cr.restore();
+
+            // Soft multi-pass G2 squircle drop shadow (ambient + elevated key shadow)
+            const SHADOW_STEPS: usize = 16;
+            for step in (1..=SHADOW_STEPS).rev() {
+                let t = (step as f64) / (SHADOW_STEPS as f64);
+                let spread = t * 22.0;
+                let y_off = 2.0 + t * 14.0;
+                let alpha = 0.042 * (1.0 - t).powf(1.35) + 0.005;
+                squircle_path(
+                    cr,
+                    bx - spread * 0.72,
+                    by - spread * 0.42 + y_off,
+                    bw + spread * 1.44,
+                    bh + spread * 1.18,
+                    CARD_RADIUS + spread * 0.48,
+                );
+                cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+                let _ = cr.fill();
+            }
+
+            // Crisp opaque obsidian G2 squircle fill (clipped cleanly — zero edge fringing)
+            let _ = cr.save();
+            squircle_path(cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, CARD_RADIUS);
+            let fill_grad = gtk4::cairo::LinearGradient::new(0.0, by, 0.0, by + bh);
+            fill_grad.add_color_stop_rgba(0.0, 0.110, 0.122, 0.157, 1.0);
+            fill_grad.add_color_stop_rgba(1.0, 0.082, 0.090, 0.118, 1.0);
+            let _ = cr.set_source(&fill_grad);
+            let _ = cr.fill_preserve();
+
+            // Cohesive 1px antialiased G2 squircle rim (subtle top specular -> uniform sides/bottom)
+            let rim_grad = gtk4::cairo::LinearGradient::new(0.0, by + 0.5, 0.0, by + bh - 0.5);
+            rim_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.16);
+            rim_grad.add_color_stop_rgba(0.28, 1.0, 1.0, 1.0, 0.095);
+            rim_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.08);
+            let _ = cr.set_source(&rim_grad);
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
+            let _ = cr.restore();
+        });
+        overlay.set_child(Some(&bg));
+
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         card.add_css_class("fl-card");
         card.set_size_request(480, 480);
+        card.set_overflow(gtk4::Overflow::Hidden);
 
         // Search bar
         let sbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
@@ -538,7 +628,9 @@ pub fn run_launcher() {
         sc.add_css_class("fl-scroll");
         card.append(&sc);
 
-        window.set_child(Some(&card));
+        overlay.add_overlay(&card);
+        overlay.set_measure_overlay(&card, true);
+        window.set_child(Some(&overlay));
 
         let st = Rc::new(LauncherState {
             window: window.clone(),
