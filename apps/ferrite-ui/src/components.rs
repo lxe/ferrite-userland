@@ -532,6 +532,18 @@ impl FerTable {
     }
 }
 
+/// Build a labeled vertical form field (`label` above `input`) for modal dialogs.
+pub fn make_form_field(label: &str, input: &impl IsA<gtk4::Widget>) -> gtk4::Box {
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+    col.set_hexpand(true);
+    let lbl = gtk4::Label::new(Some(label));
+    lbl.add_css_class("ferrite-field-label");
+    lbl.set_halign(gtk4::Align::Start);
+    col.append(&lbl);
+    col.append(input);
+    col
+}
+
 /// Build a joined horizontal button group (`.ferrite-btn-group`) where buttons share
 /// hairline dividers and only outer corners carry the squircle radius.
 pub fn make_button_group(buttons: &[&gtk4::Button]) -> gtk4::Box {

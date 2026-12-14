@@ -167,41 +167,43 @@ pub fn build_network_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scrolle
                 .transient_for(&win)
                 .modal(true)
                 .decorated(false)
-                .default_width(430)
+                .default_width(440)
                 .title("Connect to SMB Server")
                 .build();
             ferrite_ui::configure_modal_dialog(&dlg);
-            let v = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
-            v.set_margin_top(18);
-            v.set_margin_bottom(18);
-            v.set_margin_start(20);
-            v.set_margin_end(20);
+            let v = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
+            v.set_margin_top(20);
+            v.set_margin_bottom(20);
+            v.set_margin_start(22);
+            v.set_margin_end(22);
 
             v.append(&ferrite_ui::make_modal_header(&dlg, "Connect to SMB Server"));
 
             let host_e = gtk4::Entry::new();
-            host_e.set_placeholder_text(Some("Host or IP (e.g. 192.168.1.10)"));
+            host_e.set_placeholder_text(Some("e.g. 192.168.1.10 or nas.local"));
             if let Some(h) = prefill {
                 host_e.set_text(&h);
             }
             let share_e = gtk4::Entry::new();
-            share_e.set_placeholder_text(Some("Share name (e.g. media)"));
+            share_e.set_placeholder_text(Some("e.g. media"));
             let user_e = gtk4::Entry::new();
-            user_e.set_placeholder_text(Some("Username (leave blank for Guest)"));
+            user_e.set_placeholder_text(Some("Leave blank for Guest"));
             let pass_e = gtk4::PasswordEntry::new();
             pass_e.set_show_peek_icon(true);
-            pass_e.set_placeholder_text(Some("Password"));
-            let auto_chk = gtk4::CheckButton::with_label("Remember & auto-mount on login");
+            pass_e.set_placeholder_text(Some("Optional"));
+            let auto_chk = gtk4::CheckButton::with_label("Remember & mount on start");
             auto_chk.set_active(true);
+            auto_chk.set_margin_top(2);
 
-            v.append(&host_e);
-            v.append(&share_e);
-            v.append(&user_e);
-            v.append(&pass_e);
+            v.append(&ferrite_ui::components::make_form_field("Host or IP", &host_e));
+            v.append(&ferrite_ui::components::make_form_field("Share Name", &share_e));
+            v.append(&ferrite_ui::components::make_form_field("Username", &user_e));
+            v.append(&ferrite_ui::components::make_form_field("Password", &pass_e));
             v.append(&auto_chk);
 
             let btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
             btns.set_halign(gtk4::Align::End);
+            btns.set_margin_top(4);
             let cancel = gtk4::Button::with_label("Cancel");
             let mount_b = gtk4::Button::with_label("Connect & Mount");
             mount_b.add_css_class("suggested-action");
@@ -619,18 +621,19 @@ pub fn build_printers_page(parent_win: &gtk4::ApplicationWindow) -> gtk4::Scroll
             v.set_margin_end(20);
             v.append(&ferrite_ui::make_modal_header(&dlg, "Add Network Printer"));
             let host_e = gtk4::Entry::new();
-            host_e.set_placeholder_text(Some("Printer IP or Hostname"));
+            host_e.set_placeholder_text(Some("e.g. 192.168.1.50 or printer.local"));
             let name_e = gtk4::Entry::new();
-            name_e.set_placeholder_text(Some("Display Name (optional)"));
+            name_e.set_placeholder_text(Some("Optional display name"));
             let btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
             btns.set_halign(gtk4::Align::End);
+            btns.set_margin_top(4);
             let c = gtk4::Button::with_label("Cancel");
-            let ok = gtk4::Button::with_label("Add");
+            let ok = gtk4::Button::with_label("Add Printer");
             ok.add_css_class("suggested-action");
             btns.append(&c);
             btns.append(&ok);
-            v.append(&host_e);
-            v.append(&name_e);
+            v.append(&ferrite_ui::components::make_form_field("Printer Host or IP", &host_e));
+            v.append(&ferrite_ui::components::make_form_field("Display Name", &name_e));
             v.append(&btns);
             dlg.set_child(Some(&v));
             let d1 = dlg.clone();

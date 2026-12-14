@@ -166,8 +166,8 @@ static TrayKind sys_menu_tray_kind = TRAY_VOLUME;
 // Live cached info for native Network / Dictation cards
 static char card_net_iface[64] = "—";
 static char card_net_ip[64] = "—";
-static char card_net_dns[64] = "—";
-static char card_net_rate[64] = "↓ 0 B/s  ↑ 0 B/s";
+static char card_net_up_rate[32] = "↑ 0 B/s";
+static char card_net_down_rate[32] = "↓ 0 B/s";
 static uint64_t card_net_prev_rx = 0, card_net_prev_tx = 0, card_net_prev_ms = 0;
 static char card_yy_chord[64] = "Ctrl + Alt";
 static char card_yy_host[96] = "Local";
@@ -1708,7 +1708,6 @@ static void fmt_rate_bytes(double bps, char *out, size_t n) {
 static void refresh_card_network(void) {
     snprintf(card_net_iface, sizeof(card_net_iface), "Offline");
     snprintf(card_net_ip, sizeof(card_net_ip), "—");
-    snprintf(card_net_dns, sizeof(card_net_dns), "No DNS");
 
     struct ifaddrs *ifaddr = NULL;
     if (getifaddrs(&ifaddr) == 0) {
@@ -1726,19 +1725,6 @@ static void refresh_card_network(void) {
             }
         }
         freeifaddrs(ifaddr);
-    }
-
-    FILE *rf = fopen("/etc/resolv.conf", "r");
-    if (rf) {
-        char line[160];
-        while (fgets(line, sizeof(line), rf)) {
-            char ns[64] = {0};
-            if (sscanf(line, "nameserver %63s", ns) == 1 && ns[0]) {
-                snprintf(card_net_dns, sizeof(card_net_dns), "DNS %s", ns);
-                break;
-            }
-        }
-        fclose(rf);
     }
 
     if (strcmp(card_net_iface, "Offline") != 0) {
@@ -1774,7 +1760,8 @@ static void refresh_card_network(void) {
                     char rb[24], tb[24];
                     fmt_rate_bytes(r_bps, rb, sizeof(rb));
                     fmt_rate_bytes(t_bps, tb, sizeof(tb));
-                    snprintf(card_net_rate, sizeof(card_net_rate), "↓ %s  ↑ %s", rb, tb);
+                    snprintf(card_net_up_rate, sizeof(card_net_up_rate), "↑ %s", tb);
+                    snprintf(card_net_down_rate, sizeof(card_net_down_rate), "↓ %s", rb);
                 }
                 card_net_prev_rx = rx;
                 card_net_prev_tx = tx;
@@ -1860,38 +1847,38 @@ static void refresh_card_dictation(void) {
 }
 
 static void populate_sound_outputs(void) {
-    // Read active target from ~/.asoundrc ("slave.pcm \"hw:C,D\"" or "hw:C,D")
+    // Read active FerriteMix target from /proc/asound/mix_target ("auto (C,D)" or "C,D")
     int cur_c = -1, cur_d = -1;
-    const char *home = getenv("HOME");
-    if (home) {
-        char p[256];
-        snprintf(p, sizeof(p), "%s/.asoundrc", home);
-        FILE *af = fopen(p, "r");
-        if (af) {
-            char line[256];
-            while (fgets(line, sizeof(line), af)) {
-                const char *hw = strstr(line, "hw:");
-                if (hw) {
-                    int c = -1, d = -1;
-                    if (sscanf(hw + 3, "%d,%d", &c, &d) == 2) {
-                        cur_c = c;
-                        cur_d = d;
-                        break;
-                    }
-                }
+    FILE *mf = fopen("/proc/asound/mix_target", "r");
+    if (mf) {
+        char buf[128] = {0};
+        if (fgets(buf, sizeof(buf), mf)) {
+            const char *paren = strchr(buf, '(');
+            int c = -1, d = -1;
+            if (paren && sscanf(paren + 1, "%d,%d", &c, &d) == 2) {
+                cur_c = c;
+                cur_d = d;
+            } else if (sscanf(buf, " %d,%d", &c, &d) == 2) {
+                cur_c = c;
+                cur_d = d;
             }
-            fclose(af);
         }
+        fclose(mf);
     }
 
     char card_names[16][64];
+    bool card_is_mix[16];
     memset(card_names, 0, sizeof(card_names));
+    memset(card_is_mix, 0, sizeof(card_is_mix));
     FILE *cf = fopen("/proc/asound/cards", "r");
     if (cf) {
         char line[256];
         while (fgets(line, sizeof(line), cf)) {
             int idx = -1;
             if (sscanf(line, " %d [", &idx) == 1 && idx >= 0 && idx < 16) {
+                if (strstr(line, "FerriteMix") != NULL) {
+                    card_is_mix[idx] = true;
+                }
                 const char *dash = strstr(line, " - ");
                 if (dash) {
                     const char *nm = dash + 3;
@@ -1911,10 +1898,11 @@ static void populate_sound_outputs(void) {
     FILE *pf = fopen("/proc/asound/pcm", "r");
     if (pf) {
         char line[256];
-        while (fgets(line, sizeof(line), pf) && n_out < 4) {
-            if (!strstr(line, "playback")) continue;
+        while (fgets(line, sizeof(line), pf) && n_out < 6) {
+            if (!strstr(line, "playback ")) continue;
             int c = -1, d = -1;
             if (sscanf(line, "%d-%d:", &c, &d) == 2 && c >= 0 && c < 16) {
+                if (card_is_mix[c]) continue;
                 char pcm[64] = {0};
                 const char *c1 = strchr(line, ':');
                 const char *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
@@ -2225,11 +2213,11 @@ static void popup_render(void) {
         cairo_fill(cr);
 
         double y2 = sep_y + 19.0;
-        double rate_w = measure_text(layout, f_mono, card_net_rate);
-        draw_text_ellip(cr, layout, f_sub, card_net_dns, ix, y2, iw - rate_w - 10.0,
-                        0.553, 0.569, 0.620, 0.95);
-        draw_text_ellip(cr, layout, f_mono, card_net_rate, ix + iw - rate_w, y2, 0,
-                        0.553, 0.569, 0.620, 0.92);
+        double down_w = measure_text(layout, f_mono, card_net_down_rate);
+        draw_text_ellip(cr, layout, f_mono, card_net_up_rate, ix, y2, iw - down_w - 10.0,
+                        0.553, 0.569, 0.620, 0.94);
+        draw_text_ellip(cr, layout, f_mono, card_net_down_rate, ix + iw - down_w, y2, 0,
+                        0.553, 0.569, 0.620, 0.94);
     } else if (popup_kind == POPUP_DICT_CARD) {
         double ix = card_x + 14.0;
         double iw = card_w - 28.0;
@@ -2582,12 +2570,26 @@ static void open_sys_menu(TrayKind kind, double anchor_x) {
     }
 
     double card_h = 14.0;
+    double card_w = 248.0;
+    cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_t *tcr = cairo_create(tmp);
+    PangoLayout *layout = pango_cairo_create_layout(tcr);
+    PangoFontDescription *f_item = pango_font_description_from_string("Inter Medium 9.5");
     for (int i = 0; i < sys_item_count; i++) {
         if (sys_items[i].is_separator) card_h += 11.0;
         else if (sys_items[i].is_header) card_h += 22.0;
-        else card_h += 32.0;
+        else {
+            card_h += 32.0;
+            double lw = measure_text(layout, f_item, sys_items[i].label) + 60.0;
+            if (lw > card_w) card_w = lw;
+        }
     }
-    popup_open_surface(POPUP_SYSMENU, tag, anchor_x, 248.0, card_h, true, false, false);
+    pango_font_description_free(f_item);
+    g_object_unref(layout);
+    cairo_destroy(tcr);
+    cairo_surface_destroy(tmp);
+    if (card_w > 320.0) card_w = 320.0;
+    popup_open_surface(POPUP_SYSMENU, tag, anchor_x, card_w, card_h, true, false, false);
 }
 
 static void open_net_card(double anchor_x) {

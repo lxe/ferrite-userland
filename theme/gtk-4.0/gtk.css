@@ -292,15 +292,30 @@ button.ferrite-seg-btn:checked:hover {
 
 entry,
 passwordentry {
-  min-height: 24px;
-  padding: 2px 10px;
+  min-height: 28px;
+  padding: 3px 10px;
   border-radius: 8px;
   background-color: @sh_surface_subtle;
   background-image: none;
   color: @sh_ink_primary;
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
   caret-color: @sh_ink_primary;
+}
+
+entry placeholder,
+entry > text > placeholder,
+passwordentry placeholder,
+passwordentry > text > placeholder {
+  color: #5d6272;
+  opacity: 1;
+}
+
+.ferrite-field-label {
+  color: @sh_ink_muted;
+  font-size: 12px;
+  font-weight: 500;
+  margin-left: 1px;
 }
 
 entry:focus-within,
@@ -420,12 +435,20 @@ entry.ferrite-path-entry:focus-within {
 
 paned.ferrite-shell-paned > separator {
   min-width: 1px;
-  background-color: rgba(255, 255, 255, 0.065);
-  transition: background-color 120ms ease;
+  min-height: 1px;
+  margin: 0 -3px;
+  padding: 0 3px;
+  border: none;
+  background-color: transparent;
+  background-image: image(rgba(255, 255, 255, 0.065));
+  background-repeat: repeat-y;
+  background-position: center;
+  background-size: 1px 100%;
+  transition: background-image 120ms ease;
 }
 
 paned.ferrite-shell-paned > separator:hover {
-  background-color: rgba(255, 255, 255, 0.20);
+  background-image: image(rgba(255, 255, 255, 0.22));
 }
 
 .ferrite-rail {
@@ -688,7 +711,15 @@ button.ferrite-tab-close:hover {
 
 paned.ferrite-split > separator {
   min-width: 1px;
-  background-color: rgba(255, 255, 255, 0.08);
+  min-height: 1px;
+  margin: 0 -3px;
+  padding: 0 3px;
+  border: none;
+  background-color: transparent;
+  background-image: image(rgba(255, 255, 255, 0.075));
+  background-repeat: repeat-y;
+  background-position: center;
+  background-size: 1px 100%;
 }
 
 .ferrite-split-pane {
@@ -730,8 +761,13 @@ paned.ferrite-split > separator {
   font-size: 12px;
 }
 
+.ferrite-preview-stats {
+  background-color: transparent;
+  border: none;
+}
+
 .ferrite-preview-stat-row {
-  padding: 6px 10px;
+  padding: 6px 2px;
 }
 
 .ferrite-preview-stat-key {
@@ -784,7 +820,7 @@ popover > contents {
   border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 12px;
   padding: 5px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: @sh_ink_secondary;
   font-family: "Inter", "Cantarell", "Noto Sans", sans-serif;
   font-size: 13px;
@@ -960,18 +996,33 @@ spinbutton > button:hover {
   color: @sh_ink_primary;
 }
 
+checkbutton {
+  color: @sh_ink_secondary;
+  font-size: 13px;
+}
+
 checkbutton > check {
   min-width: 16px;
   min-height: 16px;
+  margin-right: 9px;
   border-radius: 5px;
-  background-color: #232630;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: #20232c;
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: #101218;
+  -gtk-icon-size: 12px;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+checkbutton:hover > check {
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 checkbutton > check:checked {
   background-color: @sh_ink_primary;
   border-color: @sh_ink_primary;
+  color: #101218;
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
 }
 
 scale {

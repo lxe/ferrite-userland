@@ -12,7 +12,7 @@ use ferrite_ui::{
     append_well_kv, configure_window, format_size, free_space_bytes, make_close_button,
     make_tool_button, make_well,
 };
-use gtk4::gdk;
+use gtk4::{gdk, gio};
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -180,7 +180,7 @@ struct ManagerState {
     tabs: RefCell<Vec<TabState>>,
     active_tab: Cell<usize>,
     right_state: RefCell<TabState>,
-    ctx_popover: RefCell<Option<gtk4::Popover>>,
+    ctx_popover: RefCell<Option<gtk4::PopoverMenu>>,
     prefs: RefCell<FilesPrefs>,
     ready_to_save: Cell<bool>,
     save_timer_pending: Cell<bool>,
@@ -879,162 +879,199 @@ impl ManagerState {
         let single_dir = sel.len() == 1 && sel[0].is_dir();
         let has_clip = load_file_clipboard().is_some();
 
-        let pop = gtk4::Popover::new();
-        pop.set_parent(&pane.root);
-        pop.set_has_arrow(false);
-        pop.set_autohide(true);
-        let pt = pane
-            .column_view
-            .compute_point(&pane.root, &gtk4::graphene::Point::new(x as f32, y as f32))
-            .unwrap_or_else(|| gtk4::graphene::Point::new(x as f32, y as f32));
-        pop.set_pointing_to(Some(&gdk::Rectangle::new(pt.x() as i32, pt.y() as i32, 1, 1)));
+        let actions = gio::SimpleActionGroup::new();
+        let add_act = |name: &str, f: Box<dyn Fn()>| {
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(move |_, _| f());
+            actions.add_action(&a);
+        };
+        let append_item = |sec: &gio::Menu, label: &str, action: &str, accel: Option<&str>| {
+            let item = gio::MenuItem::new(Some(label), Some(action));
+            if let Some(acc) = accel {
+                item.set_attribute_value("accel", Some(&acc.to_variant()));
+            }
+            sec.append_item(&item);
+        };
 
-        let menu = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        let root_menu = gio::Menu::new();
 
         if has_sel {
-            let st = self.clone();
-            let p = pop.clone();
+            // Section 1: Open / New Tab / Terminal
+            let sec1 = gio::Menu::new();
+            let st_open = self.clone();
             let sel_open = sel.clone();
-            menu.append(&make_menu_row("Open", "Enter", move || {
-                p.popdown();
-                if sel_open.len() == 1 && sel_open[0].is_dir() {
-                    st.navigate(sel_open[0].path(), true);
-                } else {
-                    for it in &sel_open {
-                        if !it.is_dir() {
-                            open_file_item(it);
+            add_act(
+                "open",
+                Box::new(move || {
+                    if sel_open.len() == 1 && sel_open[0].is_dir() {
+                        st_open.navigate(sel_open[0].path(), true);
+                    } else {
+                        for it in &sel_open {
+                            if !it.is_dir() {
+                                open_file_item(it);
+                            }
                         }
                     }
-                }
-            }));
+                }),
+            );
+            append_item(&sec1, "Open", "ctx.open", Some("Return"));
+
             if single_dir {
-                let st = self.clone();
-                let p = pop.clone();
+                let st_tab = self.clone();
                 let dir = sel[0].path();
-                menu.append(&make_menu_row("Open in New Tab", "", move || {
-                    p.popdown();
-                    st.open_new_tab(dir.clone());
-                }));
+                add_act(
+                    "open-tab",
+                    Box::new(move || st_tab.open_new_tab(dir.clone())),
+                );
+                append_item(&sec1, "Open in New Tab", "ctx.open-tab", None);
             }
+
             let term_dir = if single_dir {
                 sel[0].path()
             } else {
                 pane.current_dir()
             };
-            let p_term = pop.clone();
-            menu.append(&make_menu_row("Open Terminal Here", "", move || {
-                p_term.popdown();
-                open_terminal_in(&term_dir);
-            }));
+            add_act(
+                "terminal",
+                Box::new(move || open_terminal_in(&term_dir)),
+            );
+            append_item(&sec1, "Open Terminal Here", "ctx.terminal", None);
+            root_menu.append_section(None, &sec1);
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            // Section 2: Clipboard
+            let sec2 = gio::Menu::new();
+            let st_cut = self.clone();
+            add_act(
+                "cut",
+                Box::new(move || st_cut.action_copy_or_cut(ClipAction::Cut)),
+            );
+            append_item(&sec2, "Cut", "ctx.cut", Some("<Control>x"));
 
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Cut", "Ctrl+X", move || {
-                p.popdown();
-                st.action_copy_or_cut(ClipAction::Cut);
-            }));
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Copy", "Ctrl+C", move || {
-                p.popdown();
-                st.action_copy_or_cut(ClipAction::Copy);
-            }));
+            let st_copy = self.clone();
+            add_act(
+                "copy",
+                Box::new(move || st_copy.action_copy_or_cut(ClipAction::Copy)),
+            );
+            append_item(&sec2, "Copy", "ctx.copy", Some("<Control>c"));
+
             if has_clip {
-                let st = self.clone();
-                let p = pop.clone();
-                menu.append(&make_menu_row("Paste", "Ctrl+V", move || {
-                    p.popdown();
-                    st.action_paste();
-                }));
+                let st_paste = self.clone();
+                add_act("paste", Box::new(move || st_paste.action_paste()));
+                append_item(&sec2, "Paste", "ctx.paste", Some("<Control>v"));
             }
+
             let st_cp = self.clone();
-            let p_cp = pop.clone();
-            menu.append(&make_menu_row("Copy Path", "Ctrl+Shift+C", move || {
-                p_cp.popdown();
-                st_cp.action_copy_paths();
-            }));
+            add_act("copy-path", Box::new(move || st_cp.action_copy_paths()));
+            append_item(&sec2, "Copy Path", "ctx.copy-path", Some("<Control><Shift>c"));
+            root_menu.append_section(None, &sec2);
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-
+            // Section 3: Rename / New Folder
+            let sec3 = gio::Menu::new();
             if sel.len() == 1 {
-                let st = self.clone();
-                let p = pop.clone();
-                menu.append(&make_menu_row("Rename…", "F2", move || {
-                    p.popdown();
-                    st.action_rename_dialog();
-                }));
+                let st_rn = self.clone();
+                add_act("rename", Box::new(move || st_rn.action_rename_dialog()));
+                append_item(&sec3, "Rename…", "ctx.rename", Some("F2"));
             }
             let st_nf = self.clone();
-            let p_nf = pop.clone();
-            menu.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", move || {
-                p_nf.popdown();
-                st_nf.action_new_folder_dialog();
-            }));
+            add_act(
+                "new-folder",
+                Box::new(move || st_nf.action_new_folder_dialog()),
+            );
+            append_item(&sec3, "New Folder…", "ctx.new-folder", Some("<Control><Shift>n"));
+            root_menu.append_section(None, &sec3);
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Move to Trash", "Del", move || {
-                p.popdown();
-                st.action_trash();
-            }));
-            let st = self.clone();
-            let p = pop.clone();
-            menu.append(&make_menu_row("Delete Permanently…", "Shift+Del", move || {
-                p.popdown();
-                st.action_delete_permanent_dialog();
-            }));
+            // Section 4: Trash / Permanent Delete
+            let sec4 = gio::Menu::new();
+            let st_tr = self.clone();
+            add_act("trash", Box::new(move || st_tr.action_trash()));
+            append_item(&sec4, "Move to Trash", "ctx.trash", Some("Delete"));
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let st_del = self.clone();
+            add_act(
+                "delete-perm",
+                Box::new(move || st_del.action_delete_permanent_dialog()),
+            );
+            append_item(
+                &sec4,
+                "Delete Permanently…",
+                "ctx.delete-perm",
+                Some("<Shift>Delete"),
+            );
+            root_menu.append_section(None, &sec4);
+
+            // Section 5: Properties
+            let sec5 = gio::Menu::new();
             let st_pr = self.clone();
-            let p_pr = pop.clone();
-            menu.append(&make_menu_row("Properties…", "Alt+Enter", move || {
-                p_pr.popdown();
-                st_pr.action_properties_dialog();
-            }));
+            add_act(
+                "properties",
+                Box::new(move || st_pr.action_properties_dialog()),
+            );
+            append_item(&sec5, "Properties…", "ctx.properties", Some("<Alt>Return"));
+            root_menu.append_section(None, &sec5);
         } else {
-            // Empty-space context menu: folder-level actions only (no item Rename/Trash/Delete)
+            // Empty-space context menu: folder-level actions only
+            let sec1 = gio::Menu::new();
             let st_nf = self.clone();
-            let p_nf = pop.clone();
-            menu.append(&make_menu_row("New Folder…", "Ctrl+Shift+N", move || {
-                p_nf.popdown();
-                st_nf.action_new_folder_dialog();
-            }));
+            add_act(
+                "new-folder",
+                Box::new(move || st_nf.action_new_folder_dialog()),
+            );
+            append_item(&sec1, "New Folder…", "ctx.new-folder", Some("<Control><Shift>n"));
+
             if has_clip {
-                let st = self.clone();
-                let p = pop.clone();
-                menu.append(&make_menu_row("Paste", "Ctrl+V", move || {
-                    p.popdown();
-                    st.action_paste();
-                }));
+                let st_paste = self.clone();
+                add_act("paste", Box::new(move || st_paste.action_paste()));
+                append_item(&sec1, "Paste", "ctx.paste", Some("<Control>v"));
             }
+            root_menu.append_section(None, &sec1);
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let sec2 = gio::Menu::new();
             let term_dir = pane.current_dir();
-            let p_term = pop.clone();
-            menu.append(&make_menu_row("Open Terminal Here", "", move || {
-                p_term.popdown();
-                open_terminal_in(&term_dir);
-            }));
-            let st_cp = self.clone();
-            let p_cp = pop.clone();
-            menu.append(&make_menu_row("Copy Path", "Ctrl+Shift+C", move || {
-                p_cp.popdown();
-                st_cp.action_copy_paths();
-            }));
+            add_act(
+                "terminal",
+                Box::new(move || open_terminal_in(&term_dir)),
+            );
+            append_item(&sec2, "Open Terminal Here", "ctx.terminal", None);
 
-            menu.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let st_cp = self.clone();
+            add_act("copy-path", Box::new(move || st_cp.action_copy_paths()));
+            append_item(&sec2, "Copy Path", "ctx.copy-path", Some("<Control><Shift>c"));
+            root_menu.append_section(None, &sec2);
+
+            let sec3 = gio::Menu::new();
             let st_pr = self.clone();
-            let p_pr = pop.clone();
-            menu.append(&make_menu_row("Properties…", "Alt+Enter", move || {
-                p_pr.popdown();
-                st_pr.action_properties_dialog();
-            }));
+            add_act(
+                "properties",
+                Box::new(move || st_pr.action_properties_dialog()),
+            );
+            append_item(&sec3, "Properties…", "ctx.properties", Some("<Alt>Return"));
+            root_menu.append_section(None, &sec3);
         }
 
-        pop.set_child(Some(&menu));
+        // Idiomatic GTK4 PopoverMenu anchored top-left cleanly offset from the cursor; never scrolls
+        let pop = gtk4::PopoverMenu::from_model(Some(&root_menu));
+        if let Some(sw) = pop.child().and_downcast::<gtk4::ScrolledWindow>() {
+            sw.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Never);
+            sw.set_propagate_natural_height(true);
+            sw.set_propagate_natural_width(true);
+        }
+        pop.insert_action_group("ctx", Some(&actions));
+        pop.set_parent(&self.window);
+        pop.set_has_arrow(false);
+        pop.set_autohide(true);
+        pop.set_halign(gtk4::Align::Start);
+        pop.set_position(gtk4::PositionType::Bottom);
+        pop.set_offset(2, 2);
+
+        let pt = pane
+            .column_view
+            .compute_point(
+                &self.window,
+                &gtk4::graphene::Point::new(x as f32, y as f32),
+            )
+            .unwrap_or_else(|| gtk4::graphene::Point::new(x as f32, y as f32));
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(pt.x() as i32, pt.y() as i32, 1, 1)));
+
         let st_cl = Rc::downgrade(self);
         pop.connect_closed(move |p| {
             let p_un = p.clone();
@@ -1284,6 +1321,15 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
     menu_pop.set_has_arrow(false);
     let mbox = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
+    let st_nw = st.clone();
+    let app_nw = app.clone();
+    let mp_nw = menu_pop.clone();
+    mbox.append(&make_menu_row("New Window", "Ctrl+N", move || {
+        mp_nw.popdown();
+        let d = st_nw.active_pane().current_dir();
+        st_nw.save_prefs();
+        build_window(&app_nw, d, FilesPrefs::load());
+    }));
     let st_m1 = st.clone();
     let mp1 = menu_pop.clone();
     mbox.append(&make_menu_row("New Tab", "Ctrl+T", move || {
@@ -1512,6 +1558,7 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
     // ---- Keyboard Shortcuts ----
     let key_ctl = gtk4::EventControllerKey::new();
     let st_k = st.clone();
+    let app_k = app.clone();
     let split_k = split_toggle.clone();
     let pv_k = preview_toggle.clone();
     let hid_k = hidden_toggle.clone();
@@ -1580,6 +1627,12 @@ pub fn build_window(app: &gtk4::Application, start_dir: PathBuf, prefs: FilesPre
         }
         if ctrl && shift && (key == gdk::Key::N || key == gdk::Key::n) {
             st_k.action_new_folder_dialog();
+            return gtk4::glib::Propagation::Stop;
+        }
+        if ctrl && !shift && key == gdk::Key::n {
+            let d = st_k.active_pane().current_dir();
+            st_k.save_prefs();
+            build_window(&app_k, d, FilesPrefs::load());
             return gtk4::glib::Propagation::Stop;
         }
         if ctrl && key == gdk::Key::c {

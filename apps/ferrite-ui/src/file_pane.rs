@@ -589,7 +589,8 @@ impl FilePane {
         preview_title.set_ellipsize(pango::EllipsizeMode::Middle);
         preview_title.set_visible(false);
 
-        let preview_stats_well = crate::make_well();
+        let preview_stats_well = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        preview_stats_well.add_css_class("ferrite-preview-stats");
         preview_stats_well.set_hexpand(true);
         preview_stats_well.set_visible(false);
 
